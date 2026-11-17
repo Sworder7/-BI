@@ -1,0 +1,626 @@
+# Source Generated with Decompyle++
+# File: scraper/crawler.pyc (Python 3.12)
+
+'''爬虫：演示数据生成 + 餐行健·品智系统真实抓取。
+
+模式（config.ini → site.mode）：
+- mock        内置演示数据；
+- pzcatering  餐行健真实抓取：
+                1. 主站会话登录（GET login.do → POST valid.do）；
+                2. 门店清单（POST reportQueryCondition/getOgnNew.do）；
+                3. AR 报表链路逐门店逐日抓取（ReportWebService.asmx：
+                   OpenReport → SetParameters → RunReportEx → GetStatus
+                   → GetRenderedReportLink → 拉取 XML 渲染结果）。
+
+工程约束（实测结论）：
+- AR 服务（8800 端口）与主站（8899 端口）虽同 IP，但复用登录过主站的
+  Session 请求 AR 会稳定返回 Tomcat 404，因此 AR 走独立线程本地会话；
+- AR 服务存在间歇性 404，所有 ASMX 调用均带指数退避重试；
+- 营业日报表按日期范围合并总计，逐日数据必须按「单门店 + 单日」逐次跑；
+  同一 token 重复换参无效，每次需重新 OpenReport。
+'''
+from __future__ import annotations
+import random
+import re
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any, Callable, Optional
+
+import requests
+from scraper.config_loader import SiteConfig
+from scraper.logging_setup import get_logger
+
+log = get_logger('crawler')
+MOCK_DAYS = 30
+BIZ_TYPE_MAP = {'2': '直营', '3': '加盟', '4': '联营'}
+KEY_ROWS = {
+    'revenue_gross': '收入合计',
+    'revenue_net': '实收合计',
+    'dish_revenue': '菜品合计',
+    'discount_amount': '优免合计',
+}
+CATEGORY_ROWS = ['锅底', '餐标', '线上特惠套餐', '单点小食']
+PAYMENT_ROWS = [
+    '微信支付实收',
+    '支付宝支付实收',
+    '新美大实收',
+    '抖音券实收',
+    '会员预存实收',
+    '交通银行单人自助实收',
+    '云闪付实收',
+    '美团外卖实收',
+    '淘宝闪购实收',
+    '高德券实收',
+]
+RECHARGE_REPORT = '43CityPayMentSummary'
+RECHARGE_TYPES = '3,1,2'
+RECHARGE_CHANNELS = '3,16,17,1,6,10,12'
+RECHARGE_CZLY = '收银系统,微信点餐小程序,会员卡小程序,微生活软POS,微生活硬POS,商家后台'
+
+
+class CrawlerError(Exception):
+    '''抓取流程异常（登录失败、页面结构变化、数据为空等）。'''
+    pass
+
+
+@dataclass
+class RevenueRow:
+    '''单条营业额记录（门店 × 营业日）。'''
+    store_id: str
+    store_name: str
+    biz_date: str
+    revenue: float
+    orders: int
+    avg_ticket: float
+    source: str = 'pzcatering'
+    revenue_gross: float = 0
+    dish_revenue: float = 0
+    discount_amount: float = 0
+    tables: int = 0
+    guests: int = 0
+    open_rate: Optional[float] = None
+    seat_rate: Optional[float] = None
+    biz_type: str = ''
+    recharge: float = 0
+    recharge_count: int = 0
+    categories: dict[str, float] = field(default_factory=dict)
+    payments: dict[str, float] = field(default_factory=dict)
+
+
+MOCK_STORES: list[tuple[str, str, float]] = [
+    ('s01', '十尾鲜·常州武进科教城店', 18500),
+    ('s02', '十尾鲜·金华银泰店', 15200),
+    ('s03', '十尾鲜·杭州湖滨银泰店', 24300),
+    ('s04', '十尾鲜·苏州圆融店', 19800),
+    ('s05', '十尾鲜·南京新城市店', 17600),
+    ('s06', '十尾鲜·宁波天一店', 21000),
+    ('s07', '十尾鲜·无锡恒隆店', 16400),
+    ('s08', '十尾鲜·上海五角场店', 26800),
+    ('s09', '十尾鲜·合肥之心城店', 14300),
+    ('s10', '十尾鲜·温州万象城店', 18900),
+    ('s11', '十尾鲜·嘉兴万达店', 13500),
+    ('s12', '十尾鲜·绍兴银泰店', 15800),
+]
+
+
+def _to_float(value: Any) -> float:
+    '''宽松数值解析：剥离货币符号、千分位等非数字字符。'''
+    if value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return float(value)
+    cleaned = re.sub(r'[^\d.\-]', '', str(value))
+    if cleaned in ('', '-', '.', '.-', '-.'):
+        return 0
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0
+
+
+def _to_int(value: Any) -> int:
+    return int(round(_to_float(value)))
+
+
+def _pct(value: Any) -> Optional[float]:
+    """'49.36%' → 0.4936；无法解析返回 None。"""
+    text = str(value or '').strip().rstrip('%')
+    if not text:
+        return None
+    try:
+        return float(text) / 100
+    except ValueError:
+        return None
+
+
+@dataclass
+class StoreInfo:
+    store_id: str
+    store_name: str
+    biz_type: str = ''
+
+
+class PosCrawler:
+    '''演示数据爬虫（mock 模式）。'''
+
+    def __init__(self, cfg: SiteConfig):
+        self.cfg = cfg
+
+    def fetch_revenue(self) -> list[RevenueRow]:
+        return self._fetch_mock()
+
+    def fetch_with_retry(self, attempts: Optional[int] = None) -> list[RevenueRow]:
+        rows = self.fetch_revenue()
+        if not rows:
+            raise CrawlerError('演示数据生成结果为空')
+        return rows
+
+    def _fetch_mock(self) -> list[RevenueRow]:
+        rng = random.Random(20261023)
+        today = date.today()
+        rows = []
+        for store_id, name, base in MOCK_STORES:
+            for offset in range(MOCK_DAYS - 1, -1, -1):
+                biz = today - timedelta(days=offset)
+                factor = 1.28 if biz.weekday() >= 5 else 1
+                factor *= rng.uniform(0.86, 1.14)
+                if store_id == 's01' and offset <= 2:
+                    factor *= {0: 0.52, 1: 0.56, 2: 0.6}[offset]
+                if store_id == 's02' and offset <= 2:
+                    factor *= {0: 0.74, 1: 0.77, 2: 0.8}[offset]
+                revenue = round(base * factor, 2)
+                ticket = rng.uniform(45.9, 62)
+                orders = max(1, int(revenue / ticket))
+                recharge = round(rng.uniform(0, 1) ** 2 * 6000, 2)
+                rows.append(RevenueRow(store_id, name, biz.isoformat(), revenue,
+                                       orders, round(revenue / orders, 2), 'mock',
+                                       recharge=recharge,
+                                       recharge_count=int(recharge // 300)))
+        return rows
+
+
+class PzcateringCrawler:
+    '''餐行健·品智系统爬虫：登录、门店清单、AR 报表逐店逐日抓取。'''
+
+    def __init__(self, cfg: SiteConfig, workers: int = 6):
+        self.cfg = cfg
+        self.workers = max(1, min(int(workers), 12))
+        self._main = requests.Session()
+        self._main.headers.update({'User-Agent': cfg.user_agent})
+        self._local = threading.local()
+        self._stores = None
+        self._login_lock = threading.Lock()
+        self._logged_in = False
+
+    def _main_url(self, path: str) -> str:
+        return self.cfg.base_url.rstrip('/') + '/' + path.lstrip('/')
+
+    def login(self) -> None:
+        '''登录主站；已登录则跳过。失败抛 CrawlerError。'''
+        with self._login_lock:
+            if self._logged_in:
+                return
+            last_error = CrawlerError('未知错误')
+            for attempt in range(1, 4):
+                try:
+                    self._main.get(self._main_url(self.cfg.login.page_url),
+                                   timeout=self.cfg.timeout)
+                    payload = dict(self.cfg.login.extra_fields or {})
+                    payload['username'] = self.cfg.login.username
+                    payload['password'] = self.cfg.login.password
+                    resp = self._main.post(self._main_url(self.cfg.login.url),
+                                           data=payload,
+                                           headers={'X-Requested-With': 'XMLHttpRequest'},
+                                           timeout=self.cfg.timeout)
+                    if resp.status_code >= 400:
+                        raise CrawlerError(f'登录接口返回 HTTP {resp.status_code}')
+                    result = resp.json()
+                    if result.get('result') != 1:
+                        raise CrawlerError(f'登录失败：{result.get("message") or result}')
+                    self._logged_in = True
+                    log.info('餐行健登录成功：%s', self.cfg.login.username)
+                    return
+                except ValueError:
+                    raise CrawlerError('登录响应不是 JSON，可能被防火墙或验证码拦截')
+                except (requests.RequestException, CrawlerError) as exc:
+                    last_error = exc
+                    if attempt < 3:
+                        time.sleep(2 ** attempt)
+            raise last_error
+
+    def ensure_session(self) -> None:
+        if not self._logged_in:
+            self.login()
+
+    def _ar_session(self) -> requests.Session:
+        '''线程本地 AR 会话：不复用登录过主站的 Session（实测会 404）。'''
+        sess = getattr(self._local, 'session', None)
+        if sess is None:
+            sess = requests.Session()
+            sess.headers.update({'User-Agent': self.cfg.user_agent})
+            self._local.session = sess
+        return sess
+
+    def _ar_post(self, op: str, payload: dict, timeout: Optional[int] = None) -> dict:
+        '''调用 ASMX 操作，带指数退避重试；返回响应中的 d 字段。'''
+        url = self.cfg.ar_url.rstrip('/') + '/' + op
+        headers = {'Content-Type': 'application/json; charset=utf-8'}
+        timeout = timeout or self.cfg.timeout
+        last_error = CrawlerError('未知错误')
+        for attempt in range(1, self.cfg.retry + 2):
+            sess = self._ar_session()
+            try:
+                resp = sess.post(url, json=payload, headers=headers, timeout=timeout)
+                if resp.status_code >= 500:
+                    raise CrawlerError(f'{op} 返回 HTTP {resp.status_code}')
+                if not resp.text.strip().startswith('{'):
+                    self._local.session = None
+                    raise CrawlerError(f'{op} 返回非 JSON（HTTP {resp.status_code}）')
+                data = resp.json()
+                if 'd' not in data:
+                    raise CrawlerError(f'{op} 响应缺少 d 字段')
+                return data['d']
+            except (requests.RequestException, CrawlerError, ValueError) as exc:
+                last_error = exc
+                if attempt <= self.cfg.retry:
+                    time.sleep(min(2 ** attempt + random.random(), 15))
+        raise CrawlerError(f'{op} 重试 {self.cfg.retry} 次后仍失败：{last_error}')
+
+    def fetch_stores(self, force: bool = False) -> list[StoreInfo]:
+        '''拉取门店清单并按品牌/关键词过滤；结果带缓存。'''
+        if self._stores is not None and not force:
+            return self._stores
+        self.ensure_session()
+        form = {
+            'ppid': self.cfg.brand_id,
+            'jyms': '',
+            'mdtype': '',
+            'qyid': '',
+            'qyids': '',
+            'ywlx': '',
+            'syid': '',
+            'tableCategory': '',
+            'shifttypeid': self.cfg.shifttypeid,
+            'fsid': '',
+            'stid': '',
+            'datatype': '',
+            'datetype': self.cfg.datetype,
+            'menustarttime': '',
+            'menuendtime': '',
+            'mdsid': '',
+            'sysid': '',
+            **{'fssid': '', 'ywlxs': '', 'reservation': ''},
+        }
+        resp = self._main.post(self._main_url('/reportQueryCondition/getOgnNew.do'),
+                               data=form,
+                               headers={'X-Requested-With': 'XMLHttpRequest'},
+                               timeout=self.cfg.timeout)
+        resp.raise_for_status()
+        try:
+            items = resp.json()
+        except ValueError:
+            raise CrawlerError('门店清单接口返回非 JSON')
+        if not isinstance(items, list):
+            raise CrawlerError('门店清单接口结构异常')
+        stores = []
+        for item in items:
+            name = str(item.get('name') or '').strip()
+            sid = str(item.get('id') or '').strip()
+            if not sid or not name:
+                continue
+            if self.cfg.store_name_prefix and not name.startswith(self.cfg.store_name_prefix):
+                continue
+            if any(kw and kw in name for kw in self.cfg.store_exclude_keywords):
+                continue
+            stores.append(StoreInfo(sid, name, BIZ_TYPE_MAP.get(str(item.get('ogntype')), '')))
+        if not stores:
+            raise CrawlerError('门店清单为空，请检查 store_name_prefix / store_exclude_keywords 配置')
+        self._stores = stores
+        log.info('门店清单获取成功：%d 家', len(stores))
+        return stores
+
+    def _build_param(self, store_id: str, biz_date: str) -> str:
+        '''构造 AR 报表 parameter 序列化串（与浏览器表单序列化一致）。'''
+        return (f'mdsid={store_id}&sysid=&fssid=&ywlxs=&menustarttime={biz_date}'
+                f'&menuendtime={biz_date}&ppid={self.cfg.brand_id}&mdid={store_id}'
+                f'&shifttypeid={self.cfg.shifttypeid}&datetype={self.cfg.datetype}'
+                f'&reservation=&timeInterval={self.cfg.time_interval}'
+                f'&statisticsMode={self.cfg.statistics_mode}&isBbill={self.cfg.is_bbill}')
+
+    def fetch_store_day(self, store: StoreInfo, biz_date: str) -> Optional[RevenueRow]:
+        '''抓取单门店单营业日数据；报表无数据返回 None。'''
+        params = [
+            {'Name': 'statisticsMode', 'Value': self.cfg.statistics_mode},
+            {'Name': 'statisticfree', 'Value': '1'},
+            {'Name': 'parameter', 'Value': self._build_param(store.store_id, biz_date)},
+            {'Name': 'startDate', 'Value': biz_date},
+            {'Name': 'endDate', 'Value': biz_date},
+            {'Name': 'timeInterval', 'Value': self.cfg.time_interval},
+            {'Name': 'iswaimai', 'Value': 0},
+            {'Name': 'isBbill', 'Value': int(self.cfg.is_bbill)},
+            {'Name': 'language', 'Value': self.cfg.language},
+            {'Name': 'shifttypeid', 'Value': self.cfg.shifttypeid},
+            {'Name': 'timestamp', 'Value': str(uuid.uuid4())},
+        ]
+        opened = self._ar_post('OpenReport', {
+            'version': 4,
+            'culture': 'en_US',
+            'reportPath': self.cfg.report_name,
+            'acceptedFormats': [8],
+            'lifeTime': 600,
+        })
+        token = opened.get('Token')
+        if not token:
+            raise CrawlerError('OpenReport 未返回 Token')
+        self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
+        self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
+                      timeout=max(self.cfg.timeout, 60))
+        for _ in range(30):
+            time.sleep(0.6)
+            status = self._ar_post('GetStatus', {'token': token})
+            load_state = status.get('LoadState')
+            pages = status.get('AvailablePages', 0)
+            if load_state == 2 and pages > 0:
+                break
+            if load_state == 2 and pages == 0:
+                return None
+            if load_state == 5:
+                log.info('门店 %s %s 无营业数据（报表无数据源），跳过', store.store_name, biz_date)
+                return None
+            if load_state == 4:
+                raise CrawlerError('报表渲染被取消')
+        else:
+            raise CrawlerError('报表渲染超时')
+        link = self._ar_post('GetRenderedReportLink', {'token': token})
+        uri = (link.get('ReportLink') or {}).get('Uri')
+        if not uri:
+            raise CrawlerError('未获取到渲染链接')
+        resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
+        resp.raise_for_status()
+        return self._parse_report(resp.content, store, biz_date)
+
+    @staticmethod
+    def _parse_report(xml_bytes: bytes, store: StoreInfo, biz_date: str) -> Optional[RevenueRow]:
+        '''解析 AR XML 渲染结果；无明细行返回 None（当日无数据）。'''
+        text = xml_bytes.decode('utf-8', errors='replace')
+        details = []
+        for tag in re.findall(r'<Detail\b([^>]*?)/?>', text):
+            attrs = {}
+            for m in re.finditer(r'(\w+)="([^"]*)"', tag):
+                attrs[m.group(1)] = m.group(2)
+            if not attrs:
+                continue
+            details.append(attrs)
+        if not details:
+            return None
+        by_name = {}
+        for attrs in details:
+            name = attrs.get('TextBox4', '')
+            if not name or name in by_name:
+                continue
+            by_name[name] = attrs
+
+        def amount(row_name: str) -> float:
+            attrs = by_name.get(row_name)
+            if attrs:
+                return _to_float(attrs.get('TextBox7'))
+            return 0
+
+        if '实收合计' not in by_name:
+            raise CrawlerError('报表结构变化：未找到「实收合计」行')
+        totals_text = ''
+        for m in re.finditer(r'TextBox19="([^"]*)"', text):
+            if '订单数' in m.group(1):
+                totals_text = m.group(1)
+                break
+
+        def _grab(pattern: str) -> str:
+            m = re.search(pattern, totals_text)
+            return m.group(1) if m else ''
+
+        orders = _to_int(_grab(r'订单数：\s*([\d.]+)'))
+        tables = _to_int(_grab(r'开台桌数：\s*([\d.]+)'))
+        guests = _to_int(_grab(r'堂食客流：\s*([\d.]+)'))
+        open_rate = _pct(_grab(r'开台率：\s*([\d.]+%)'))
+        seat_rate = _pct(_grab(r'上座率：\s*([\d.]+%)'))
+        revenue_net = amount('实收合计')
+        categories = {name: amount(name) for name in CATEGORY_ROWS if name in by_name}
+        payments = {name: amount(name) for name in PAYMENT_ROWS if name in by_name}
+        return RevenueRow(**{
+            'store_id': store.store_id,
+            'store_name': store.store_name,
+            'biz_date': biz_date,
+            'revenue': round(revenue_net, 2),
+            'orders': orders,
+            'avg_ticket': round(revenue_net / orders, 2) if orders > 0 else 0,
+            'source': 'pzcatering',
+            'revenue_gross': round(amount('收入合计'), 2),
+            'dish_revenue': round(amount('菜品合计'), 2),
+            'discount_amount': round(amount('优免合计'), 2),
+            'tables': tables,
+            'guests': guests,
+            'open_rate': open_rate,
+            'seat_rate': seat_rate,
+            'biz_type': store.biz_type,
+            'categories': categories,
+            'payments': payments,
+        })
+
+    def fetch_recharge_day(self, biz_date: str,
+                           stores: Optional[list[StoreInfo]] = None) -> dict[str, dict[str, float]]:
+        '''抓取单日全部门店的会员充值，返回 {store_id: {count, amount, reward}}。
+
+        报表是品牌级、多门店合并出表，一次调用即可覆盖全部门店，
+        因此按「日」调用而非按「门店 × 日」，比营业日报表省两个数量级。
+
+        口径：`parameter` 串不带 `payid`（表示全部支付方式）。带上 payid=1
+        会只统计单一支付方式，实测同窗口由 58 家 / 256,078.10 元坍缩为
+        43 家 / 62,851.80 元。
+        '''
+        self.ensure_session()
+        if stores is None:
+            stores = self.fetch_stores()
+        if not stores:
+            return {}
+        mdid = ','.join(s.store_id for s in stores)
+        params = [
+            {'Name': 'haszb', 'Value': 0},
+            {'Name': 'parameter',
+             'Value': f'mdid={mdid}&exchangetype={RECHARGE_TYPES}&exchangechannel={RECHARGE_CHANNELS}'},
+            {'Name': 'startDate', 'Value': biz_date},
+            {'Name': 'endDate', 'Value': biz_date},
+            {'Name': 'language', 'Value': '1:zh_CN'},
+            {'Name': 'timestamp', 'Value': str(uuid.uuid4())},
+            {'Name': 'ctognid', 'Value': mdid},
+            {'Name': 'ctpayid', 'Value': ''},
+            {'Name': 'sourceType', 'Value': 0},
+            {'Name': 'czlyPar', 'Value': RECHARGE_CZLY},
+            {'Name': 'omsUrl', 'Value': self.cfg.oms_url},
+        ]
+        opened = self._ar_post('OpenReport', {
+            'version': 4,
+            'culture': 'en_US',
+            'reportPath': RECHARGE_REPORT,
+            'acceptedFormats': [8],
+            'lifeTime': 600,
+        })
+        token = opened.get('Token')
+        if not token:
+            raise CrawlerError('充值报表 OpenReport 未返回 Token')
+        self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
+        self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
+                      timeout=max(self.cfg.timeout, 90))
+        for _ in range(30):
+            time.sleep(0.6)
+            status = self._ar_post('GetStatus', {'token': token})
+            load_state = status.get('LoadState')
+            if load_state == 2 and not status.get('AvailablePages'):
+                return {}
+            if load_state == 5:
+                log.info('会员充值报表 %s 无数据源，跳过', biz_date)
+                return {}
+            if load_state == 4:
+                raise CrawlerError('会员充值报表渲染被取消')
+        else:
+            raise CrawlerError('会员充值报表渲染超时')
+        link = self._ar_post('GetRenderedReportLink', {'token': token})
+        uri = (link.get('ReportLink') or {}).get('Uri')
+        if not uri:
+            raise CrawlerError('会员充值报表未获取到渲染链接')
+        resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
+        resp.raise_for_status()
+        by_name = self._parse_recharge(resp.content)
+        return {s.store_id: by_name[s.store_name] for s in stores if s.store_name in by_name}
+
+    @staticmethod
+    def _parse_recharge(xml_bytes: bytes) -> dict[str, dict[str, float]]:
+        '''解析会员充值汇总表 XML，返回 {门店名称: {count, amount, reward}}。
+
+        行结构：TextBox13=门店名称、TextBox3=充值笔数、TextBox11 连续三段
+        「充值实收额 / 奖励金额 / 充值金额」，取最后一段为净充值金额。
+        '''
+        text = xml_bytes.decode('utf-8-sig', errors='replace')
+        if '<Tablix1_RowGroup1_Collection>' not in text:
+            return {}
+        segment = text.split('<Tablix1_RowGroup1_Collection>', 1)[1]
+        segment = segment.split('</Tablix1_RowGroup1_Collection>', 1)[0]
+        rows = re.split(r'<Tablix1_RowGroup1 TextBox15="\d+">', segment)[1:]
+        result = {}
+        for body in rows:
+            name = re.search(r'TextBox13 TextBox13="([^"]*)"', body)
+            if not name:
+                continue
+            count = re.search(r'TextBox3 TextBox3="([\d.]*)"', body)
+            amounts = re.findall(r'TextBox11 TextBox11="(-?[\d.]*)"', body)
+            net = _to_float(amounts[-1]) if amounts else 0
+            reward = _to_float(amounts[1]) if len(amounts) > 1 else 0
+            result[name.group(1)] = {
+                'count': float(_to_int(count.group(1) if count else 0)),
+                'amount': round(net, 2),
+                'reward': round(reward, 2),
+            }
+        return result
+
+    def fetch_recent(self, days: Optional[int] = None, store_ids: Optional[list[str]] = None,
+                     workers: Optional[int] = None,
+                     on_progress: Optional[Callable[[int, int], None]] = None
+                     ) -> tuple[list[RevenueRow], list[str]]:
+        '''并行抓取全部门店最近 N 天数据；返回 (记录列表, 失败详情列表)。'''
+        self.ensure_session()
+        stores = self.fetch_stores()
+        if store_ids:
+            wanted = set(store_ids)
+            stores = [s for s in stores if s.store_id in wanted]
+        days = days or 1
+        today = date.today()
+        dates = [(today - timedelta(days=i)).isoformat() for i in range(days)]
+        tasks = [(store, d) for d in dates for store in stores]
+        rows: list[RevenueRow] = []
+        failures: list[str] = []
+        done = 0
+        lock = threading.Lock()
+        pool_workers = max(1, min(workers or self.workers, 12))
+
+        def _work(store: StoreInfo, biz_date: str) -> tuple[Optional[RevenueRow], str]:
+            for attempt in (1, 2):
+                try:
+                    return self.fetch_store_day(store, biz_date), ''
+                except Exception as exc:
+                    if attempt == 2:
+                        return None, f'{store.store_name} {biz_date}: {exc}'
+                    time.sleep(1.5)
+            return None, ''
+
+        with ThreadPoolExecutor(max_workers=pool_workers,
+                                thread_name_prefix='pos-fetch') as pool:
+            futures = [pool.submit(_work, s, d) for s, d in tasks]
+            for fut in as_completed(futures):
+                row, err = fut.result()
+                with lock:
+                    done += 1
+                    if row is not None:
+                        rows.append(row)
+                    if err:
+                        failures.append(err)
+                    if on_progress:
+                        on_progress(done, len(tasks))
+        rows.sort(key=lambda r: (r.biz_date, r.store_id))
+        self._attach_recharge(rows, dates, stores, failures)
+        log.info('批量抓取完成：成功 %d 条，失败 %d 条（%d 门店 × %d 天）',
+                 len(rows), len(failures), len(stores), len(dates))
+        return rows, failures
+
+    def _attach_recharge(self, rows: list[RevenueRow], dates: list[str],
+                         stores: list[StoreInfo], failures: list[str]) -> None:
+        '''按营业日补抓会员充值并回填到记录；单日失败不影响营业额主数据。'''
+        if not rows:
+            return
+        targets = sorted({r.biz_date for r in rows} & set(dates))
+        got = {}
+        for day in targets:
+            for attempt in (1, 2):
+                try:
+                    got[day] = self.fetch_recharge_day(day, stores)
+                    break
+                except Exception as exc:
+                    if attempt == 2:
+                        failures.append(f'会员充值 {day}: {exc}')
+                        log.warning('会员充值抓取失败 %s：%s', day, exc)
+                    else:
+                        time.sleep(1.5)
+        if not got:
+            return
+        filled = 0
+        for row in rows:
+            info = got.get(row.biz_date, {}).get(row.store_id)
+            if not info:
+                continue
+            row.recharge = float(info.get('amount') or 0)
+            row.recharge_count = int(info.get('count') or 0)
+            filled += 1
+        log.info('会员充值回填：%d 天，命中 %d 条记录，合计 %.2f 元',
+                 len(got), filled, sum(r.recharge for r in rows))

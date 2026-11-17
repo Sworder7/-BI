@@ -1,0 +1,1184 @@
+# -*- coding: utf-8 -*-
+"""十尾鲜 BI · 抖音评分日报自动化（抖音来客「生意经 · 报表集市」）
+
+与美团《评分日报.py》同一套流水线，业务口径保持一致：
+每天按配置时区取「当前自然日的前一天」为业务日期：
+  acquire(创建下载任务/复用报表) -> validate(业务日期 + 评分字段) -> archive(存档)
+  -> persist(回填目标数据库) -> render(生成工作台 JSON)
+每一步都有明确状态与运行流水；失败保留状态、不写脏数据、可重试。
+同一业务日期重复执行不会产生重复存档（主键覆盖 + 幂等跳过）。
+
+数据源（已在 1920x1080 最大化 Edge 上实测）：
+  抖音生活服务生意经 https://www.life-data.cn/data-bazaar/my/index
+  报表集市 -> 门店分类 -> 勾选 门店ID/门店名称/门店评分 -> 统计周期=昨日
+  -> 创建下载任务 -> 下载列表 -> 下载（Edge 内置 Office 预览时点「下载文件」）
+
+评分入库：rating_daily_scores(platform='douyin') 与 store_ratings(platform='douyin')，
+工作台明细表「抖音评分」列随之更新；存档/流水使用抖音独立表（结构同美团）。
+
+命令：
+  python 抖音评分日报.py run    [--date YYYY-MM-DD] [--no-download] [--no-ui] [--force]
+  python 抖音评分日报.py retry  [--date YYYY-MM-DD]
+  python 抖音评分日报.py render [--date YYYY-MM-DD]
+  python 抖音评分日报.py status [--date YYYY-MM-DD]
+"""
+import argparse
+import configparser
+import ctypes
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.parse
+import zipfile
+from ctypes import wintypes
+from datetime import datetime, timedelta, timezone
+import xml.etree.ElementTree as ET
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(BASE, '抖音评分日报.ini')
+M = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+NS = {'m': M[1:-1]}
+
+# 与 BI 程序内置 import_file 相同的门店归一化口径（同《评分日报.py》）
+MANUAL = {
+    '城北万象城店': '52', '大运城店': '59', '上海方圆荟店': '68',
+    '嘉定宝龙店': '79', '前湾印象城店': '78', '新街口大洋百货店': '4',
+    '启东吾悦广场店': '36', '江桥万达店': '44', '温州平阳店': '47',
+    '上海松江大橘邻里店': '43', '上海招商花园店': '31',
+    '温州乐清天元广场店': '42', '上海华泾龙湖店': '51',
+    '启东吕四店': '49', '海安中央广场店': '29',
+    '无锡八佰伴中心店': '2', '昆山招商花园里店': '32',
+    '科教城北广场店': '75', '万象天地店': '53', '浒关大润发店': '69',
+}
+
+STATUS_LABEL = {
+    'ok': '已存档', 'skipped': '已存档（跳过重复）',
+    'download_failed': '下载失败 · 待重试',
+    'validation_failed': '校验失败 · 待重试',
+    'archive_failed': '存档失败 · 待重试',
+    'db_failed': '入库失败 · 待重试',
+    'render_failed': '渲染失败 · 待重试',
+    'stale': '数据非昨日 · 待更新', 'no_data': '暂无该日评分',
+}
+
+
+# ---------------------------------------------------------------- 配置 / 时间
+def load_config():
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(CONFIG_PATH, encoding='utf-8')
+    g = cp['general']; p = cp['paths']
+
+    def path(key, default):
+        raw = p.get(key, default)
+        raw = os.path.expandvars(raw)
+        return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(BASE, raw))
+
+    return {
+        'timezone': g.get('timezone', 'Asia/Shanghai'),
+        'utc_offset_hours': g.getfloat('utc_offset_hours', 8),
+        'run_time': g.get('run_time', '09:25'),
+        'download_dir': path('download_dir', '%USERPROFILE%\\Downloads'),
+        'report_glob': p.get('report_glob', '*门店评分*.xlsx'),
+        'archive_dir': path('archive_dir', 'data\\rating_archive_douyin'),
+        'db_path': path('db_path', 'data\\monitor.db'),
+        'web_json': path('web_json', '_internal\\web\\geo\\douyin_rating_daily.json'),
+        'log_path': path('log_path', 'logs\\douyin_rating_daily.log'),
+        'min_stores': cp['validation'].getint('min_stores', 20),
+        'rating_min': cp['validation'].getfloat('rating_min', 0),
+        'rating_max': cp['validation'].getfloat('rating_max', 5),
+        'skip_zero': cp['validation'].getboolean('skip_zero', True),
+        'ui_enabled': cp['download'].getboolean('ui_enabled', True),
+        'portal_url': cp['download'].get(
+            'portal_url',
+            'https://www.life-data.cn/data-bazaar/my/index?groupid=1789263227084953'),
+        'task_prefix': cp['download'].get('task_prefix', '十尾鲜门店评分'),
+        'load_seconds': cp['download'].getint('load_seconds', 10),
+        'wait_seconds': cp['download'].getint('wait_seconds', 240),
+        'base_width': cp['download'].getint('base_width', 1920),
+        'base_height': cp['download'].getint('base_height', 1080),
+        'skip_if_archived': cp['retry'].getboolean('skip_if_archived', True),
+        'keep_run_days': cp['retry'].getint('keep_run_days', 90),
+    }
+
+
+def local_now(cfg):
+    """按配置时区取当前时间；Windows 无 tzdata 时用配置里的 UTC 偏移回退。"""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(cfg['timezone']))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=cfg['utc_offset_hours'])))
+
+
+def fmt(dt):
+    return dt.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def log(cfg, msg):
+    line = '%s | %s' % (fmt(local_now(cfg)), msg)
+    try:
+        os.makedirs(os.path.dirname(cfg['log_path']), exist_ok=True)
+        with open(cfg['log_path'], 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------- 数据库
+# rating_daily_scores / store_ratings 与美团共用（platform='douyin' 区分）；
+# 存档与流水按同一结构建抖音独立表，互不干扰。
+SCHEMA = [
+    '''CREATE TABLE IF NOT EXISTS rating_daily_scores (
+         biz_date TEXT NOT NULL, store_id TEXT NOT NULL, store_name TEXT, city TEXT,
+         platform TEXT NOT NULL, rating REAL NOT NULL, review_count INTEGER DEFAULT 0,
+         updated_at TEXT NOT NULL, source TEXT NOT NULL,
+         PRIMARY KEY (biz_date, store_id, platform))''',
+    '''CREATE TABLE IF NOT EXISTS rating_daily_archives_douyin (
+         biz_date TEXT PRIMARY KEY, as_of TEXT NOT NULL, report_name TEXT NOT NULL,
+         report_file TEXT NOT NULL, report_sha256 TEXT NOT NULL,
+         store_count INTEGER NOT NULL, score_count INTEGER NOT NULL,
+         validated_at TEXT NOT NULL, archived_at TEXT NOT NULL,
+         run_id INTEGER, status TEXT NOT NULL)''',
+    '''CREATE TABLE IF NOT EXISTS rating_daily_runs_douyin (
+         id INTEGER PRIMARY KEY AUTOINCREMENT, biz_date TEXT NOT NULL,
+         started_at TEXT NOT NULL, finished_at TEXT, stage TEXT NOT NULL,
+         status TEXT NOT NULL, trigger TEXT, report_path TEXT, report_sha256 TEXT,
+         store_count INTEGER DEFAULT 0, score_count INTEGER DEFAULT 0,
+         error TEXT, retry_of INTEGER)''',
+    'CREATE INDEX IF NOT EXISTS idx_rating_runs_douyin_date '
+    'ON rating_daily_runs_douyin(biz_date, started_at)',
+]
+
+
+def db(cfg):
+    con = sqlite3.connect(cfg['db_path'], timeout=30)
+    for sql in SCHEMA:
+        con.execute(sql)
+    con.commit()
+    return con
+
+
+def run_begin(con, cfg, biz_date, trigger, retry_of=None):
+    # 启动自愈：上次进程被杀后停留在 running 的运行标记为「中断」，保证流水可追溯
+    con.execute(
+        "UPDATE rating_daily_runs_douyin SET status='interrupted', "
+        "error='运行被中断（进程终止），由下次运行自愈标记', finished_at=? "
+        "WHERE status='running'", (fmt(local_now(cfg)),))
+    con.commit()
+    cur = con.execute(
+        'INSERT INTO rating_daily_runs_douyin (biz_date,started_at,stage,status,trigger,retry_of) '
+        'VALUES (?,?,?,?,?,?)',
+        (biz_date, fmt(local_now(cfg)), 'init', 'running', trigger, retry_of))
+    con.commit()
+    return cur.lastrowid
+
+
+def run_update(con, cfg, run_id, **kw):
+    cols = ','.join('%s=?' % k for k in kw)
+    con.execute('UPDATE rating_daily_runs_douyin SET %s WHERE id=?' % cols,
+                list(kw.values()) + [run_id])
+    con.commit()
+
+
+def archived(con, biz_date):
+    return con.execute(
+        'SELECT * FROM rating_daily_archives_douyin WHERE biz_date=? AND status=?',
+        (biz_date, 'archived')).fetchone()
+
+
+# ---------------------------------------------------------------- xlsx 解析
+def read_xlsx(path):
+    z = zipfile.ZipFile(path)
+    try:
+        root = ET.fromstring(z.read('xl/worksheets/sheet1.xml'))
+        rows = []
+        for row in root.iter(M + 'row'):
+            cells = {}
+            for c in row.findall('m:c', NS):
+                col = re.match(r'([A-Z]+)', c.get('r')).group(1)
+                v = c.find('m:v', NS)
+                isel = c.find('m:is', NS)
+                if c.get('t') == 'inlineStr' and isel is not None:
+                    cells[col] = ''.join(t.text or '' for t in isel.iter(M + 't'))
+                elif v is not None:
+                    cells[col] = v.text
+            rows.append(cells)
+        return (rows[0] if rows else {}), rows[1:]
+    finally:
+        z.close()
+
+
+def norm_date(v):
+    s = (v or '').strip().replace('/', '-').replace('.', '-')
+    m = re.match(r'^(\d{4})-(\d{1,2})-(\d{1,2})', s)
+    if not m:
+        return ''
+    return '%04d-%02d-%02d' % (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def parse_rating(v, cfg):
+    if v is None or str(v).strip() in ('', '--', '-'):
+        return None
+    try:
+        x = float(str(v).strip().rstrip('分'))
+    except ValueError:
+        return None
+    if x < cfg['rating_min'] or x > cfg['rating_max']:
+        return None
+    if cfg['skip_zero'] and x == 0:
+        return None
+    return round(x, 2)
+
+
+def norm_name(s):
+    t = (s or '').strip()
+    for w in ('十尾鲜自助小火锅', '十尾鲜', '自助小火锅'):
+        t = t.replace(w, '')
+    return re.sub(r'[（）()\s·、，,]', '', t)
+
+
+def build_name_map(con):
+    name_map = {}
+    for sid, sname, city in con.execute('SELECT store_id,store_name,city FROM stores'):
+        nk = norm_name(sname)
+        if not nk:
+            continue
+        if nk not in name_map:
+            name_map[nk] = (sid, sname, city or '')
+        elif sid[:1].isdigit() and not name_map[nk][0][:1].isdigit():
+            name_map[nk] = (sid, sname, city or '')
+    return name_map
+
+
+def match_store(poi, name_map):
+    core = norm_name(poi)
+    hits = [v for nk, v in name_map.items()
+            if core and nk and (core in nk or nk in core)]
+    if len(hits) == 1:
+        return hits[0]
+    for key, sid in MANUAL.items():
+        if key in poi:
+            for v in name_map.values():
+                if v[0] == sid:
+                    return v
+    return None
+
+
+# ---------------------------------------------------------------- 校验
+def validate(cfg, path, biz_date):
+    errors = []
+    try:
+        hdr, rows = read_xlsx(path)
+    except Exception as e:
+        return {'ok': False, 'errors': ['报表无法解析：%s' % e], 'rows': [], 'hdr': {}}
+    col = {v: k for k, v in hdr.items()}
+    for need in ('天', '门店名称', '门店评分'):
+        if need not in col:
+            errors.append('缺少必需列：%s' % need)
+    if errors:
+        return {'ok': False, 'errors': errors, 'rows': rows, 'hdr': hdr}
+
+    dcol, ncol = col['天'], col['门店名称']
+    dates = {norm_date(r.get(dcol)) for r in rows}
+    dates.discard('')
+    # 2026-11 改版后日历点选失效，允许「覆盖式」统计周期（范围含业务日期及更早日期），
+    # 入库时 persist 只取业务日期行；未来日期仍不允许
+    if biz_date not in dates:
+        errors.append('业务日期 %s 不在报表内：报表含 %s' %
+                      (biz_date, ','.join(sorted(dates)) or '空'))
+    future = sorted(d for d in dates if d > biz_date)
+    if future:
+        errors.append('报表含晚于业务日期的数据：%s' % ','.join(future))
+    compact = biz_date.replace('-', '')
+    if compact not in os.path.basename(path):
+        errors.append('文件名日期与目标业务日期不一致：%s' % os.path.basename(path))
+    rows_biz = [r for r in rows if norm_date(r.get(dcol)) == biz_date]
+    if len(rows_biz) < cfg['min_stores']:
+        errors.append('业务日期行数不足：%d < %d' % (len(rows_biz), cfg['min_stores']))
+
+    valid = 0
+    for r in rows_biz:
+        if not (r.get(ncol) or '').strip():
+            continue
+        if parse_rating(r.get(col['门店评分']), cfg) is not None:
+            valid += 1
+    if valid == 0:
+        errors.append('评分字段无任何合法数值')
+
+    return {'ok': not errors, 'errors': errors, 'rows': rows,
+            'rows_biz': rows_biz, 'hdr': hdr, 'col': col, 'valid_scores': valid}
+
+
+# ---------------------------------------------------------------- 下载
+def find_existing(cfg, biz_date):
+    """复用下载目录里业务日期正确的报表（含手动下载 / 上次失败留下的文件）。"""
+    pat = os.path.join(cfg['download_dir'], cfg['report_glob'])
+    cands = sorted(glob.glob(pat), key=os.path.getmtime, reverse=True)
+    for p in cands:
+        try:
+            if validate(cfg, p, biz_date)['ok']:
+                return p
+        except Exception:
+            pass
+    return None
+
+
+class _UI:
+    """抖音来客「生意经 · 报表集市」下载自动化。
+
+    登录 Cookie 是应用绑定加密无法离线读取，只能借用已登录的 Edge 界面操作；
+    全程优先按控件名+区域定位（比美团固定坐标更稳，不受窗口尺寸影响）。
+    """
+
+    def __init__(self, cfg, biz_date):
+        self.cfg = cfg
+        self.biz_date = biz_date
+        self.compact = biz_date.replace('-', '')
+        # 任务名必须唯一：报表集市不允许重名任务，重名会在「确定」时被校验拦截；
+        # 文件名=任务名，仍包含 YYYYMMDD 供校验识别业务日期
+        self.task_name = '%s_%s_%s' % (
+            cfg['task_prefix'], self.compact, local_now(cfg).strftime('%H%M%S'))
+        self.u = ctypes.WinDLL('user32', use_last_error=True)
+        u = self.u
+        u.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        u.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+                                  wintypes.DWORD, ctypes.c_size_t]
+        u.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.IsZoomed.argtypes = [wintypes.HWND]
+        u.GetForegroundWindow.restype = wintypes.HWND
+
+    # ---- 基础操作 ----
+    def click_xy(self, x, y):
+        self.u.SetCursorPos(int(x), int(y))
+        time.sleep(0.15)
+        self.u.mouse_event(0x0002, 0, 0, 0, 0)
+        self.u.mouse_event(0x0004, 0, 0, 0, 0)
+
+    def wheel(self, notches):
+        r = self.win.element_info.rectangle
+        cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+        self.u.SetCursorPos(cx, cy)
+        time.sleep(0.25)
+        self.u.mouse_event(0x0800, 0, 0, int(notches * 120), 0)
+        time.sleep(1.2)
+
+    def click_rect_center(self, el):
+        r = el.element_info.rectangle
+        self.click_xy((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+
+    def texts(self, name=None, ct=('Text', 'Button', 'Hyperlink', 'Edit', 'DataItem', 'TabItem')):
+        """枚举页面控件（两遍枚举缓解 Chromium 懒加载）。"""
+        from pywinauto import Desktop
+        out = []
+        for _ in range(2):
+            out = []
+            try:
+                descs = self.win.descendants()
+            except Exception:
+                time.sleep(1.5)
+                continue
+            for d in descs:
+                try:
+                    ei = d.element_info
+                    if ei.control_type in ct:
+                        nm = (ei.name or '').strip()
+                        if name is None or nm == name:
+                            out.append((nm, ei.control_type, ei.rectangle, d))
+                except Exception:
+                    continue
+            if out:
+                break
+            time.sleep(2)
+        return out
+
+    def find(self, name, ct='Text', region=None, contains=False):
+        """按名称（可含区域约束 [left, top, right, bottom]）找控件；返回 wrapper。"""
+        for nm, c, r, d in self.texts(name if not contains else None, (ct,)):
+            if contains:
+                if name not in nm:
+                    continue
+            elif nm != name:
+                continue
+            if c != ct:
+                continue
+            if region:
+                L, T, R, B = region
+                if not (L <= r.left <= R and T <= r.top <= B):
+                    continue
+            return d
+        return None
+
+    def edge_exe(self):
+        for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+                  r'C:\Program Files\Microsoft\Edge\Application\msedge.exe'):
+            if os.path.exists(p):
+                return p
+        return 'msedge.exe'
+
+    def focus(self):
+        self.u.keybd_event(0x12, 0, 0, 0)
+        self.u.keybd_event(0x12, 0, 2, 0)   # ALT 抖动绕过前台锁
+        self.u.ShowWindow(self.hwnd, 3)     # 最大化：UI 坐标基准
+        self.u.SetForegroundWindow(self.hwnd)
+        time.sleep(0.6)
+        return self.u.GetForegroundWindow() == self.hwnd
+
+    # ---- 主流程 ----
+    def run(self):
+        from pywinauto import Desktop
+        cfg = self.cfg
+        edge_tabs_before = self._tab_titles()
+        opened_tab = False
+
+        # 复用已打开的报表集市标签，避免标签堆积；没有才新开
+        target_tab = self._find_tab(edge_tabs_before, '抖音生活服务生意经')
+        if target_tab is None:
+            subprocess.Popen([self.edge_exe(), cfg['portal_url']],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            opened_tab = True
+            time.sleep(cfg['load_seconds'])
+        else:
+            self._open_tab(target_tab)
+            time.sleep(4)
+
+        wins = [w for w in Desktop(backend='uia').windows() if 'Edge' in w.window_text()]
+        if not wins:
+            raise RuntimeError('未找到已打开的 Edge 窗口（需保持浏览器登录抖音来客）')
+        self.win = wins[0]
+        self.hwnd = self.win.handle
+        self.was_zoomed = bool(self.u.IsZoomed(self.hwnd))
+        self.focus()
+        time.sleep(2)
+        self.wheel(12)          # 回到页面顶部：分类页签/筛选项都在顶部
+
+        before = {p for p in glob.glob(os.path.join(cfg['download_dir'], '*.xlsx'))}
+        try:
+            self._ensure_marketplace()
+            self._ensure_category()
+            self._ensure_indicators()
+            self._ensure_date()
+            self._create_task()
+            path = self._wait_and_download(before)
+        finally:
+            self._cleanup_tabs(edge_tabs_before, opened_tab)
+            if not self.was_zoomed:
+                try:
+                    self.u.ShowWindow(self.hwnd, 9)
+                except Exception:
+                    pass
+        if not path:
+            raise RuntimeError('下载任务已完成，但未等到新报表文件落盘')
+        return path
+
+    # ---- 页面各步骤 ----
+    def _tab_titles(self):
+        from pywinauto import Desktop
+        try:
+            wins = [w for w in Desktop(backend='uia').windows() if 'Edge' in w.window_text()]
+            if not wins:
+                return []
+            out = []
+            for d in wins[0].descendants():
+                try:
+                    if d.element_info.control_type == 'TabItem':
+                        out.append((d.element_info.name or '').strip())
+                except Exception:
+                    continue
+            return out
+        except Exception:
+            return []
+
+    def _find_tab(self, titles, name):
+        return name in titles
+
+    def _open_tab(self, _flag):
+        """点击标签页标题切到生意经标签。"""
+        from pywinauto import Desktop
+        try:
+            wins = [w for w in Desktop(backend='uia').windows() if 'Edge' in w.window_text()]
+            w = wins[0]
+            w.set_focus()
+            time.sleep(0.5)
+            for d in w.descendants():
+                try:
+                    nm = (d.element_info.name or '').strip()
+                    if nm == '抖音生活服务生意经' and d.element_info.control_type == 'TabItem':
+                        r = d.element_info.rectangle
+                        self.click_xy((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+                        return
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    def _ensure_marketplace(self):
+        """确认停在报表集市工作区（有数据范围/创建下载任务等特征）；
+        若停在生意经其他子页（如下载列表），点顶部导航「报表集市」跳转。"""
+        for _ in range(6):
+            if self.find('数据范围', 'Text', (200, 250, 600, 900)) or \
+               self.find('指标选择', 'Text', (200, 250, 600, 900)) or \
+               self.find('创建下载任务', 'Button', (700, 500, 1500, 1500)):
+                return
+            nav = self.find('报表集市', 'Text', (200, 60, 1000, 200))
+            if nav:
+                self.click_rect_center(nav)
+            time.sleep(self.cfg['load_seconds'] if _ == 0 else 6)
+        raise RuntimeError('未能进入「报表集市」页面（登录可能已失效）')
+
+    def _ensure_category(self):
+        """切到「门店」分类页签（报表集市每次进入默认在「交易」）。"""
+        # 等页面就绪：分类页签行出现（生意经页面较重，加载可能超过 10 秒）
+        tab = None
+        for i in range(8):
+            if i:
+                self.wheel(6)   # 每次重试先回到顶部
+            for nm, c, r, d in self.texts('门店', ('Text',)):
+                if 440 <= r.left <= 620 and 150 <= r.top <= 400:
+                    tab = d
+                    break
+            if tab is not None:
+                break
+            time.sleep(2)
+        if tab is None:
+            raise RuntimeError('未找到「门店」分类页签')
+        self.click_rect_center(tab)
+        time.sleep(5)
+
+    def _preview_top(self):
+        """报表预览标签的 y 坐标：指标区（上方）与预览表头（下方）的分界。"""
+        hit = self.find('报表预览', 'Text')
+        return hit.element_info.rectangle.top if hit else 10 ** 6
+
+    def _preview_header(self, py):
+        """预览表头已选指标集合（点击勾选框前先读它，避免盲目切换）。"""
+        got = set()
+        for nm, c, r, d in self.texts(None, ('Text',)):
+            if nm in ('门店ID', '门店名称', '门店评分') and \
+                    py + 2 <= r.top <= py + 90 and 240 <= r.left <= 1000:
+                got.add(nm)
+        return got
+
+    def _ensure_indicators(self):
+        """确保 门店ID / 门店名称 / 门店评分 三个指标被勾选（读预览表头校验）。"""
+        py = self._preview_top()
+        have = self._preview_header(py)
+        for need in ('门店ID', '门店名称', '门店评分'):
+            if need in have:
+                continue
+            ok = False
+            for dx in (-24, -15, 0):
+                el = self.find(need, 'Text', (340, 250, 700, py))
+                if el is None:
+                    break
+                r = el.element_info.rectangle
+                self.click_xy(r.left + dx if dx < 0 else (r.left + r.right) / 2,
+                              (r.top + r.bottom) / 2)
+                time.sleep(2.5)
+                if need in self._preview_header(py if self._preview_top() == py
+                                                else self._preview_top()):
+                    ok = True
+                    break
+            if not ok:
+                raise RuntimeError('未能勾选指标「%s」（勾选框点击未生效）' % need)
+            time.sleep(1)
+
+    def _range_covers(self, val):
+        """统计周期值 'YYYY-MM-DD ～ YYYY-MM-DD' 是否覆盖业务日期。"""
+        parts = [norm_date(p) for p in val.replace('～', '~').split('~')]
+        parts = [p for p in parts if p]
+        return len(parts) == 2 and parts[0] <= self.biz_date <= parts[1]
+
+    def _calendar_open(self):
+        """日历面板是否已打开（找「N月」月标题）。"""
+        month = str(int(self.biz_date[5:7])) + '月'
+        return bool([(nm, r) for nm, c, r, d in self.texts(month, ('Text',))
+                     if r.top > 300 and len(nm) <= 4])
+
+    def _ensure_date(self):
+        """统计周期需覆盖业务日期。2026-11 改版后：点输入框中心不再弹日历，
+        需点输入框左端日历图标；点选日期格后值更新。若当前范围已覆盖业务日期则直接用。"""
+        cfg = self.cfg
+        lab = self.find('统计周期', 'Text', (200, 250, 400, 800))
+        if not lab:
+            raise RuntimeError('未找到「统计周期」标签')
+        ly = lab.element_info.rectangle.top
+        edit = None
+        for nm, c, r, d in self.texts(None, ('Edit',)):
+            if ly - 12 <= r.top <= ly + 40 and 300 <= r.left <= 900:
+                edit = d
+                break
+        if edit is None:
+            raise RuntimeError('未找到统计周期日期输入框')
+        val = ''
+        try:
+            val = (edit.get_value() or '').strip()
+        except Exception:
+            pass
+        if val and self._range_covers(val):
+            return
+        # 点左端日历图标（toggle：已开则不再点）
+        er = edit.element_info.rectangle
+        if not self._calendar_open():
+            self.click_xy(er.left + 12, (er.top + er.bottom) / 2)
+            time.sleep(2.5)
+        if self._calendar_open():
+            month = str(int(self.biz_date[5:7])) + '月'
+            day = str(int(self.biz_date[8:10]))
+            panels = [(nm, r) for nm, c, r, d in self.texts(month, ('Text',))
+                      if r.top > 300 and len(nm) <= 4]
+            if panels:
+                _nm, pr = panels[0]
+                # 月标题只覆盖面板右半，格子分布在其左下区域
+                cells = [(nm, r) for nm, c, r, d in self.texts(day, ('Text',))
+                         if pr.left - 150 <= r.left <= pr.left + 130 and r.top > pr.top + 30
+                         and nm == day]
+                if cells:
+                    cell = cells[0][1]
+                    cx, cy = (cell.left + cell.right) / 2, (cell.top + cell.bottom) / 2
+                    self.click_xy(cx, cy)
+                    time.sleep(1.2)
+                    self.click_xy(cx, cy)
+                    time.sleep(1.5)
+            self.u.keybd_event(0x1B, 0, 0, 0)      # ESC 关闭日历
+            self.u.keybd_event(0x1B, 0, 2, 0)
+            time.sleep(1.5)
+        val = ''
+        try:
+            val = (edit.get_value() or '').strip()
+        except Exception:
+            pass
+        if not val or not self._range_covers(val):
+            raise RuntimeError('统计周期设置失败：当前为 %s，需覆盖 %s' % (val or '空', self.biz_date))
+
+    def _dialog_open(self):
+        """弹窗是否仍开着（以「任务命名」标签 + 弹窗内输入框为准，避免幽灵节点误判）。"""
+        for nm, c, r, d in self.texts(None, ('Edit',)):
+            if 300 <= r.top <= 900 and 700 <= r.left <= 1600:
+                return True
+        return self.find('任务命名', 'Text', (700, 300, 1400, 700)) is not None and \
+            self.find('确定', 'Button', (800, 500, 1200, 700)) is not None
+
+    def _create_task(self):
+        """点「创建下载任务」，弹窗里命名后确定；重名被拒时换名重试。"""
+        cfg = self.cfg
+        self.wheel(-8)
+        btn = self.find('创建下载任务', 'Button')
+        if btn is None:
+            self.wheel(-5)
+            btn = self.find('创建下载任务', 'Button')
+        if btn is None:
+            raise RuntimeError('未找到「创建下载任务」按钮')
+        H = self.u.GetSystemMetrics(1)
+        r = btn.element_info.rectangle
+        if r.top > H - 30:
+            self.wheel(-4)
+            r = btn.element_info.rectangle
+        self.click_rect_center(btn)
+        time.sleep(3)
+        if not self._dialog_open():
+            raise RuntimeError('点击创建下载任务后未出现确认弹窗（可能今日次数已用尽）')
+
+        for attempt in range(3):
+            # 每次尝试都用带时分秒的新名字，规避重名校验
+            if attempt:
+                self.task_name = '%s_%s_%s' % (
+                    cfg['task_prefix'], self.compact,
+                    local_now(cfg).strftime('%H%M%S') + str(attempt))
+            name_edit = None
+            for nm, c, rr, d in self.texts(None, ('Edit',)):
+                if 300 <= rr.top <= 900 and 700 <= rr.left <= 1600:
+                    name_edit = d
+                    break
+            if name_edit is None:
+                break
+            self.click_rect_center(name_edit)
+            time.sleep(0.6)
+            try:
+                # 先清空再输入（上次尝试可能已留下文字）
+                name_edit.type_keys('^a')
+                time.sleep(0.2)
+                name_edit.type_keys(self.task_name, with_spaces=True)
+                time.sleep(0.8)
+            except Exception:
+                pass
+            self.focus()
+            ok = self.find('确定', 'Button', (200, 200, 1900, 1000))
+            if ok is None:
+                break
+            self.click_rect_center(ok)
+            time.sleep(3)
+            if not self._dialog_open():
+                time.sleep(3)
+                return
+        # 兜底：取消掉弹窗，让后续步骤不被遮罩挡住
+        cancel = self.find('取消', 'Button', (200, 200, 1900, 1000))
+        if cancel is not None:
+            self.click_rect_center(cancel)
+            time.sleep(2)
+        raise RuntimeError('创建下载任务失败：确认弹窗未通过（可能任务名重复或次数用尽）')
+
+    def _wait_and_download(self, before):
+        """下载列表轮询任务状态；完成后下载文件（兼容 Edge Office 预览）。"""
+        cfg = self.cfg
+        prefix = '%s_%s' % (cfg['task_prefix'], self.compact)
+        # 打开下载列表（左侧固定栏），并确认页面真的切过去了
+        for _ in range(4):
+            dl = self.find('下载列表', 'Text', (20, 150, 200, 400))
+            if dl:
+                self.click_rect_center(dl)
+            time.sleep(4)
+            if self.find('任务名', 'DataItem', (220, 250, 700, 420)):
+                break
+        else:
+            raise RuntimeError('未能打开「下载列表」页面')
+
+        deadline = time.time() + cfg['wait_seconds']
+        status = ''
+        row_top = None
+        while time.time() < deadline:
+            rf = self.find('刷新', 'Button', (1600, 180, 1900, 350))
+            if rf:
+                self.click_rect_center(rf)
+                time.sleep(3)
+            row_top = None
+            status = ''
+            # 任务行：优先精确匹配本次任务名，否则取同前缀的最新一行
+            for nm, c, r, d in self.texts(None, ('DataItem',)):
+                if nm == self.task_name:
+                    row_top = r.top
+                    break
+            if row_top is None:
+                cand = [(r.top, nm) for nm, c, r, d in self.texts(None, ('DataItem',))
+                        if nm.startswith(prefix)]
+                if cand:
+                    row_top = min(cand)[0]
+            if row_top is not None:
+                for nm, c, r, d in self.texts(None, ('DataItem',)):
+                    if abs(r.top - row_top) <= 12 and 800 <= r.left <= 1300:
+                        status = nm
+                        break
+                if status == '已完成':
+                    break
+                if status in ('失败', '已撤销'):
+                    raise RuntimeError('下载任务状态异常：%s' % status)
+            time.sleep(6)
+        if status != '已完成':
+            raise RuntimeError('%d 秒内任务未完成（最后状态：%s）' %
+                               (cfg['wait_seconds'], status or '未知'))
+        # 点该行的「下载」按钮
+        dl_btn = None
+        for nm, c, r, d in self.texts('下载', ('Button',)):
+            if row_top is not None and abs(r.top - row_top) <= 40 and r.left > 1500:
+                dl_btn = d
+                break
+        if dl_btn is None:
+            raise RuntimeError('任务行内未找到「下载」按钮')
+        self.click_rect_center(dl_btn)
+        # 等文件落盘；若 Edge 用内置 Office 预览打开则点「下载文件」
+        end = time.time() + 30
+        while time.time() < end:
+            time.sleep(3)
+            fresh = self._new_files(before)
+            if fresh:
+                return fresh[0]
+        viewer = self.find(self.task_name + '.xlsx', 'TabItem')
+        if viewer is None:
+            for nm, c, r, d in self.texts(None, ('TabItem',)):
+                if nm.endswith('.xlsx') and self.task_name.split('_')[0] in nm:
+                    viewer = d
+                    break
+        if viewer is None:
+            return None
+        try:
+            self.click_rect_center(viewer)
+            time.sleep(4)
+            btn = self.find('下载文件', 'Button', (400, 40, 1100, 160))
+            if btn is None:
+                return None
+            self.click_rect_center(btn)
+        except Exception:
+            return None
+        end = time.time() + 30
+        while time.time() < end:
+            time.sleep(3)
+            fresh = self._new_files(before)
+            if fresh:
+                return fresh[0]
+        return None
+
+    def _new_files(self, before):
+        out = []
+        for p in glob.glob(os.path.join(self.cfg['download_dir'], '*.xlsx')):
+            if p in before or p.endswith('.part') or os.path.basename(p).startswith('~$'):
+                continue
+            try:
+                if os.path.getsize(p) > 500:
+                    out.append(p)
+            except OSError:
+                pass
+        return out
+
+    def _cleanup_tabs(self, tabs_before, opened_tab):
+        """收尾：关闭本次打开的 Office 预览标签与（若新开的）报表集市标签。"""
+        try:
+            titles_now = self._tab_titles()
+            def close_tab(title):
+                from pywinauto import Desktop
+                wins = [w for w in Desktop(backend='uia').windows()
+                        if 'Edge' in w.window_text()]
+                if not wins:
+                    return
+                w = wins[0]
+                for d in w.descendants():
+                    try:
+                        if (d.element_info.name or '').strip() == title and \
+                                d.element_info.control_type == 'TabItem':
+                            for c in d.children():
+                                try:
+                                    if (c.element_info.name or '').strip() == '关闭标签页':
+                                        r = c.element_info.rectangle
+                                        self.click_xy((r.left + r.right) / 2,
+                                                      (r.top + r.bottom) / 2)
+                                        time.sleep(1.5)
+                                        return
+                                except Exception:
+                                    continue
+                    except Exception:
+                        continue
+            close_tab(self.task_name + '.xlsx')
+            # 复用已有标签时不动生意经；本次新开的集市标签也关掉
+            cnt_before = sum(1 for t in tabs_before if t == '抖音生活服务生意经')
+            if opened_tab:
+                close_tab('抖音生活服务生意经')
+                # 关完可能还剩用户自己的生意经标签，无需处理
+            else:
+                pass
+        except Exception:
+            pass
+
+
+def acquire(cfg, biz_date, no_download=False, no_ui=False, ui_only=False):
+    if not ui_only:
+        hit = find_existing(cfg, biz_date)
+        if hit:
+            return hit, 'reused'
+    if no_download:
+        raise RuntimeError('下载目录中没有业务日期为 %s 的报表' % biz_date)
+    if no_ui or not cfg['ui_enabled']:
+        raise RuntimeError('未找到可复用报表，且界面下载未启用')
+    return _UI(cfg, biz_date).run(), 'downloaded'
+
+
+# ---------------------------------------------------------------- 存档 / 入库
+def archive_file(cfg, biz_date, path):
+    compact = biz_date.replace('-', '')
+    d = os.path.join(cfg['archive_dir'], compact)
+    os.makedirs(d, exist_ok=True)
+    # 固定按业务日期命名：同一业务日期永远只有一个归档文件
+    dst = os.path.join(d, 'douyin_rating_%s%s' % (compact, os.path.splitext(path)[1]))
+    for old in glob.glob(os.path.join(d, '*.xlsx')):
+        if os.path.abspath(old) != os.path.abspath(dst):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    shutil.copy2(path, dst)
+    return dst
+
+
+def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
+    hdr, col = val['hdr'], val['col']
+    # 覆盖式统计周期报表含多天，只取业务日期行
+    rows = val.get('rows_biz') or val['rows']
+    name_map = build_name_map(con)
+    now = fmt(local_now(cfg))
+    daily, live, stores = [], [], {}
+    for r in rows:
+        poi = r.get(col['门店名称']) or ''
+        m = match_store(poi, name_map)
+        if not m:
+            continue
+        sid, sname, city = m
+        rec = stores.setdefault(sid, {'store_id': sid, 'store_name': sname,
+                                      'city': city, 'douyin': None, 'updated_at': now})
+        rating = parse_rating(r.get(col['门店评分']), cfg)
+        if rating is None:
+            continue
+        daily.append((biz_date, sid, sname, city, 'douyin', rating, 0,
+                      now, 'douyin_rating_daily'))
+        live.append((sid, 'douyin', rating, 0, now, 'import'))
+        rec['douyin'] = rating
+    if not daily:
+        raise RuntimeError('没有可写入的评分记录（门店匹配失败或评分字段全为空）')
+
+    con.execute('BEGIN')
+    try:
+        con.execute('DELETE FROM rating_daily_scores WHERE biz_date=? AND platform=?',
+                    (biz_date, 'douyin'))
+        con.executemany(
+            'INSERT INTO rating_daily_scores '
+            '(biz_date,store_id,store_name,city,platform,rating,review_count,updated_at,source) '
+            'VALUES (?,?,?,?,?,?,?,?,?)', daily)
+        con.executemany(
+            'INSERT INTO store_ratings '
+            '(store_id,platform,rating,review_count,fetched_at,source) '
+            'VALUES (?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
+            'rating=excluded.rating, review_count=excluded.review_count, '
+            'fetched_at=excluded.fetched_at, source=excluded.source', live)
+        con.execute(
+            'INSERT INTO rating_daily_archives_douyin '
+            '(biz_date,as_of,report_name,report_file,report_sha256,store_count,score_count,'
+            'validated_at,archived_at,run_id,status) VALUES (?,?,?,?,?,?,?,?,?,?,?) '
+            'ON CONFLICT(biz_date) DO UPDATE SET '
+            'as_of=excluded.as_of, report_name=excluded.report_name, '
+            'report_file=excluded.report_file, report_sha256=excluded.report_sha256, '
+            'store_count=excluded.store_count, score_count=excluded.score_count, '
+            'validated_at=excluded.validated_at, archived_at=excluded.archived_at, '
+            'run_id=excluded.run_id, status=excluded.status',
+            (biz_date, local_now(cfg).strftime('%Y-%m-%d'), report_name, report_file,
+             digest, len(stores), len(daily), now, now, run_id, 'archived'))
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return list(stores.values()), len(daily)
+
+
+# ---------------------------------------------------------------- 渲染 JSON
+def recent_runs(con, biz_date, limit=6):
+    cur = con.execute(
+        'SELECT id,started_at,finished_at,stage,status,trigger,error '
+        'FROM rating_daily_runs_douyin WHERE biz_date=? ORDER BY id DESC LIMIT ?',
+        (biz_date, limit))
+    return [{'id': r[0], 'started_at': r[1], 'finished_at': r[2], 'stage': r[3],
+             'status': r[4], 'trigger': r[5], 'error': r[6]} for r in cur.fetchall()]
+
+
+def write_json(cfg, con, biz_date, status, **kw):
+    as_of = local_now(cfg).strftime('%Y-%m-%d')
+    expected = (local_now(cfg).date() - timedelta(days=1)).isoformat()
+    payload = {
+        'schema': 1,
+        'timezone': cfg['timezone'],
+        'utc_offset_hours': cfg['utc_offset_hours'],
+        'as_of': as_of,
+        'expected_date': expected,
+        'biz_date': biz_date,
+        'updated_at': fmt(local_now(cfg)),
+        'status': status,
+        'status_label': STATUS_LABEL.get(status, status),
+        'run_id': kw.get('run_id'),
+        'report_name': kw.get('report_name'),
+        'report_sha256': kw.get('report_sha256'),
+        'store_count': kw.get('store_count', 0),
+        'score_count': kw.get('score_count', 0),
+        'last_error': kw.get('error'),
+        'retry_hint': 'python 抖音评分日报.py retry --date %s' % biz_date,
+        'stores': kw.get('stores', []),
+        'runs': recent_runs(con, biz_date),
+    }
+    os.makedirs(os.path.dirname(cfg['web_json']), exist_ok=True)
+    tmp = cfg['web_json'] + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, cfg['web_json'])
+    return payload
+
+
+def rebuild_from_archive(cfg, con, biz_date):
+    row = archived(con, biz_date)
+    if not row:
+        return write_json(cfg, con, biz_date, 'no_data',
+                          error='该业务日期尚无存档')
+    cur = con.execute(
+        'SELECT store_id,store_name,city,platform,rating,updated_at '
+        'FROM rating_daily_scores WHERE biz_date=? AND platform=?',
+        (biz_date, 'douyin'))
+    stores = {}
+    for sid, name, city, platform, rating, at in cur.fetchall():
+        rec = stores.setdefault(sid, {'store_id': sid, 'store_name': name,
+                                      'city': city or '', 'douyin': None, 'updated_at': at})
+        rec[platform] = rating
+    score_count = con.execute(
+        'SELECT COUNT(*) FROM rating_daily_scores WHERE biz_date=? AND platform=?',
+        (biz_date, 'douyin')).fetchone()[0]
+    data = write_json(cfg, con, biz_date, 'ok', stores=list(stores.values()),
+                      store_count=len(stores), score_count=score_count,
+                      report_name=row[2], report_sha256=row[4], run_id=row[9])
+    return data
+
+
+# ---------------------------------------------------------------- 主流程
+def _write_fail(cfg, con, biz_date, run_id, path, status, message):
+    """失败状态只写在「昨日 = 目标业务日」的 JSON 上；
+    其他业务日期（如手动补历史）的失败只入流水表，不覆盖工作台的昨日数据。"""
+    try:
+        expected = (local_now(cfg).date() - timedelta(days=1)).isoformat()
+        if biz_date != expected:
+            log(cfg, 'RUN#%d 状态仅入流水（%s ≠ 工作台目标日 %s）' %
+                (run_id, biz_date, expected))
+            return
+        write_json(cfg, con, biz_date, status, run_id=run_id, error=message,
+                   report_name=os.path.basename(path) if path else None)
+    except Exception as e2:
+        log(cfg, 'RUN#%d 写状态 JSON 失败：%s' % (run_id, e2))
+
+
+def run_job(cfg, biz_date, trigger='schedule', no_download=False, no_ui=False,
+            force=False, retry_of=None, ui_only=False):
+    con = db(cfg)
+    run_id = run_begin(con, cfg, biz_date, trigger, retry_of)
+    log(cfg, 'RUN#%d 开始 biz_date=%s trigger=%s' % (run_id, biz_date, trigger))
+    path = None
+
+    try:
+        if not force and cfg['skip_if_archived'] and archived(con, biz_date):
+            run_update(con, cfg, run_id, stage='done', status='skipped',
+                       finished_at=fmt(local_now(cfg)),
+                       error='该业务日期已存档，跳过（幂等）')
+            rebuild_from_archive(cfg, con, biz_date)
+            log(cfg, 'RUN#%d 跳过：%s 已存档' % (run_id, biz_date))
+            return {'ok': True, 'status': 'skipped', 'run_id': run_id}
+
+        run_update(con, cfg, run_id, stage='acquire')
+        try:
+            path, origin = acquire(cfg, biz_date, no_download, no_ui, ui_only)
+        except Exception as e:
+            raise JobError('download_failed', 'acquire', str(e))
+        digest = sha256(path)
+        log(cfg, 'RUN#%d 取得报表(%s)：%s' % (run_id, origin, os.path.basename(path)))
+        run_update(con, cfg, run_id, stage='validate', report_path=path,
+                   report_sha256=digest)
+
+        val = validate(cfg, path, biz_date)
+        if not val['ok']:
+            raise JobError('validation_failed', 'validate', '；'.join(val['errors']))
+
+        run_update(con, cfg, run_id, stage='archive')
+        try:
+            archived_path = archive_file(cfg, biz_date, path)
+        except Exception as e:
+            raise JobError('archive_failed', 'archive', str(e))
+
+        run_update(con, cfg, run_id, stage='store')
+        try:
+            stores, score_count = persist(con, cfg, biz_date, val, run_id,
+                                          os.path.basename(path), archived_path, digest)
+        except Exception as e:
+            raise JobError('db_failed', 'store', str(e))
+
+        run_update(con, cfg, run_id, stage='render', status='ok',
+                   store_count=len(stores), score_count=score_count,
+                   finished_at=fmt(local_now(cfg)))
+        try:
+            # 先落库状态再生成 JSON，保证 JSON 里的运行流水显示的是最终状态
+            write_json(cfg, con, biz_date, 'ok', run_id=run_id, stores=stores,
+                       store_count=len(stores), score_count=score_count,
+                       report_name=os.path.basename(path), report_sha256=digest)
+        except Exception as e:
+            run_update(con, cfg, run_id, stage='render', status='render_failed',
+                       error=str(e))
+            raise JobError('render_failed', 'render', str(e))
+
+        run_update(con, cfg, run_id, stage='done', status='ok',
+                   finished_at=fmt(local_now(cfg)))
+        log(cfg, 'RUN#%d 完成：%s / %d 家门店 / %d 条评分' %
+            (run_id, biz_date, len(stores), score_count))
+        return {'ok': True, 'status': 'ok', 'run_id': run_id,
+                'stores': len(stores), 'scores': score_count}
+
+    except JobError as e:
+        run_update(con, cfg, run_id, stage=e.stage, status=e.status,
+                   finished_at=fmt(local_now(cfg)), error=e.message)
+        _write_fail(cfg, con, biz_date, run_id, path, e.status, e.message)
+        log(cfg, 'RUN#%d 失败 %s @%s：%s' % (run_id, e.status, e.stage, e.message))
+        return {'ok': False, 'status': e.status, 'run_id': run_id, 'error': e.message}
+    except Exception as e:
+        run_update(con, cfg, run_id, status='failed', finished_at=fmt(local_now(cfg)),
+                   error='未分类异常：%s' % e)
+        _write_fail(cfg, con, biz_date, run_id, path, 'db_failed', '未分类异常：%s' % e)
+        log(cfg, 'RUN#%d 未分类异常：%s' % (run_id, e))
+        return {'ok': False, 'status': 'failed', 'run_id': run_id, 'error': str(e)}
+    finally:
+        con.close()
+
+
+class JobError(Exception):
+    def __init__(self, status, stage, message):
+        super().__init__(message)
+        self.status, self.stage, self.message = status, stage, message
+
+
+def main():
+    ap = argparse.ArgumentParser(description='十尾鲜 BI 抖音评分日报自动化')
+    ap.add_argument('command', choices=['run', 'retry', 'render', 'status'])
+    ap.add_argument('--date', help='业务日期 YYYY-MM-DD，默认=配置时区下的昨天')
+    ap.add_argument('--no-download', action='store_true', help='只复用下载目录里已有报表')
+    ap.add_argument('--no-ui', action='store_true', help='禁用浏览器界面下载')
+    ap.add_argument('--force', action='store_true', help='已有存档也重跑（仍不产生重复存档）')
+    ap.add_argument('--ui-only', action='store_true', help='跳过复用，强制走浏览器界面下载')
+    args = ap.parse_args()
+
+    cfg = load_config()
+    today = local_now(cfg).date()
+    biz_date = args.date or (today - timedelta(days=1)).isoformat()
+    con = db(cfg)
+
+    if args.command == 'render':
+        data = rebuild_from_archive(cfg, con, biz_date)
+        log(cfg, '重建渲染数据 %s：%s / %d 家' %
+            (biz_date, data['status'], data['store_count']))
+        print(json.dumps({k: data[k] for k in ('biz_date', 'status', 'status_label',
+                                               'store_count', 'score_count')},
+                         ensure_ascii=False))
+    elif args.command == 'status':
+        a = archived(con, biz_date)
+        print('时区=%s  当前自然日=%s  目标业务日=%s' %
+              (cfg['timezone'], today.isoformat(), biz_date))
+        print('存档：', '有' if a else '无', a[2] if a else '')
+        print('最近运行：')
+        for r in recent_runs(con, biz_date, 8):
+            print('  #%d %s %-18s %-10s %s' %
+                  (r['id'], r['started_at'], r['status'], r['stage'], r['error'] or ''))
+        if os.path.exists(cfg['web_json']):
+            d = json.load(open(cfg['web_json'], encoding='utf-8'))
+            print('工作台状态：%s / %s / %d 家' %
+                  (d.get('status'), d.get('biz_date'), d.get('store_count', 0)))
+    elif args.command == 'retry':
+        last = con.execute(
+            'SELECT id FROM rating_daily_runs_douyin WHERE biz_date=? AND status NOT IN '
+            "('ok','skipped') ORDER BY id DESC LIMIT 1", (biz_date,)).fetchone()
+        res = run_job(cfg, biz_date, trigger='retry', force=True,
+                      retry_of=last[0] if last else None)
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        res = run_job(cfg, biz_date, trigger='manual',
+                      no_download=args.no_download, no_ui=args.no_ui,
+                      force=args.force, ui_only=args.ui_only)
+        print(json.dumps(res, ensure_ascii=False))
+    con.close()
+
+
+if __name__ == '__main__':
+    main()

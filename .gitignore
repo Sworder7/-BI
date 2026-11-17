@@ -1,0 +1,25 @@
+# ---- 运行时数据（含营业数据，不入库）----
+data/
+logs/
+web/geo/*.json
+
+# ---- 含凭证的配置（用 config.example.ini / *.ini 模板代替）----
+config.ini
+config.new-machine.ini
+
+# ---- 打包产物 ----
+*.exe
+*.spec
+build/
+dist/
+_internal/
+node.exe
+启动.bat
+__pycache__/
+*.py[cod]
+
+# ---- 编辑器/系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

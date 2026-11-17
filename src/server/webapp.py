@@ -1,0 +1,547 @@
+"""Flask 服务：仪表板页面 + 数据接口，对接 web/index.html。
+
+接口：
+- GET  /                仪表板页面
+- GET  /vendor/<file>   离线图表库
+- GET  /demo-data.js    演示数据快照（接口不可达时前端降级用）
+- GET  /api/overview    KPI 汇总（start, end 或 days）
+- GET  /api/series      趋势序列（start, end, store_id）
+- GET  /api/table       门店明细（start, end, store_id）
+- GET  /api/channels    渠道构成：美团/抖音/会员储值等占比（start, end, store_id）
+- GET  /api/alerts      告警列表（limit）
+- GET  /api/status      抓取状态与调度信息
+- GET  /api/stores      门店列表
+- GET  /api/weather     门店城市实时天气（缓存，与抓取周期同频）
+- GET  /api/ratings     平台评分（美团/大众点评/抖音，来自导入或商家后台）
+- POST /api/crawl       手动触发一次抓取
+- POST /api/shutdown    关闭服务（停调度并退出进程，供页面「关闭服务」按钮调用）
+
+> 本文件由 PyInstaller exe 反编译恢复，并对照运行中服务校准。
+"""
+from __future__ import annotations
+
+import csv
+import fnmatch
+import io
+import json
+import os
+import secrets
+import threading
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from flask import (Flask, Response, jsonify, request, send_from_directory,
+                   session)
+
+from app_paths import app_root, web_dir
+from scraper.config_loader import AppConfig
+from scraper.logging_setup import get_logger
+from scraper.pipeline import run_fetch_cycle
+from server.auth import AuthError, UserStore, load_or_create_secret
+from server.database import Database, utc_now_str
+
+log = get_logger('webapp')
+ROOT = app_root()
+DASHBOARD_DIR = web_dir()
+
+_crawl_lock = threading.Lock()
+_crawl_state = {
+    'running': False,
+    'started_at': None,
+    'finished_at': None,
+    'ok': None,
+    'message': '',
+}
+
+
+def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
+               ratings=None) -> Flask:
+    app = Flask('store_monitor')
+    app.secret_key = load_or_create_secret(ROOT / 'data' / 'session.key')
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE='Lax',
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    )
+    users = UserStore(ROOT / 'data' / 'monitor.db')
+    _login_fails = {}
+    _login_lock = threading.Lock()
+
+    def _client_key() -> str:
+        return (request.headers.get('X-Forwarded-For', request.remote_addr or '-')
+                .split(',')[0].strip())
+
+    def _too_many_fails() -> bool:
+        now = time.time()
+        with _login_lock:
+            hits = [t for t in _login_fails.get(_client_key(), []) if now - t < 300]
+            _login_fails[_client_key()] = hits
+            return len(hits) >= 8
+
+    def _note_fail():
+        with _login_lock:
+            _login_fails.setdefault(_client_key(), []).append(time.time())
+
+    def _trusted_user():
+        """信任 IP 免登录：来源 IP 命中 [auth] trust_ips 时自动登录只读账号。
+
+        仅按 request.remote_addr 判断（TCP 层真实来源，不信任可伪造的
+        X-Forwarded-For 头）。命中后自动创建 trust-<ip> 专用账号（viewer 角色，
+        随机密码不可用于人工登录），并写入会话。
+        """
+        ip = (request.remote_addr or '').strip()
+        if not ip:
+            return None
+        if not any(fnmatch.fnmatch(ip, pat) for pat in cfg.auth.trust_ips):
+            return None
+        username = f'trust-{ip}'
+        user = users.get_by_username(username)
+        try:
+            if user is None:
+                user = users.create(username, secrets.token_hex(24),
+                                    f'免登录设备 {ip}', role='viewer')
+                log.info('信任 IP 免登录：为 %s 创建自动账号 %s', ip, username)
+        except AuthError as exc:
+            log.warning('信任 IP 自动账号创建失败 %s：%s', username, exc.message)
+            return None
+        if not user['active']:
+            return None
+        session.permanent = True
+        session['uid'] = user['id']
+        return user
+
+    def _current_user():
+        uid = session.get('uid')
+        if uid:
+            user = users.get(int(uid))
+            if not user or not user['active']:
+                session.clear()
+                return _trusted_user()
+            return user
+        return _trusted_user()
+
+    def _require_admin():
+        user = _current_user()
+        if not user or user['role'] != 'admin':
+            return jsonify(error='该操作需要管理员权限', code='FORBIDDEN'), 403
+        return None
+
+    @app.before_request
+    def _auth_guard():
+        """除登录、注册、当前用户外，其余 /api/* 都必须已登录。"""
+        path = request.path
+        if not path.startswith('/api/'):
+            return None
+        if path in ('/api/auth/login', '/api/auth/register', '/api/auth/me'):
+            return None
+        if _current_user() is None:
+            return jsonify(error='请先登录', code='AUTH_REQUIRED'), 401
+        return None
+
+    @app.get('/api/auth/me')
+    def auth_me():
+        return jsonify(user=_current_user(),
+                       allow_register=bool(cfg.auth.allow_register),
+                       needs_first_account=users.count() == 0)
+
+    @app.post('/api/auth/register')
+    def auth_register():
+        if not cfg.auth.allow_register and users.count() > 0:
+            return jsonify(error='本系统已关闭自助注册，请联系管理员开通账号',
+                           code='REGISTER_CLOSED'), 403
+        payload = request.get_json(silent=True) or {}
+        user = users.create(payload.get('username', ''),
+                            payload.get('password', ''),
+                            payload.get('display_name', ''))
+        session.permanent = True
+        session['uid'] = user['id']
+        log.info('新账号注册：%s（角色 %s）', user['username'], user['role'])
+        return jsonify({'user': user})
+
+    @app.post('/api/auth/login')
+    def auth_login():
+        if _too_many_fails():
+            return jsonify(error='密码错误次数过多，请 5 分钟后再试',
+                           code='TOO_MANY'), 429
+        payload = request.get_json(silent=True) or {}
+        try:
+            user = users.verify(payload.get('username', ''),
+                                payload.get('password', ''))
+            _login_fails.pop(_client_key(), None)
+            session.permanent = True
+            session['uid'] = user['id']
+            log.info('账号登录：%s（来自 %s）', user['username'], _client_key())
+            return jsonify({'user': user})
+        except AuthError:
+            _note_fail()
+            raise
+
+    @app.post('/api/auth/logout')
+    def auth_logout():
+        session.clear()
+        return jsonify({'ok': True})
+
+    @app.post('/api/auth/password')
+    def auth_password():
+        user = _current_user()
+        payload = request.get_json(silent=True) or {}
+        try:
+            users.verify(user['username'], payload.get('old_password', ''))
+            users.set_password(user['id'], payload.get('new_password', ''))
+            return jsonify({'ok': True})
+        except AuthError as exc:
+            return jsonify(error=exc.message, code=exc.code), 400
+
+    @app.get('/api/auth/users')
+    def auth_users():
+        denied = _require_admin()
+        if denied:
+            return denied
+        return jsonify({'users': users.list_users()})
+
+    @app.get('/')
+    def index():
+        return send_from_directory(DASHBOARD_DIR, 'index.html')
+
+    @app.get('/vendor/<path:filename>')
+    def vendor(filename):
+        return send_from_directory(DASHBOARD_DIR / 'vendor', filename)
+
+    @app.get('/geo/<path:filename>')
+    def geo_assets(filename):
+        return send_from_directory(DASHBOARD_DIR / 'geo', filename)
+
+    @app.get('/demo-data.js')
+    def demo_data():
+        return send_from_directory(DASHBOARD_DIR, 'demo-data.js')
+
+    @app.get('/api/overview')
+    def api_overview():
+        try:
+            start, end = _parse_window(request.args, cfg.display.period_days)
+            return jsonify(db.overview(start, end,
+                                       request.args.get('store_id', 'all')))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+    @app.get('/api/series')
+    def api_series():
+        try:
+            start, end = _parse_window(request.args, cfg.display.period_days)
+            return jsonify(db.series(start, end,
+                                     request.args.get('store_id', 'all')))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+    @app.get('/api/table')
+    def api_table():
+        try:
+            start, end = _parse_window(request.args, cfg.display.period_days)
+            return jsonify(db.table(start, end,
+                                    request.args.get('store_id', 'all')))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+    @app.get('/api/channels')
+    def api_channels():
+        try:
+            start, end = _parse_window(request.args, cfg.display.period_days)
+            return jsonify(db.channels(start, end,
+                                       request.args.get('store_id', 'all')))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+    @app.get('/api/alerts')
+    def api_alerts():
+        limit = min(200, max(1, int(request.args.get('limit', 50) or 50)))
+        return jsonify(db.alerts(limit, request.args.get('store_id', 'all')))
+
+    @app.get('/api/mapconfig')
+    def api_mapconfig():
+        """区域地图配置：仅暴露合规服务商与本地配置的密钥，供前端按需加载。"""
+        return jsonify(provider=cfg.map.provider, key=cfg.map.key,
+                       center=[cfg.map.center_lat, cfg.map.center_lng],
+                       zoom=cfg.map.zoom)
+
+    @app.get('/api/logs')
+    def api_logs():
+        """抓取实时日志尾部（供页面侧边日志窗滚动展示）。"""
+        limit = min(200, max(1, int(request.args.get('limit', 40) or 40)))
+        return jsonify(lines=_tail_log(limit))
+
+    @app.get('/api/intraday')
+    def api_intraday():
+        """分时数据：当日累计快照序列 + 昨日同时段基准。
+
+        参数 date 缺省为今天；store_id 缺省为全门店（all）。
+        仅当日期为今天时才落一条新快照，使访问页面本身就能推进分时曲线。
+        逐店快照自本版本起累积；某店尚无逐店快照时，用最近一次快照时间点
+        加该店当前累计补一个起始点，避免单店视图整块空白。
+        """
+        from datetime import date as _date
+        day = request.args.get('date') or _date.today().isoformat()
+        sid = request.args.get('store_id') or 'all'
+        prev_day = (_date.fromisoformat(day) - timedelta(days=1)).isoformat()
+        if day == _date.today().isoformat():
+            db.record_intraday(day, source='page')
+        today = db.intraday(day, sid)
+        synthetic = False
+        if sid != 'all' and not today:
+            all_points = db.intraday(day, 'all')
+            current = db.day_total(day, sid)
+            if all_points and current['revenue'] > 0:
+                today = [{'ts': all_points[-1]['ts'],
+                          'revenue': current['revenue'],
+                          'orders': current['orders'],
+                          'store_count': 1}]
+                synthetic = True
+        return jsonify(date=day, store_id=sid, today=today,
+                       synthetic=synthetic, prev_date=prev_day,
+                       prev=db.intraday(prev_day, sid),
+                       prev_total=db.day_total(prev_day, sid))
+
+    @app.get('/api/snapshots/batches')
+    def api_snapshot_batches():
+        """抓取批次列表：每批行数、覆盖门店与日期范围。"""
+        return jsonify({'batches': db.crawl_snapshot_batches()})
+
+    @app.get('/api/snapshots')
+    def api_snapshots():
+        """抓取快照明细：按营业日区间 / 门店 / 批次时间查询。"""
+        start = (request.args.get('start') or '').strip() or None
+        end = (request.args.get('end') or '').strip() or None
+        store_id = request.args.get('store_id') or None
+        batch_ts = (request.args.get('batch_ts') or '').strip() or None
+        limit = min(20000, max(1, int(request.args.get('limit', 2000) or 2000)))
+        rows = db.crawl_snapshots(start, end, store_id, batch_ts, limit)
+        return jsonify(rows=rows, count=len(rows))
+
+    @app.get('/api/snapshots/export')
+    def api_snapshots_export():
+        """导出抓取快照明细为 CSV（UTF-8 带 BOM，Excel 可直接打开）。"""
+        start = (request.args.get('start') or '').strip() or None
+        end = (request.args.get('end') or '').strip() or None
+        store_id = request.args.get('store_id') or None
+        batch_ts = (request.args.get('batch_ts') or '').strip() or None
+        rows = db.crawl_snapshots(start, end, store_id, batch_ts, 20000)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(['批次时间', '营业日期', '门店ID', '门店名称', '营业类型',
+                         '实收', '应收', '折扣', '订单数', '客流', '桌数', '客单价',
+                         '充值额', '充值笔数', '来源', '抓取时间'])
+        for r in rows:
+            writer.writerow([r['batch_ts'], r['biz_date'], r['store_id'],
+                             r['store_name'], r['biz_type'], r['revenue'],
+                             r['revenue_gross'], r['discount_amount'],
+                             r['orders'], r['guests'], r['tables'],
+                             r['avg_ticket'], r['recharge'],
+                             r['recharge_count'], r['source'], r['fetched_at']])
+        data = '﻿' + buf.getvalue()
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        return Response(data, mimetype='text/csv',
+                        headers={'Content-Disposition':
+                                 f'attachment; filename=snapshots_{stamp}.csv'})
+
+    @app.get('/api/ticker')
+    def api_ticker():
+        """跑马灯数据：各门店昨日营业额 + 上周同一星期几的对比百分比。
+
+        date 缺省为昨天；整库昨日无数据时自动回退到最近有数据的一天。
+        """
+        return jsonify(db.ticker(request.args.get('date') or None))
+
+    @app.get('/api/weather')
+    def api_weather():
+        """各门店城市实时天气（只读缓存；过期时后台补刷新，不阻塞请求）。"""
+        if weather is None:
+            return jsonify(available=False, cities={})
+        data = weather.snapshot()
+        return jsonify(available=True, cities=data)
+
+    @app.get('/api/ratings')
+    def api_ratings():
+        """各门店平台评分（meituan/dianping/douyin）；未接入平台为空。"""
+        from server.ratings import backend_status
+        status = (ratings.backend_status() if ratings is not None
+                  else backend_status())
+        return jsonify(available=True, backends=status, stores=db.ratings_all())
+
+    @app.get('/api/stores')
+    def api_stores():
+        return jsonify(db.stores())
+
+    @app.get('/api/status')
+    def api_status():
+        return jsonify(_status(cfg, db, scheduler))
+
+    @app.post('/api/crawl')
+    def api_crawl():
+        denied = _require_admin()
+        if denied:
+            return denied
+        with _crawl_lock:
+            if _crawl_state['running']:
+                return jsonify(ok=True, message='抓取正在进行中，请稍候查看状态')
+            _crawl_state.update(running=True, started_at=utc_now_str(),
+                                finished_at=None, ok=None, message='')
+
+            def _job():
+                try:
+                    result = run_fetch_cycle(cfg, db, weather, ratings)
+                    message = (f"抓取完成，共 {result['records']} 条记录，"
+                               f"触发告警 {result['alerts']} 条")
+                    with _crawl_lock:
+                        _crawl_state.update(running=False,
+                                            finished_at=utc_now_str(),
+                                            ok=True, message=message)
+                    if (cfg.site.mode or '').lower() == 'mock':
+                        write_demo_data(db, cfg.display.period_days)
+                except Exception as exc:
+                    with _crawl_lock:
+                        _crawl_state.update(running=False,
+                                            finished_at=utc_now_str(),
+                                            ok=False, message=str(exc))
+
+            threading.Thread(target=_job, daemon=True,
+                             name='manual-crawl').start()
+        return jsonify(ok=True, message='抓取已触发，完成后自动更新（约 1 分钟）',
+                       **{'async': True})
+
+    @app.post('/api/shutdown')
+    def api_shutdown():
+        """关闭服务：先返回响应，再由后台线程停调度并退出进程。"""
+        denied = _require_admin()
+        if denied:
+            return denied
+        shutdown_func = request.environ.get('werkzeug.server.shutdown')
+
+        def _job():
+            time.sleep(0.6)
+            log.info('收到关闭服务请求，正在停止调度并退出')
+            if scheduler:
+                try:
+                    scheduler.stop()
+                except Exception as exc:
+                    log.warning('调度停止异常：%s', exc)
+            if shutdown_func:
+                try:
+                    shutdown_func()
+                except Exception as exc:
+                    log.warning('服务器停止异常：%s', exc)
+            time.sleep(0.5)
+            os._exit(0)
+
+        threading.Thread(target=_job, daemon=True, name='shutdown').start()
+        return jsonify(ok=True, message='服务正在关闭，本页面将在片刻后停止刷新')
+
+    return app
+
+
+def _tail_log(limit: int = 40) -> list[dict]:
+    """读取 logs/app.log 尾部若干行，解析为 {time, level, module, msg}。
+
+    文件不存在或读取失败时返回空列表，前端保持「等待抓取事件」状态。
+    """
+    path = ROOT / 'logs' / 'app.log'
+    if not path.exists():
+        return []
+    try:
+        with path.open('rb') as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 65536))
+            chunk = fh.read().decode('utf-8', errors='replace')
+    except OSError:
+        return []
+    lines = []
+    for raw in chunk.splitlines():
+        parts = raw.split(' | ')
+        if len(parts) < 4:
+            continue
+        stamp, level, module, msg = (parts[0], parts[1].strip(), parts[2],
+                                     ' | '.join(parts[3:]))
+        if not stamp[:4].isdigit():
+            continue
+        lines.append({'time': stamp[-8:], 'level': level,
+                      'module': module.split('.')[-1], 'msg': msg.strip()})
+    return lines[-limit:]
+
+
+def _status(cfg: AppConfig, db: Database, scheduler) -> dict:
+    db_status = db.status()
+    with _crawl_lock:
+        crawl = dict(_crawl_state)
+    payload = {
+        'mode': cfg.site.mode,
+        'interval_minutes': cfg.schedule.interval_minutes,
+        'last_fetch_at': db_status['last_fetch_at'],
+        'last_status': db_status['last_status'],
+        'last_message': db_status['last_message'],
+        'last_error': (db_status['last_status'] == 'failed'
+                       and db_status['last_message'] or None),
+        'last_run_at': None,
+        'next_run_at': None,
+        'running': False,
+        'crawling': crawl['running'],
+        'crawl_message': crawl['message'],
+    }
+    if scheduler is not None:
+        snap = scheduler.status()
+        payload['last_run_at'] = snap.get('last_run_at')
+        payload['next_run_at'] = snap.get('next_run_at')
+        payload['running'] = bool(snap.get('running'))
+    return payload
+
+
+def _days(value, default: int) -> int:
+    try:
+        return min(365, max(1, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+WINDOW_CAP_DAYS = 90
+
+
+def _parse_window(args, default_days: int):
+    """从请求参数解析 (start, end) 日期字符串（YYYY-MM-DD）。
+
+    优先使用 start/end；两者均缺失时退化为 days 窗口（截至今天）。
+    约束：end 不晚于今天，start 不早于今天 - WINDOW_CAP_DAYS；
+    越界自动收敛，start > end 时自动交换；格式错误抛 ValueError。
+    """
+    today = date.today()
+    floor = today - timedelta(days=WINDOW_CAP_DAYS)
+    s = (args.get('start') or '').strip()
+    e = (args.get('end') or '').strip()
+    if s or e:
+        try:
+            start = date.fromisoformat(s) if s else floor
+        except ValueError:
+            raise ValueError('start 应为 YYYY-MM-DD 格式')
+        try:
+            end = date.fromisoformat(e) if e else today
+        except ValueError:
+            raise ValueError('end 应为 YYYY-MM-DD 格式')
+        if start > end:
+            start, end = end, start
+        if end > today:
+            end = today
+        if start < floor:
+            start = floor
+        return (start.isoformat(), end.isoformat())
+    days = _days(args.get('days'), default_days)
+    start = (today - timedelta(days=days - 1)).isoformat()
+    return (start, today.isoformat())
+
+
+def write_demo_data(db: Database, days: int = 30,
+                    out: Path | None = None) -> Path:
+    """把当前数据库导出为前端演示数据快照 web/demo-data.js。"""
+    out = out or DASHBOARD_DIR / 'demo-data.js'
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text('window.DEMO_DATA = ' +
+                   json.dumps(db.demo_data(days), ensure_ascii=False) + ';\n',
+                   encoding='utf-8')
+    return out

@@ -1,0 +1,4115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>十尾鲜门店数据BI监控系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232b5aed'/%3E%3Ctext x='16' y='22' font-size='17' font-family='sans-serif' font-weight='700' fill='white' text-anchor='middle'%3E鲜%3C/text%3E%3C/svg%3E">
+<style>
+  /* ================= 科幻座舱主题 ================= */
+  :root {
+    --bg: #04070e;
+    --bg-2: #071120;
+    --card: rgba(10, 22, 38, .88);
+    --card-solid: #0a1626;
+    --border: rgba(86, 190, 255, .16);
+    --border-hi: rgba(86, 225, 255, .42);
+    --text: #d8ecff;
+    --text-2: #7f9cbe;
+    --text-3: #4f6883;
+    --cyan: #38e1ff;
+    --cyan-dim: #1b8fb0;
+    --violet: #8b6cff;
+    --primary: #38e1ff;
+    --primary-deep: #0a2a3d;
+    --primary-soft: rgba(56, 225, 255, .12);
+    --up: #ff4d6d;
+    --up-soft: rgba(255, 77, 109, .14);
+    --down: #2ee6a8;
+    --down-soft: rgba(46, 230, 168, .13);
+    --amber: #f5a524;
+    --amber-soft: rgba(245, 165, 36, .14);
+    --shadow: 0 0 0 1px rgba(56, 225, 255, .05), 0 10px 34px rgba(0, 0, 0, .55);
+    --glow: 0 0 18px rgba(56, 225, 255, .28);
+    --mono: "Bahnschrift", "DIN Alternate", "Rajdhani", "Consolas", "SF Mono", ui-monospace, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { background: #04070e; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.55;
+    min-height: 100vh;
+    overflow-x: hidden;
+    position: relative;
+  }
+  /* 深空网格 + 光晕底 */
+  body::before {
+    content: "";
+    position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background:
+      radial-gradient(900px 520px at 12% -8%, rgba(56, 225, 255, .16), transparent 62%),
+      radial-gradient(760px 480px at 92% 4%, rgba(139, 108, 255, .14), transparent 60%),
+      radial-gradient(1100px 700px at 50% 110%, rgba(20, 90, 140, .22), transparent 66%),
+      linear-gradient(180deg, #04070e 0%, #050b16 45%, #04070e 100%);
+  }
+  body::after {
+    content: "";
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(80, 180, 240, .055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(80, 180, 240, .055) 1px, transparent 1px);
+    background-size: 56px 56px, 56px 56px;
+    mask-image: radial-gradient(circle at 50% 30%, #000 30%, transparent 82%);
+    -webkit-mask-image: radial-gradient(circle at 50% 30%, #000 30%, transparent 82%);
+  }
+  /* 星域画布 */
+  #fx-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: .85; }
+  /* 扫描线 */
+  .scanlines {
+    position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    background: repeating-linear-gradient(180deg, rgba(120, 220, 255, .045) 0 1px, transparent 1px 4px);
+    mix-blend-mode: screen; opacity: .5;
+  }
+  .scan-beam {
+    position: fixed; left: 0; right: 0; height: 180px; z-index: 2; pointer-events: none;
+    background: linear-gradient(180deg, transparent, rgba(56, 225, 255, .07) 55%, transparent);
+    animation: beam 9s linear infinite;
+  }
+  @keyframes beam { 0% { top: -20%; } 100% { top: 110%; } }
+
+  .wrap { position: relative; z-index: 3; max-width: 1480px; margin: 0 auto; padding: 20px 24px 34px; }
+
+  /* ---------- 启动序列 ---------- */
+  .boot {
+    position: fixed; inset: 0; z-index: 99;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; background: #04070e;
+    animation: boot-out .7s ease 1.25s forwards;
+  }
+  .boot .ring {
+    width: 74px; height: 74px; border-radius: 50%;
+    border: 2px solid rgba(56, 225, 255, .18);
+    border-top-color: var(--cyan);
+    box-shadow: 0 0 26px rgba(56, 225, 255, .38), inset 0 0 18px rgba(56, 225, 255, .18);
+    animation: spin 1s linear infinite;
+  }
+  .boot .txt { font-family: var(--mono); letter-spacing: 6px; font-size: 12px; color: var(--cyan); }
+  .boot .bar { width: 220px; height: 2px; background: rgba(56, 225, 255, .16); overflow: hidden; }
+  .boot .bar i { display: block; height: 100%; width: 40%; background: var(--cyan); box-shadow: 0 0 12px var(--cyan); animation: boot-bar .9s ease-in-out infinite; }
+  @keyframes boot-out { to { opacity: 0; visibility: hidden; } }
+  @keyframes boot-bar { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- 顶栏 ---------- */
+  .topbar {
+    position: relative;
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 14px;
+    background: linear-gradient(120deg, rgba(9, 26, 44, .95) 0%, rgba(7, 18, 32, .95) 55%, rgba(12, 30, 52, .95) 100%);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 24px;
+    color: #fff;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .topbar::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--cyan), var(--violet), transparent);
+    background-size: 200% 100%;
+    animation: flow 6s linear infinite;
+  }
+  .topbar::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(520px 120px at 8% 0%, rgba(56, 225, 255, .16), transparent 70%);
+  }
+  @keyframes flow { 0% { background-position: 0% 0; } 100% { background-position: 200% 0; } }
+  .brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
+  .brand-mark {
+    position: relative;
+    width: 46px; height: 46px; border-radius: 12px;
+    background: radial-gradient(circle at 35% 25%, rgba(56, 225, 255, .32), rgba(10, 26, 44, .9));
+    border: 1px solid var(--border-hi);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 700; color: #d6f6ff;
+    box-shadow: 0 0 16px rgba(56, 225, 255, .32), inset 0 0 12px rgba(56, 225, 255, .16);
+  }
+  .brand-mark::after {
+    content: ""; position: absolute; inset: -5px; border-radius: 15px;
+    border: 1px solid rgba(56, 225, 255, .22);
+    border-top-color: transparent; border-bottom-color: transparent;
+    animation: spin 6s linear infinite;
+  }
+  .brand h1 { font-size: 19px; font-weight: 600; letter-spacing: 1.2px; text-shadow: 0 0 14px rgba(56, 225, 255, .35); }
+  .brand p { font-size: 12px; color: var(--text-2); margin-top: 2px; letter-spacing: .6px; }
+  .status-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; position: relative; z-index: 1; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: rgba(56, 225, 255, .07);
+    border: 1px solid var(--border);
+    border-radius: 999px; padding: 6px 13px;
+    font-size: 12.5px; white-space: nowrap; color: #bfe4ff;
+  }
+  .pill.live { background: rgba(46, 230, 168, .12); border-color: rgba(46, 230, 168, .35); }
+  .pill.mock { background: rgba(245, 165, 36, .14); border-color: rgba(245, 165, 36, .35); }
+  .pill.err { background: rgba(255, 77, 109, .16); border-color: rgba(255, 77, 109, .4); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--down); box-shadow: 0 0 10px currentColor; flex: none; }
+  .dot.pulse { animation: pulse 1.6s ease-in-out infinite; }
+  .dot.err { background: var(--up); }
+  .dot.idle { background: var(--text-3); }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); box-shadow: 0 0 10px currentColor; }
+    50% { opacity: .4; transform: scale(.75); box-shadow: 0 0 2px currentColor; }
+  }
+  .btn {
+    appearance: none; border: 1px solid rgba(56, 225, 255, .3);
+    background: rgba(56, 225, 255, .08); color: #cdefff;
+    border-radius: 8px; padding: 7px 14px; font-size: 12.5px;
+    cursor: pointer; white-space: nowrap; font-family: inherit;
+    letter-spacing: .4px;
+    transition: background .18s ease, box-shadow .18s ease, border-color .18s ease, transform .18s ease;
+  }
+  .btn:hover {
+    background: rgba(56, 225, 255, .18);
+    border-color: var(--border-hi);
+    box-shadow: 0 0 16px rgba(56, 225, 255, .32);
+    transform: translateY(-1px);
+  }
+  .btn:active { transform: translateY(0); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; transform: none; }
+  .btn.primary {
+    background: linear-gradient(120deg, rgba(56, 225, 255, .92), rgba(105, 200, 255, .82));
+    color: #04121d; border-color: transparent; font-weight: 700;
+    box-shadow: 0 0 18px rgba(56, 225, 255, .38);
+  }
+  .btn.primary:hover { box-shadow: 0 0 26px rgba(56, 225, 255, .6); }
+  .btn.danger { background: rgba(255, 77, 109, .16); border-color: rgba(255, 77, 109, .38); color: #ffc9d4; }
+  .btn.danger:hover { background: rgba(255, 77, 109, .28); box-shadow: 0 0 16px rgba(255, 77, 109, .34); }
+  .countdown { font-variant-numeric: tabular-nums; font-family: var(--mono); }
+
+  /* ---------- 弹层 ---------- */
+  .overlay {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(3, 8, 16, .78);
+    backdrop-filter: blur(4px);
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .overlay.hidden { display: none; }
+  .dialog {
+    position: relative;
+    background: linear-gradient(160deg, rgba(12, 28, 48, .98), rgba(6, 14, 26, .98));
+    border: 1px solid var(--border-hi); border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .7), 0 0 40px rgba(56, 225, 255, .12);
+    width: 100%; max-width: 430px; padding: 26px 28px;
+  }
+  .dialog h3 { font-size: 16px; font-weight: 600; margin-bottom: 10px; letter-spacing: .5px; }
+  .dialog p { font-size: 13px; color: var(--text-2); line-height: 1.75; }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+  .dbtn {
+    appearance: none; border: 1px solid var(--border); background: rgba(56, 225, 255, .06); color: var(--text);
+    border-radius: 8px; padding: 8px 16px; font-size: 13px; cursor: pointer;
+    font-family: inherit; transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
+  }
+  .dbtn:hover { background: var(--primary-soft); border-color: var(--border-hi); box-shadow: 0 0 14px rgba(56, 225, 255, .25); }
+  .dbtn:disabled { opacity: .55; cursor: not-allowed; }
+  .dbtn.warn { background: rgba(255, 77, 109, .9); border-color: transparent; color: #fff; font-weight: 600; }
+  .dbtn.warn:hover { background: #ff4d6d; box-shadow: 0 0 18px rgba(255, 77, 109, .5); }
+  .dialog .mark {
+    width: 40px; height: 40px; border-radius: 10px; margin-bottom: 14px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--primary-soft); color: var(--cyan); font-size: 20px; font-weight: 700;
+    border: 1px solid var(--border-hi); box-shadow: var(--glow);
+  }
+
+  /* ---------- 提示条 ---------- */
+  .banner {
+    margin-top: 14px; padding: 11px 16px;
+    background: var(--amber-soft); border: 1px solid rgba(245, 165, 36, .32); border-radius: 10px;
+    color: #ffd79a; font-size: 13px;
+    display: flex; align-items: center; gap: 9px;
+  }
+  .banner svg { flex: none; }
+  .banner-retry {
+    flex: none; margin-left: auto; cursor: pointer;
+    padding: 4px 11px; border-radius: 7px; font-size: 12px;
+    border: 1px solid rgba(245, 165, 36, .45);
+    background: rgba(245, 165, 36, .12); color: #ffd79a;
+    font-family: inherit; transition: background .16s ease, border-color .16s ease;
+  }
+  .banner-retry:hover { background: rgba(245, 165, 36, .22); border-color: rgba(245, 165, 36, .7); }
+  .banner.hidden { display: none; }
+
+  /* ---------- 筛选行 ---------- */
+  .toolbar {
+    margin-top: 16px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; box-shadow: var(--shadow);
+    backdrop-filter: blur(6px);
+    padding: 12px 16px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  }
+  .toolbar .group { display: flex; align-items: center; gap: 8px; }
+  .toolbar label { font-size: 12.5px; color: var(--text-2); letter-spacing: .5px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: rgba(4, 12, 22, .6); }
+  .seg button {
+    appearance: none; border: none; background: transparent; color: var(--text-2);
+    padding: 6px 14px; font-size: 12.5px; cursor: pointer; font-family: inherit;
+    border-right: 1px solid var(--border);
+    transition: color .16s ease, background .16s ease;
+  }
+  .seg button:last-child { border-right: none; }
+  .seg button:hover { color: var(--cyan); }
+  .seg button.active {
+    background: linear-gradient(120deg, rgba(56, 225, 255, .22), rgba(139, 108, 255, .18));
+    color: #e6faff; font-weight: 600;
+    box-shadow: inset 0 0 14px rgba(56, 225, 255, .18);
+  }
+  select, .search {
+    appearance: none; border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 12px; font-size: 13px; background: rgba(4, 12, 22, .72); color: var(--text);
+    outline: none; font-family: inherit;
+    transition: border-color .18s ease, box-shadow .18s ease;
+  }
+  select:focus, .search:focus { border-color: var(--border-hi); box-shadow: 0 0 14px rgba(56, 225, 255, .22); background: rgba(8, 20, 34, .9); }
+  .search { width: 220px; }
+  .search::placeholder { color: var(--text-3); }
+
+  /* ---------- KPI ---------- */
+  .kpis {
+    margin-top: 16px;
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
+  }
+  .kpi {
+    position: relative; overflow: hidden;
+    background: linear-gradient(155deg, rgba(12, 26, 44, .92), rgba(6, 14, 26, .92));
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 15px 17px 13px; box-shadow: var(--shadow);
+    transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease;
+    animation: rise .55s cubic-bezier(.2, .7, .3, 1) both;
+  }
+  .kpi:nth-child(1) { animation-delay: .04s; }
+  .kpi:nth-child(2) { animation-delay: .1s; }
+  .kpi:nth-child(3) { animation-delay: .16s; }
+  .kpi:nth-child(4) { animation-delay: .22s; }
+  .kpi:nth-child(5) { animation-delay: .28s; }
+  .kpi:nth-child(6) { animation-delay: .34s; }
+  .kpi:hover { border-color: var(--border-hi); box-shadow: 0 0 0 1px rgba(56, 225, 255, .18), 0 12px 38px rgba(0, 0, 0, .6), 0 0 24px rgba(56, 225, 255, .12); transform: translateY(-2px); }
+  .kpi::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+    background: linear-gradient(180deg, var(--cyan), rgba(56, 225, 255, .05));
+    box-shadow: 0 0 12px rgba(56, 225, 255, .6);
+  }
+  .kpi.alert-card::before { background: linear-gradient(180deg, var(--up), rgba(255, 77, 109, .05)); box-shadow: 0 0 12px rgba(255, 77, 109, .6); }
+  .kpi::after {
+    content: ""; position: absolute; right: -1px; top: -1px; width: 12px; height: 12px;
+    border-top: 1px solid var(--border-hi); border-right: 1px solid var(--border-hi);
+    opacity: .55;
+  }
+  .kpi .label { font-size: 12.5px; color: var(--text-2); letter-spacing: .8px; }
+  .kpi .value {
+    font-family: var(--mono);
+    font-size: 25px; font-weight: 700; margin-top: 5px;
+    font-variant-numeric: tabular-nums; letter-spacing: .6px;
+    color: #eaf9ff; text-shadow: 0 0 18px rgba(56, 225, 255, .38);
+  }
+  .kpi .value .unit { font-size: 13px; font-weight: 500; color: var(--text-2); margin-left: 2px; text-shadow: none; }
+  .kpi .sub { font-size: 12px; color: var(--text-2); margin-top: 5px; display: flex; align-items: center; gap: 6px; min-height: 20px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 3px;
+    border-radius: 6px; padding: 1px 7px; font-size: 12px; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .chip.up { color: var(--up); background: var(--up-soft); box-shadow: inset 0 0 0 1px rgba(255, 77, 109, .22); }
+  .chip.down { color: var(--down); background: var(--down-soft); box-shadow: inset 0 0 0 1px rgba(46, 230, 168, .22); }
+  .chip.flat { color: var(--text-2); background: rgba(120, 160, 200, .12); }
+  .chip.warn { color: var(--amber); background: var(--amber-soft); box-shadow: inset 0 0 0 1px rgba(245, 165, 36, .24); }
+  .chip.crit { color: var(--up); background: var(--up-soft); box-shadow: inset 0 0 0 1px rgba(255, 77, 109, .26); }
+  .chip.warn-inline {
+    display: inline-block; margin-left: 2px; padding: 1px 6px; border-radius: 4px;
+    font-family: var(--mono); letter-spacing: .02em;
+    color: var(--amber); background: var(--amber-soft); box-shadow: inset 0 0 0 1px rgba(245, 165, 36, .24);
+  }
+  .hint .amber { color: var(--amber); }
+
+  /* ---------- 图表 ---------- */
+  .grid { margin-top: 16px; display: grid; gap: 14px; grid-template-columns: repeat(2, 1fr); }
+  .grid .span2 { grid-column: 1 / -1; }
+  .card {
+    position: relative;
+    background: linear-gradient(160deg, rgba(11, 24, 41, .9), rgba(6, 14, 26, .92));
+    border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: var(--shadow); padding: 16px 18px; min-width: 0;
+    backdrop-filter: blur(6px);
+    transition: border-color .25s ease, box-shadow .25s ease;
+  }
+  .card:hover { border-color: rgba(86, 225, 255, .3); box-shadow: 0 0 0 1px rgba(56, 225, 255, .1), 0 14px 40px rgba(0, 0, 0, .6); }
+  .card::before, .card::after {
+    content: ""; position: absolute; width: 14px; height: 14px; pointer-events: none;
+    border-color: var(--border-hi); opacity: .7;
+  }
+  .card::before { top: -1px; left: -1px; border-top: 1px solid; border-left: 1px solid; border-top-left-radius: 12px; }
+  .card::after { bottom: -1px; right: -1px; border-bottom: 1px solid; border-right: 1px solid; border-bottom-right-radius: 12px; }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .card-head h2 {
+    font-size: 14.5px; font-weight: 600; letter-spacing: 1px;
+    padding-left: 10px; position: relative;
+  }
+  .card-head h2::before {
+    content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+    width: 3px; height: 13px; background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan);
+  }
+  .card-head .hint { font-size: 11.5px; color: var(--text-2); font-family: var(--mono); letter-spacing: .4px; }
+  .chart-box { position: relative; height: 300px; }
+  /* 实收渠道构成：颜色说明标签（围绕环形图，流式布局不与图形重叠） */
+  .channel-tags { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; }
+  .channel-tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px;
+    border: 1px solid rgba(86, 225, 255, .16);
+    background: rgba(14, 28, 46, .55);
+    font-size: 11.5px; color: var(--text-2); line-height: 1.5;
+  }
+  .channel-tag .swatch {
+    width: 10px; height: 10px; border-radius: 3px; flex: none;
+    box-shadow: 0 0 7px currentColor;
+  }
+  .channel-tag .name { color: var(--text-1); font-weight: 600; }
+  .channel-tag .val { font-family: var(--mono); }
+  .channel-tag .pct { font-family: var(--mono); color: var(--cyan); }
+  .channel-tag.dim { opacity: .35; }
+  .channel-tag { transition: opacity .18s ease; cursor: default; }
+  .legend-note { font-size: 12px; color: var(--text-2); margin-top: 8px; }
+  .legend-note b { font-weight: 600; }
+  .legend-note .up { color: var(--up); }
+  .legend-note .down { color: var(--down); }
+
+  /* ---------- 告警专区 ---------- */
+  .alerts { margin-top: 16px; display: grid; gap: 14px; grid-template-columns: repeat(3, 1fr); }
+  .alert-list { max-height: 208px; overflow: auto; margin-top: 4px; padding-right: 4px; }
+  .alert-item {
+    position: relative;
+    display: flex; gap: 9px; padding: 8px 10px; border-radius: 8px;
+    background: rgba(9, 20, 34, .8); border: 1px solid var(--border); margin-bottom: 8px;
+    font-size: 12.5px; align-items: flex-start;
+    transition: border-color .2s ease, background .2s ease;
+  }
+  .alert-item:hover { background: rgba(14, 30, 50, .9); border-color: var(--border-hi); }
+  .alert-item:last-child { margin-bottom: 0; }
+  .alert-item .bar { width: 3px; border-radius: 2px; align-self: stretch; flex: none; }
+  .alert-item.crit .bar { background: var(--up); box-shadow: 0 0 10px var(--up); }
+  .alert-item.warn .bar { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+  .alert-item.sys .bar { background: var(--text-3); }
+  .alert-item .body { min-width: 0; }
+  .alert-item .msg { color: var(--text); }
+  .alert-item .meta { color: var(--text-2); font-size: 11.5px; margin-top: 2px; }
+  .alert-empty { color: var(--text-2); font-size: 12.5px; padding: 14px 4px; }
+  .alert-head { display: flex; align-items: center; gap: 8px; }
+  .alert-head h2 { font-size: 14.5px; font-weight: 600; letter-spacing: 1px; }
+  .level-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .level-dot.crit { background: var(--up); box-shadow: 0 0 12px var(--up); animation: pulse 1.8s ease-in-out infinite; }
+  .level-dot.warn { background: var(--amber); box-shadow: 0 0 12px var(--amber); }
+  .level-dot.sys { background: var(--text-3); }
+  .count-badge {
+    margin-left: auto; font-size: 12px; font-weight: 700; border-radius: 999px;
+    padding: 1px 9px; background: rgba(120, 160, 200, .12); color: var(--text-2);
+    font-family: var(--mono);
+  }
+  .count-badge.crit { background: var(--up-soft); color: var(--up); box-shadow: inset 0 0 0 1px rgba(255, 77, 109, .3); }
+  .count-badge.warn { background: var(--amber-soft); color: var(--amber); box-shadow: inset 0 0 0 1px rgba(245, 165, 36, .3); }
+
+  /* ---------- 明细表 ---------- */
+  .table-scroll {
+    overflow: auto; max-height: 560px; margin-top: 12px;
+    border: 1px solid var(--border); border-radius: 10px;
+    background: rgba(5, 12, 22, .55);
+  }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  thead th {
+    position: sticky; top: 0; z-index: 2;
+    background: linear-gradient(180deg, #0c1c30, #091626);
+    color: #8fb6d6;
+    font-size: 12px; font-weight: 600; text-align: right;
+    padding: 10px 14px; white-space: nowrap;
+    border-bottom: 1px solid rgba(86, 225, 255, .28);
+    letter-spacing: .5px;
+  }
+  thead th:nth-child(-n+3), tbody td:nth-child(-n+3) { text-align: left; }
+  thead th.sortable { cursor: pointer; user-select: none; transition: color .16s ease; }
+  thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
+  thead th .arrow { font-size: 10px; margin-left: 3px; color: var(--cyan); }
+  tbody td { padding: 9px 14px; border-bottom: 1px solid rgba(86, 190, 255, .08); text-align: right; white-space: nowrap; color: #c8e2f7; }
+  tbody tr { transition: background .16s ease; }
+  tbody tr:hover { background: rgba(56, 225, 255, .07); }
+  tbody tr:hover td { color: #eaf9ff; }
+  tbody tr:last-child td { border-bottom: none; }
+  td.store-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: #e2f2ff; }
+  /* 平台评分列涨跌配色（中式惯例：涨红跌绿），基准为昨日评分日报 */
+  td.rt.rt-up { color: var(--up); font-weight: 600; }
+  td.rt.rt-down { color: var(--down); font-weight: 600; }
+  td .tag { font-size: 11.5px; color: #9dc0dd; background: rgba(86, 190, 255, .1); border: 1px solid rgba(86, 190, 255, .16); border-radius: 5px; padding: 1px 7px; }
+  td .muted { color: var(--text-3); }
+  .rank-badge {
+    display: inline-flex; width: 22px; height: 22px; border-radius: 6px;
+    align-items: center; justify-content: center; font-size: 12px; font-weight: 600;
+    background: rgba(120, 160, 200, .12); color: var(--text-2);
+    font-family: var(--mono);
+  }
+  .rank-badge.top {
+    background: linear-gradient(135deg, var(--cyan), var(--violet));
+    color: #04121d; box-shadow: 0 0 12px rgba(56, 225, 255, .45);
+  }
+  tfoot td {
+    position: sticky; bottom: 0; background: linear-gradient(180deg, #0b1a2c, #0a1626);
+    font-weight: 700; padding: 8px 8px;
+    border-top: 1px solid rgba(86, 225, 255, .28);
+    color: #eaf9ff;
+  }
+  .empty { padding: 36px; text-align: center; color: var(--text-2); font-size: 13px; }
+
+  /* 紧凑排版：18 列在 1920 屏宽（卡片 1392px）内完整展示，不出横向滚动 */
+  #store-table { font-size: 12.5px; }
+  #store-table thead th { padding: 7px 7px; font-size: 11.5px; letter-spacing: .1px; }
+  #store-table thead th .arrow { font-size: 9px; margin-left: 1px; }
+  /* 列头第二行的日期标注（昨日营业额 / 环比基准日），不额外占列宽 */
+  #store-table thead th .th-date {
+    display: block; font-size: 9.5px; font-weight: 500; line-height: 1.4;
+    color: var(--text-3); letter-spacing: 0;
+  }
+  #store-table tbody td { padding: 5px 7px; }
+  #store-table thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
+  #store-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56, 225, 255, .55); }
+  #store-table tfoot td { padding: 8px 7px; }
+  #store-table td.store-name { max-width: 170px; }
+  #store-table .rank-badge { width: 19px; height: 19px; font-size: 11px; border-radius: 5px; }
+  #store-table td .tag { font-size: 11px; padding: 0 5px; }
+
+  .footer { margin-top: 18px; color: var(--text-3); font-size: 12px; line-height: 1.7; }
+  .footer .rule { border-top: 1px solid var(--border); padding-top: 12px; }
+
+  /* 滚动条 */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: rgba(8, 18, 30, .6); }
+  ::-webkit-scrollbar-thumb { background: rgba(56, 225, 255, .24); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(56, 225, 255, .42); }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+
+  @media (max-width: 1180px) {
+    .grid, .alerts { grid-template-columns: 1fr; }
+    .chart-box { height: 280px; }
+  }
+  @media (max-width: 980px) {
+    .tk-meta .lb, .tk-meta .ar { display: none; }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 14px 14px 24px; }
+    .brand h1 { font-size: 16px; }
+    .kpi .value { font-size: 21px; }
+    .tk-meta { display: none; }
+  }
+
+  /* ---------- 日期筛选器 ---------- */
+  .date-range { display: inline-flex; align-items: center; gap: 7px; }
+  .date-input {
+    appearance: none; border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 10px; font-size: 13px; background: rgba(4, 12, 22, .72); color: var(--text);
+    outline: none; font-family: var(--mono); color-scheme: dark;
+    transition: border-color .18s ease, box-shadow .18s ease;
+  }
+  .date-input:focus { border-color: var(--border-hi); box-shadow: 0 0 14px rgba(56, 225, 255, .22); }
+  .date-input:disabled { opacity: .45; cursor: not-allowed; }
+  .date-sep { color: var(--text-3); font-size: 12.5px; }
+
+  /* ---------- 加载态 ---------- */
+  .loading-track { height: 3px; background: rgba(56, 225, 255, .1); border-radius: 2px; overflow: hidden; margin-top: 14px; }
+  .loading-track.hidden { display: none; }
+  .loading-fill { height: 100%; width: 40%; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--cyan), var(--violet)); box-shadow: 0 0 16px rgba(56, 225, 255, .6); animation: loading-slide 1.15s ease-in-out infinite; }
+  @keyframes loading-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+
+  /* ---------- 空状态横幅 ---------- */
+  .banner.empty-banner { background: rgba(56, 225, 255, .08); border-color: rgba(56, 225, 255, .3); color: #b9e8ff; }
+
+  /* ---------- 行情跳动层：粒子画布 ---------- */
+  .chart-box { position: relative; }
+  .fx-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 2; mix-blend-mode: screen;
+  }
+
+  /* ---------- 行情跑马灯 ---------- */
+  .ticker {
+    position: relative; display: flex; align-items: center; gap: 14px;
+    margin-top: 12px; padding: 0 14px;
+    border: 1px solid var(--border); border-radius: 10px;
+    background: linear-gradient(90deg, rgba(7, 20, 34, .92), rgba(10, 26, 44, .78));
+    box-shadow: inset 0 0 24px rgba(56, 225, 255, .06);
+    overflow: hidden;
+  }
+  .ticker::before {
+    content: "LIVE"; flex: none;
+    font-family: var(--mono); font-size: 10px; letter-spacing: .16em;
+    color: var(--up); text-shadow: 0 0 10px rgba(255, 77, 109, .6);
+    padding-right: 12px; border-right: 1px solid var(--border);
+  }
+  .ticker::after {
+    content: ""; position: absolute; top: 0; bottom: 0; width: 90px; left: 0;
+    background: linear-gradient(90deg, rgba(56, 225, 255, .16), transparent);
+    animation: tk-sweep 5.5s linear infinite; pointer-events: none;
+  }
+  @keyframes tk-sweep { 0% { left: -90px; } 100% { left: 100%; } }
+  .tk-view { position: relative; flex: 1; overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 40px), transparent);
+            mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 40px), transparent); }
+  .tk-track { display: flex; gap: 26px; width: max-content; padding: 9px 0; animation: tk-run 72s linear infinite; }
+  .tk-view:hover .tk-track { animation-play-state: paused; }
+  @keyframes tk-run { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  /* 轨道左侧固定口径标签：基准日与对比日 */
+  .tk-meta {
+    flex: none; display: flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 10px; letter-spacing: .07em;
+    color: #6f93b0; padding-right: 13px; border-right: 1px solid var(--border);
+  }
+  .tk-meta .lb { color: #4f7391; letter-spacing: .14em; }
+  .tk-meta .d { color: var(--cyan); text-shadow: 0 0 8px rgba(56, 225, 255, .35); font-size: 10.5px; }
+  .tk-meta .ar { color: #40607c; }
+  .tk-meta .pct { font-size: 11px; }
+  .tk-meta .wr { color: var(--amber); }
+  .tk {
+    display: flex; align-items: baseline; gap: 7px; white-space: nowrap;
+    font-family: var(--mono); font-size: 12px; letter-spacing: .01em;
+  }
+  .tk .n { color: #8fb0cc; }
+  .tk .v { color: #eaf9ff; }
+  .tk .c { font-size: 11px; }
+  .tk .c.up { color: var(--up); text-shadow: 0 0 9px rgba(255, 77, 109, .45); }
+  .tk .c.down { color: var(--down); text-shadow: 0 0 9px rgba(46, 230, 168, .45); }
+  .tk .c.flat { color: var(--text-3); }
+  /* 跑马灯固定首项：全品牌合计，不参与滚动 */
+  .tk-sum {
+    flex: none; display: flex; align-items: baseline; gap: 8px; white-space: nowrap;
+    font-family: var(--mono); font-size: 12px; padding-right: 14px;
+    border-right: 1px solid rgba(56, 225, 255, .18);
+  }
+  .tk-sum .n { color: var(--cyan); letter-spacing: .04em; font-size: 11px; }
+  .tk-sum .v { color: #ffffff; font-weight: 600; }
+  .tk-sum .c { font-size: 11px; }
+
+  /* ---------- KPI 数值实时呼吸 ---------- */
+  .kpi .val { position: relative; }
+  .kpi .val::after {
+    content: ""; position: absolute; right: -12px; top: 6px;
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--cyan); box-shadow: 0 0 8px var(--cyan);
+    animation: tick-blink 2.4s steps(1, end) infinite;
+  }
+  @keyframes tick-blink { 0%, 62% { opacity: .85; } 63%, 100% { opacity: .12; } }
+  .kpi .val.tick { animation: num-tick .85s cubic-bezier(.2, .8, .3, 1); }
+  @keyframes num-tick {
+    0% { text-shadow: 0 0 22px rgba(56, 225, 255, .95); color: #fff; }
+    100% { text-shadow: 0 0 14px rgba(56, 225, 255, .25); }
+  }
+  .kpi:hover .val { text-shadow: 0 0 18px rgba(56, 225, 255, .55); }
+
+  /* ---------- 图表卡片边缘呼吸高光（替代横向扫光） ---------- */
+  .card .chart-box::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(56, 225, 255, .45), transparent);
+    pointer-events: none; z-index: 3; opacity: .35;
+    animation: axis-breathe 4.6s ease-in-out infinite;
+  }
+  .card:nth-child(even) .chart-box::after { animation-delay: 1.8s; }
+  @keyframes axis-breathe { 0%, 100% { opacity: .18; } 50% { opacity: .55; } }
+
+  /* ---------- 整页刷新掠过光束 ---------- */
+  .refresh-sweep {
+    position: fixed; inset: 0; pointer-events: none; z-index: 60;
+    background-image: linear-gradient(180deg, transparent 0%, rgba(56, 225, 255, .10) 45%,
+                      rgba(56, 225, 255, .02) 65%, transparent 100%);
+    background-size: 100% 240px; background-repeat: no-repeat;
+    animation: page-sweep 1.15s cubic-bezier(.3, .6, .3, 1) forwards;
+  }
+  @keyframes page-sweep {
+    0% { background-position: 0 -260px; opacity: .95; }
+    100% { background-position: 0 108vh; opacity: 0; }
+  }
+
+  /* ---------- 江浙沪区域地图 ---------- */
+  .map-stage {
+    position: relative; height: 306px; border-radius: 10px; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 0%, rgba(12, 34, 56, .9), rgba(4, 11, 20, .95));
+    border: 1px solid var(--border);
+    box-shadow: inset 0 0 40px rgba(56, 225, 255, .06);
+  }
+  .map-canvas { position: absolute; inset: 0; }
+  .map-bars { position: absolute; inset: 0; pointer-events: none; }
+  .map-bar {
+    position: absolute; transform: translate(-50%, -100%);
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    transition: left .4s ease, top .4s ease, height .4s ease;
+  }
+  .map-bar .b {
+    width: 8px; border-radius: 3px 3px 0 0;
+    background: linear-gradient(180deg, #a9f6ff, rgba(56, 225, 255, .22));
+    box-shadow: 0 0 14px rgba(56, 225, 255, .6);
+  }
+  .map-bar .v {
+    font-family: var(--mono); font-size: 9.5px; color: #d8f4ff; white-space: nowrap;
+    letter-spacing: .01em; text-shadow: 0 1px 3px #04070e, 0 0 8px #04070e;
+    opacity: .92;
+  }
+  .map-bar .l {
+    font-family: var(--mono); font-size: 10px; color: #b6ddf2; white-space: nowrap;
+    text-shadow: 0 1px 3px #04070e, 0 0 8px #04070e;
+  }
+  .map-fallback { position: absolute; inset: 0; padding: 10px 12px; overflow: hidden; }
+  .map-fallback.has-geo { padding: 0; }
+  .geo-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .geo-area {
+    stroke: rgba(120, 205, 245, .30); stroke-width: .8; stroke-linejoin: round;
+    transition: stroke .18s ease, fill .18s ease;
+  }
+  .geo-area.on { stroke: rgba(150, 230, 255, .50); }
+  .geo-area:hover { stroke: #c8f8ff; stroke-width: 1.3; }
+  .geo-prov {
+    fill: none; stroke: rgba(86, 225, 255, .58); stroke-width: 1.3;
+    stroke-linejoin: round; pointer-events: none;
+  }
+  .geo-bar rect {
+    fill: url(#geoBarGrad);
+    filter: drop-shadow(0 0 5px rgba(56, 225, 255, .55));
+    transform-box: fill-box; transform-origin: 50% 100%;
+    animation: geo-rise .85s cubic-bezier(.22, .9, .24, 1) both;
+  }
+  .geo-bar circle {
+    fill: #c6f9ff; transform-box: fill-box; transform-origin: center;
+    animation: geo-dot 2.8s ease-in-out infinite;
+  }
+  .geo-bar:hover rect { filter: drop-shadow(0 0 9px rgba(150, 246, 255, .9)); }
+  @keyframes geo-rise {
+    from { transform: scaleY(.02); opacity: 0; }
+    to { transform: scaleY(1); opacity: 1; }
+  }
+  @keyframes geo-dot {
+    0%, 100% { transform: scale(1); opacity: .5; }
+    50% { transform: scale(1.75); opacity: 1; }
+  }
+  /* 省界缓慢明暗流动，扫描光带在陆地轮廓内掠过 */
+  .geo-prov { animation: geo-prov-breathe 7.5s ease-in-out infinite; }
+  @keyframes geo-prov-breathe {
+    0%, 100% { stroke: rgba(86, 225, 255, .40); }
+    50% { stroke: rgba(140, 240, 255, .82); }
+  }
+  .geo-scan-wrap { pointer-events: none; }
+  /* 实收前 3 名城市呼吸高亮 */
+  .geo-area.hot { animation: geo-hot 5.5s ease-in-out infinite; }
+  @keyframes geo-hot {
+    0%, 100% { filter: drop-shadow(0 0 2px rgba(56, 225, 255, .25)); }
+    50% { filter: drop-shadow(0 0 7px rgba(120, 240, 255, .70)); }
+  }
+  /* 轮廓模式右侧城市实收榜单 */
+  .geo-legend {
+    position: absolute; top: 12px; right: 12px; width: 156px; display: none;
+    flex-direction: column; gap: 3px; z-index: 3;
+  }
+  .map-stage.with-legend .geo-legend { display: flex; }
+  .geo-legend .lg-head {
+    display: grid; grid-template-columns: 1fr 60px 20px; gap: 4px;
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em; color: #4f7391;
+    padding: 0 6px 3px; border-bottom: 1px dashed rgba(56, 225, 255, .16);
+  }
+  .geo-legend .lg-head span:not(:first-child) { text-align: right; }
+  .geo-legend .lg-row {
+    position: relative; display: grid; grid-template-columns: 1fr 60px 20px; gap: 4px;
+    align-items: center; padding: 2px 6px; border-radius: 4px;
+    font-family: var(--mono); font-size: 10.5px; color: #9fc0d6; overflow: hidden;
+  }
+  .geo-legend .lg-row .bg {
+    position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px;
+    background: linear-gradient(90deg, rgba(56, 225, 255, .22), rgba(56, 225, 255, .04));
+    pointer-events: none;
+    transform-origin: left center;
+    animation: lg-grow .7s cubic-bezier(.22, .9, .24, 1) both;
+  }
+  @keyframes lg-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  .geo-legend .lg-row .cn, .geo-legend .lg-row .amt, .geo-legend .lg-row .st { position: relative; }
+  .geo-legend .lg-row .amt { text-align: right; color: #dff6ff; font-weight: 500; }
+  .geo-legend .lg-row .st { text-align: right; color: #5d829f; font-size: 9.5px; }
+  .geo-legend .lg-row.top .cn { color: var(--cyan); }
+  .geo-scale {
+    position: absolute; left: 14px; bottom: 13px; display: none; align-items: center;
+    gap: 6px; font-family: var(--mono); font-size: 9.5px; color: #5d829f; z-index: 3;
+  }
+  .map-stage.with-legend .geo-scale { display: flex; }
+  .geo-scale i {
+    width: 62px; height: 6px; border-radius: 3px; border: 1px solid rgba(56, 225, 255, .18);
+    background: linear-gradient(90deg, rgba(56, 225, 255, .12), rgba(56, 225, 255, .52));
+  }
+  .mf-row { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 11.5px; }
+  .mf-row .c { width: 46px; color: #9fd4ea; font-family: var(--mono); flex: none; }
+  .mf-row .track { flex: 1; height: 6px; border-radius: 3px; background: rgba(56, 225, 255, .08); overflow: hidden; }
+  .mf-row .fill {
+    height: 100%; border-radius: 3px;
+    background: linear-gradient(90deg, rgba(56, 225, 255, .35), #7ff0ff);
+    box-shadow: 0 0 12px rgba(56, 225, 255, .45);
+  }
+  .mf-row .v { width: 92px; text-align: right; font-family: var(--mono); color: #eaf9ff; flex: none; }
+  .mf-tip {
+    margin-top: 8px; font-size: 11px; line-height: 1.6; color: var(--text-3);
+    border-top: 1px dashed var(--border); padding-top: 7px;
+  }
+  .mf-tip b { color: var(--amber); font-weight: 600; }
+  .sc-item { position: absolute; transform: translate(-50%, 0); }
+  .sc-bar {
+    width: 6px; border-radius: 2px 2px 0 0; margin: 0 auto;
+    background: linear-gradient(180deg, #a9f6ff, rgba(56, 225, 255, .2));
+    box-shadow: 0 0 12px rgba(56, 225, 255, .55);
+  }
+  .sc-dot { width: 3px; height: 3px; border-radius: 50%; background: #d9fbff; margin: 0 auto; }
+  .sc-l {
+    margin-top: 3px; font-family: var(--mono); font-size: 9.5px; line-height: 1.2;
+    color: #9fd4ea; text-align: center; white-space: nowrap;
+    text-shadow: 0 1px 3px #04070e;
+  }
+  .sc-l b { display: block; color: #eaf9ff; font-weight: 500; }
+  .sc-base {
+    position: absolute; left: 8px; right: 8px; bottom: 6px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(56, 225, 255, .25), transparent);
+  }
+
+  /* ---------- 侧边实时日志窗（浮层，不参与文档流） ---------- */
+  .logdock {
+    position: fixed; z-index: 40; right: 0; top: 50%;
+    transform: translateY(-50%);
+    width: 36px; height: 44vh; min-height: 240px; max-height: 460px;
+    display: flex; flex-direction: column;
+    background: linear-gradient(180deg, rgba(7, 20, 34, .92), rgba(5, 13, 24, .94));
+    border: 1px solid var(--border); border-right: 0;
+    border-radius: 12px 0 0 12px;
+    box-shadow: -14px 0 44px rgba(0, 0, 0, .5), inset 0 0 26px rgba(56, 225, 255, .06);
+    overflow: hidden;
+    transition: width .34s cubic-bezier(.2, .8, .3, 1), box-shadow .34s ease;
+  }
+  .logdock:hover, .logdock.is-open {
+    width: 212px;
+    box-shadow: -18px 0 54px rgba(0, 0, 0, .58), inset 0 0 30px rgba(56, 225, 255, .1);
+  }
+  .logdock::before {
+    content: ""; position: absolute; left: 0; top: 0; width: 1px; height: 100%;
+    background: linear-gradient(180deg, transparent, rgba(56, 225, 255, .7), transparent);
+    opacity: .5;
+  }
+  .ld-vert {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    writing-mode: vertical-rl; letter-spacing: .34em;
+    font-family: var(--mono); font-size: 10px; color: rgba(120, 200, 240, .62);
+    transition: opacity .2s ease; pointer-events: none;
+  }
+  .logdock:hover .ld-vert, .logdock.is-open .ld-vert { opacity: 0; }
+  .logdock-head {
+    display: flex; align-items: center; gap: 7px; flex: none;
+    padding: 9px 10px 8px 12px; border-bottom: 1px solid var(--border);
+    opacity: 0; transition: opacity .2s ease .06s;
+  }
+  .logdock:hover .logdock-head, .logdock.is-open .logdock-head { opacity: 1; }
+  .ld-dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: none;
+    background: var(--cyan); box-shadow: 0 0 9px var(--cyan);
+    animation: tick-blink 2s steps(1, end) infinite;
+  }
+  .ld-title {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em;
+    color: #a9d8ef; white-space: nowrap;
+  }
+  .ld-count {
+    margin-left: auto; font-family: var(--mono); font-size: 10px;
+    color: var(--text-3); white-space: nowrap;
+  }
+  .logdock-body {
+    flex: 1; overflow-y: auto; overflow-x: hidden;
+    padding: 6px 8px 8px 12px;
+    font-family: var(--mono); font-size: 10.5px; line-height: 1.62;
+    opacity: 0; transition: opacity .2s ease .06s;
+    scrollbar-width: thin;
+  }
+  .logdock:hover .logdock-body, .logdock.is-open .logdock-body { opacity: 1; }
+  .logdock-body::-webkit-scrollbar { width: 4px; }
+  .logdock-body::-webkit-scrollbar-thumb { background: rgba(56, 225, 255, .28); border-radius: 2px; }
+  .log-line { display: flex; gap: 6px; animation: log-in .34s ease both; }
+  @keyframes log-in { from { opacity: 0; transform: translateX(6px); } to { opacity: 1; transform: none; } }
+  .log-line .t { color: #4f7d9c; flex: none; }
+  .log-line .m {
+    color: #9fd4ea; word-break: break-all;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .log-line.info .m { color: #9fd4ea; }
+  .log-line.warning .m, .log-line.warn .m { color: var(--amber); }
+  .log-line.error .m, .log-line.critical .m { color: var(--up); }
+  .logdock-foot {
+    flex: none; padding: 5px 12px 7px; border-top: 1px solid var(--border);
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .08em; color: var(--text-3);
+    opacity: 0; transition: opacity .2s ease .06s; white-space: nowrap;
+  }
+  .logdock:hover .logdock-foot, .logdock.is-open .logdock-foot { opacity: 1; }
+  @media (max-width: 1180px) { .logdock { display: none; } }
+
+  .user-pill { display: inline-flex; align-items: center; gap: 8px; }
+  .user-pill .u-name { color: var(--text); font-weight: 600; }
+  .user-pill .u-role { font-size: 10.5px; color: var(--text-3); letter-spacing: .5px; }
+  .btn-link {
+    border: 0; background: transparent; color: var(--text-3); cursor: pointer; font-size: 12px;
+    font-family: inherit; padding: 0 0 0 8px; border-left: 1px solid var(--border); margin-left: 2px;
+  }
+  .btn-link:hover { color: var(--cyan); }
+
+  /* ---------- 动效降级 ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    .scan-beam, .scanlines, .ticker::after, .card .chart-box::after, .kpi .val::after { display: none; }
+    .tk-track { animation: none; }
+    .geo-scan-wrap { display: none; }
+    .geo-area.hot { filter: none; }
+  }
+
+  /* ---------- 昨日评分日报 ---------- */
+  .rd-card .rd-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+    gap: 7px;
+    max-height: 330px;
+    overflow-y: auto;
+    margin-top: 8px;
+    padding-right: 4px;
+  }
+  .rd-card .rd-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 11px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: rgba(86, 190, 255, .045);
+  }
+  .rd-card .rd-item .rd-name {
+    font-size: 12.5px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rd-card .rd-item .rd-name .city { color: var(--text-3); margin-right: 5px; }
+  .rd-card .rd-item .rd-scores {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .rd-card .rd-item .rd-scores .p { color: var(--text-2); font-size: 11px; }
+  .rd-card .rd-item .rd-scores b { color: var(--cyan); font-weight: 600; }
+  .rd-card .rd-item .rd-scores b.dpc { color: var(--violet); }
+  .rd-card .rd-item .rd-scores .na { color: var(--text-3); }
+  .rd-card .rd-item .rd-up { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
+  .rd-card .rd-badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    color: var(--text-2);
+  }
+  .rd-card .rd-badge.ok { color: var(--down); border-color: rgba(46, 230, 168, .4); background: var(--down-soft); }
+  .rd-card .rd-badge.warn { color: var(--amber); border-color: rgba(245, 165, 36, .4); background: var(--amber-soft); }
+  .rd-card .rd-status-line {
+    font-size: 12px;
+    color: var(--text-2);
+    margin-top: 8px;
+    line-height: 1.6;
+  }
+  .rd-card .rd-status-line .err { color: var(--amber); font-family: var(--mono); }
+</style>
+</head>
+<body>
+<canvas id="fx-bg"></canvas>
+<div class="scanlines"></div>
+<div class="scan-beam"></div>
+<div class="boot" id="boot">
+  <div class="ring"></div>
+  <div class="txt">SYSTEM ONLINE</div>
+  <div class="bar"><i></i></div>
+</div>
+<div class="wrap">
+
+  <!-- 侧边实时日志窗：固定浮层，不占用文档流 -->
+  <aside class="logdock" id="logdock" aria-label="抓取实时日志">
+    <span class="ld-vert">LIVE&nbsp;LOG</span>
+    <div class="logdock-head">
+      <span class="ld-dot"></span>
+      <span class="ld-title">FETCH LOG</span>
+      <span class="ld-count" id="log-count">--</span>
+    </div>
+    <div class="logdock-body" id="log-body">
+      <div class="log-line info"><span class="m">等待抓取事件…</span></div>
+    </div>
+    <div class="logdock-foot">logs/app.log · 实时</div>
+  </aside>
+
+  <!-- 顶栏：品牌 + 数据状态 + 手动操作 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">鲜</div>
+      <div>
+        <h1>十尾鲜门店数据BI监控系统</h1>
+        <p>收银后台数据定时抓取 · 全门店经营指标实时监控</p>
+      </div>
+    </div>
+    <div class="status-cluster">
+      <span class="pill" id="source-pill"><span class="dot idle" id="crawl-dot"></span><span id="source-text">加载中</span></span>
+      <span class="pill" id="time-pill">最近抓取 <b id="fetch-time" style="font-weight:600">--</b></span>
+      <span class="pill countdown" id="countdown-pill">下次抓取 <b id="countdown" style="font-weight:600">--</b></span>
+      <span class="pill user-pill" id="user-pill">
+        <span class="u-name" id="user-name">--</span>
+        <span class="u-role" id="user-role"></span>
+      </span>
+      <button class="btn" id="btn-refresh" type="button">刷新页面数据</button>
+      <button class="btn danger" id="btn-shutdown" type="button">关闭服务</button>
+      <button class="btn primary" id="btn-crawl" type="button">立即抓取</button>
+    </div>
+  </header>
+
+  <!-- 行情跑马灯：各门店昨日营业额 + 上周同一星期几的对比百分比 -->
+  <div class="ticker" id="ticker">
+    <div class="tk-meta" id="tk-meta"></div>
+    <div class="tk-sum" id="tk-sum"></div>
+    <div class="tk-view"><div class="tk-track" id="tk-track"></div></div>
+  </div>
+
+  <!-- 加载态进度条 -->
+  <div class="loading-track hidden" id="loading-track"><div class="loading-fill"></div></div>
+
+  <!-- 模式提示 -->
+  <div class="banner hidden" id="mode-banner">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M8 4.5v5M8 11.2v.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+    <span id="mode-banner-text">当前为演示数据。</span>
+    <button class="banner-retry hidden" id="banner-retry" type="button">立即重试</button>
+  </div>
+
+  <!-- 筛选行 -->
+  <section class="toolbar">
+    <div class="group">
+      <label>统计日期</label>
+      <div class="seg" id="range-presets">
+        <button type="button" data-preset="today" class="active">今日</button>
+        <button type="button" data-preset="7">近 7 天</button>
+        <button type="button" data-preset="30">近 30 天</button>
+        <button type="button" data-preset="90">近 90 天</button>
+      </div>
+      <span class="date-range">
+        <input type="date" id="date-start" class="date-input" aria-label="开始日期">
+        <span class="date-sep">至</span>
+        <input type="date" id="date-end" class="date-input" aria-label="结束日期">
+      </span>
+    </div>
+    <div class="group">
+      <label for="store-select">门店</label>
+      <select id="store-select"><option value="all">全部门店</option></select>
+    </div>
+    <div class="group">
+      <input class="search" id="search" type="search" placeholder="搜索门店名称或城市" aria-label="搜索门店">
+    </div>
+  </section>
+
+  <!-- 无数据空状态 -->
+  <div class="banner empty-banner hidden" id="empty-banner">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M8 4.5v5M8 11.2v.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+    <span id="empty-banner-text">所选日期范围内暂无营业额数据，请调整日期或确认抓取状态。</span>
+  </div>
+
+  <!-- KPI 指标卡 -->
+  <section class="kpis" id="kpis">
+    <div class="kpi">
+      <div class="label">门店总数</div>
+      <div class="value" id="kpi-stores">--</div>
+      <div class="sub" id="kpi-stores-sub">窗口期内有营业额记录</div>
+    </div>
+    <div class="kpi">
+      <div class="label">窗口期总营业额</div>
+      <div class="value" id="kpi-total">--</div>
+      <div class="sub" id="kpi-total-sub">累计口径</div>
+    </div>
+    <div class="kpi">
+      <div class="label">昨日营业额</div>
+      <div class="value" id="kpi-latest">--</div>
+      <div class="sub" id="kpi-latest-sub">全门店合计</div>
+    </div>
+    <div class="kpi">
+      <div class="label">窗口期总订单</div>
+      <div class="value" id="kpi-orders">--</div>
+      <div class="sub" id="kpi-orders-sub">累计口径</div>
+    </div>
+    <div class="kpi" id="kpi-recharge-card" title="窗口期内会员新增充值额（会员预存），不等于以储值余额结算的会员预存实收">
+      <div class="label">储值金额</div>
+      <div class="value" id="kpi-recharge">--</div>
+      <div class="sub" id="kpi-recharge-sub">窗口期会员新增充值</div>
+    </div>
+    <div class="kpi alert-card">
+      <div class="label">近 7 天告警</div>
+      <div class="value" id="kpi-alerts">--</div>
+      <div class="sub" id="kpi-alerts-sub">按规则实时扫描</div>
+    </div>
+  </section>
+
+  <!-- 图表区 -->
+  <section class="grid">
+    <div class="card span2 table-card">
+      <div class="card-head">
+        <h2>门店全渠道数据明细</h2>
+        <span class="hint" id="table-count">--</span>
+      </div>
+      <div class="table-scroll">
+        <table id="store-table">
+          <thead>
+            <tr>
+              <th>排名</th>
+              <th class="sortable" data-key="store_name">门店<span class="arrow" id="arrow-store_name"></span></th>
+              <th>城市</th>
+              <th id="th-weather" title="门店所在城市实时天气，随抓取周期更新">天气</th>
+              <th class="sortable" data-key="total_revenue">窗口期营业额<span class="arrow" id="arrow-total_revenue"></span></th>
+              <th class="sortable" data-key="meituan_revenue">美团实收<span class="arrow" id="arrow-meituan_revenue"></span></th>
+              <th class="sortable" data-key="douyin_revenue">抖音实收<span class="arrow" id="arrow-douyin_revenue"></span></th>
+              <th class="sortable" data-key="online_pct">线上占比<span class="arrow" id="arrow-online_pct"></span></th>
+              <th class="sortable" data-key="rating_meituan" title="美团平台门店评分，5 分制；与昨日评分对比：升红降绿">美团评分<span class="arrow" id="arrow-rating_meituan"></span></th>
+              <th class="sortable" data-key="rating_dianping" title="大众点评门店评分，5 分制；与昨日评分对比：升红降绿">大众点评评分<span class="arrow" id="arrow-rating_dianping"></span></th>
+              <th class="sortable" data-key="rating_douyin" title="抖音平台门店评分，5 分制；与昨日评分对比：升红降绿">抖音评分<span class="arrow" id="arrow-rating_douyin"></span></th>
+              <th class="sortable" data-key="member_revenue">会员预存实收<span class="arrow" id="arrow-member_revenue"></span></th>
+              <th class="sortable" data-key="recharge" title="点击按会员储值排序，再次点击切换升序/降序">会员储值<span class="arrow" id="arrow-recharge"></span></th>
+              <th class="sortable" data-key="latest_revenue" title="统计当前日期的前一天（Asia/Shanghai 时区）营业额；点击排序"><span class="th-label">昨日营业额</span><span class="th-date" id="th-yday-date">--</span><span class="arrow" id="arrow-latest_revenue"></span></th>
+              <th class="sortable" data-key="mom" title="昨日与上周同一天对比，如周三对比上周三">环比<span class="th-date" id="th-yday-ref">--</span><span class="arrow" id="arrow-mom"></span></th>
+              <th class="sortable" data-key="total_orders">订单数<span class="arrow" id="arrow-total_orders"></span></th>
+              <th class="sortable" data-key="avg_ticket">客单价<span class="arrow" id="arrow-avg_ticket"></span></th>
+              <th>告警</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+          <tfoot id="tfoot"></tfoot>
+        </table>
+        <div class="empty" id="table-empty" hidden>暂无门店营业额数据</div>
+      </div>
+      <div class="legend-note" id="weather-note" hidden>天气数据暂未获取到，稍后随抓取自动补齐</div>
+      <div class="legend-note" id="ratings-note" hidden>平台评分未接入：美团/大众点评由经营参谋评分日报自动回填，抖音由生意经报表集市评分日报每日 09:25 自动回填；缺失的平台显示「--」</div>
+      <div class="legend-note" id="yday-note">昨日营业额：按 Asia/Shanghai 时区取当前日期的前一天（今天周四则展示周三营业额）；环比对比上周同一天（周三对上周三），跨周/跨月/跨年由日历自动推算；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店</div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2 id="trend-title">营业额趋势</h2>
+        <span class="hint" id="trend-hint">全门店按日</span>
+      </div>
+      <div class="chart-box"><canvas id="chart-trend"></canvas></div>
+      <div class="legend-note" id="trend-note">实线为每日总营业额，虚线为平均单店营业额</div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>江浙沪区域实收分布</h2>
+        <span class="hint" id="map-hint">按城市累计实收</span>
+      </div>
+      <div class="map-stage" id="map-stage">
+        <div class="map-canvas" id="cn-map"></div>
+        <div class="map-bars" id="map-bars"></div>
+        <div class="map-fallback" id="map-fallback"></div>
+        <div class="geo-legend" id="geo-legend"></div>
+        <div class="geo-scale"><span>低</span><i></i><span>高</span><span>实收</span></div>
+      </div>
+      <div class="legend-note" id="map-note">柱高对应该城市窗口期实收，柱位取城市中心点；右侧为城市实收前 10 名</div>
+    </div>
+    <div class="card span2 rd-card" id="card-rating-daily">
+      <div class="card-head">
+        <h2>昨日评分日报</h2>
+        <span class="hint" id="rd-meta">加载中…</span>
+      </div>
+      <div class="legend-note" id="rd-status" hidden></div>
+      <div class="rd-grid" id="rd-list" hidden></div>
+      <div class="legend-note">数据来源：经营参谋「门店星级评价报表」每日 09:00 自动下载回填；仅展示业务日期（前一天）评分，不含当天与更早历史数据</div>
+    </div>
+    <div class="card span2 rd-card" id="card-rating-douyin">
+      <div class="card-head">
+        <h2>昨日评分日报（抖音）</h2>
+        <span class="hint" id="dyd-meta">加载中…</span>
+      </div>
+      <div class="legend-note" id="dyd-status" hidden></div>
+      <div class="rd-grid" id="dyd-list" hidden></div>
+      <div class="legend-note">数据来源：抖音来客「生意经 · 报表集市」门店评分报表，每日 09:25 自动创建下载任务回填；仅展示业务日期（前一天）评分，不含当天与更早历史数据</div>
+    </div>
+    <div class="card span2">
+      <div class="card-head">
+        <h2>实收渠道构成</h2>
+        <span class="hint" id="channel-hint">全部门店 · 窗口期累计</span>
+      </div>
+      <div class="chart-box"><canvas id="chart-channel"></canvas></div>
+      <div class="channel-tags" id="channel-tags" hidden></div>
+      <div class="legend-note" id="channel-note">美团含新美大与美团外卖；抖音为抖音券；储值为会员预存实收</div>
+    </div>
+  </section>
+
+  <!-- 告警专区 -->
+  <section class="alerts">
+    <div class="card">
+      <div class="alert-head">
+        <span class="level-dot crit"></span><h2>严重告警</h2>
+        <span class="count-badge crit" id="count-crit">0</span>
+      </div>
+      <div class="alert-list" id="list-crit"></div>
+    </div>
+    <div class="card">
+      <div class="alert-head">
+        <span class="level-dot warn"></span><h2>预警</h2>
+        <span class="count-badge warn" id="count-warn">0</span>
+      </div>
+      <div class="alert-list" id="list-warn"></div>
+    </div>
+    <div class="card">
+      <div class="alert-head">
+        <span class="level-dot sys"></span><h2>抓取状态</h2>
+        <span class="count-badge" id="count-sys">正常</span>
+      </div>
+      <div class="alert-list" id="list-sys"></div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="rule">
+      口径说明：营业额为收银后台「营业实收」口径，订单数以后台导出为准；环比为最新日较前一日的变化。<br>
+      渠道口径：美团 = 新美大实收 + 美团外卖实收；抖音 = 抖音券实收；会员预存实收 = 储值余额支付的消费（非充值）；会员储值 = 当期新增充值金额（含撤销冲减，非消费）；线上占比 =（美团 + 抖音）÷ 实收合计；其余支付方式计入其他。周同比类告警规则见 config.ini 的 alert 配置。<br>
+      天气口径：门店所在城市实时状况（晴/雨/阴等），数据源 wttr.in，随抓取周期更新；获取失败时显示「--」并在表下方提示。<br>
+      评分口径：美团/大众点评/抖音门店评分（5 分制），来自商家后台或定期导入，未接入的平台显示「--」。<br>
+      本系统由 AI 辅助搭建，关键数字请与收银后台核对后使用。
+    </div>
+  </footer>
+</div>
+
+<!-- 关闭服务确认 -->
+<div class="overlay hidden" id="shutdown-confirm">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="shutdown-title">
+    <div class="mark">停</div>
+    <h3 id="shutdown-title">确认关闭服务</h3>
+    <p>关闭后将停止定时抓取与页面数据刷新，本页面随之无法访问。已抓取的数据保存在本地数据库中，不受影响；重新运行 run.py 或双击启动工作台.bat 即可恢复。</p>
+    <div class="actions">
+      <button class="dbtn" id="btn-shutdown-cancel" type="button">取消</button>
+      <button class="dbtn warn" id="btn-shutdown-ok" type="button">确认关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 服务已关闭 -->
+<div class="overlay hidden" id="shutdown-done">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="done-title">
+    <div class="mark">✓</div>
+    <h3 id="done-title">服务已关闭</h3>
+    <p>定时抓取与网页服务已停止，可以关闭本页面。恢复运行请在项目目录执行 run.py，或双击启动工作台.bat。</p>
+    <div class="actions">
+      <button class="dbtn" id="btn-done-ok" type="button">知道了</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ---------- 老内核兼容垫片（电视等低版本浏览器），必须在业务脚本之前加载 ---------- */
+(function () {
+  if (!String.prototype.padStart) {
+    String.prototype.padStart = function (n, ch) {
+      var s = String(this); ch = ch === undefined ? " " : String(ch);
+      while (s.length < n) s = ch.charAt(0) + s;
+      return s;
+    };
+  }
+  if (!String.prototype.padEnd) {
+    String.prototype.padEnd = function (n, ch) {
+      var s = String(this); ch = ch === undefined ? " " : String(ch);
+      while (s.length < n) s = s + ch.charAt(0);
+      return s;
+    };
+  }
+  if (!String.prototype.startsWith) {
+    String.prototype.startsWith = function (p) { return this.lastIndexOf(String(p), 0) === 0; };
+  }
+  if (!String.prototype.endsWith) {
+    String.prototype.endsWith = function (p) {
+      var s = String(this), t = String(p);
+      return s.indexOf(t, s.length - t.length) !== -1;
+    };
+  }
+  if (!Array.prototype.includes) {
+    Array.prototype.includes = function (x) { return this.indexOf(x) !== -1; };
+  }
+  if (!Array.prototype.find) {
+    Array.prototype.find = function (fn) {
+      for (var i = 0; i < this.length; i++) if (fn(this[i], i, this)) return this[i];
+      return undefined;
+    };
+  }
+  if (!Array.from) {
+    Array.from = function (src) { return Array.prototype.slice.call(src); };
+  }
+  if (!Object.assign) {
+    Object.assign = function (t) {
+      for (var i = 1; i < arguments.length; i++) {
+        var src = arguments[i];
+        if (src) for (var k in src) if (Object.prototype.hasOwnProperty.call(src, k)) t[k] = src[k];
+      }
+      return t;
+    };
+  }
+  if (!Object.entries) {
+    Object.entries = function (o) {
+      var r = []; for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) r.push([k, o[k]]);
+      return r;
+    };
+  }
+  if (!Object.values) {
+    Object.values = function (o) {
+      var r = []; for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) r.push(o[k]);
+      return r;
+    };
+  }
+  if (!Number.isFinite) {
+    Number.isFinite = function (v) { return typeof v === "number" && isFinite(v); };
+  }
+  if (window.Element && !Element.prototype.closest) {
+    Element.prototype.closest = function (sel) {
+      var el = this;
+      while (el && el.nodeType === 1) {
+        if (el.matches ? el.matches(sel) : true) return el;
+        el = el.parentElement || el.parentNode;
+      }
+      return null;
+    };
+  }
+  if (!window.URLSearchParams) {
+    window.URLSearchParams = function (init) {
+      this._m = {};
+      var s = String(init || "");
+      if (s.charAt(0) === "?") s = s.slice(1);
+      var pairs = s.split("&");
+      for (var i = 0; i < pairs.length; i++) {
+        var kv = pairs[i].split("=");
+        if (kv[0]) {
+          try { this._m[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || ""); }
+          catch (e) { this._m[kv[0]] = kv[1] || ""; }
+        }
+      }
+    };
+    URLSearchParams.prototype.get = function (k) {
+      return Object.prototype.hasOwnProperty.call(this._m, k) ? this._m[k] : null;
+    };
+  }
+  /* 老内核 canvas 缺口：setLineDash / ellipse（Chromium 31 前无 ellipse） */
+  if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.setLineDash) {
+    CanvasRenderingContext2D.prototype.setLineDash = function () {};
+  }
+  if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.ellipse) {
+    CanvasRenderingContext2D.prototype.ellipse = function (x, y, rx, ry, rot) {
+      this.save(); this.translate(x, y); this.rotate(rot || 0); this.scale(rx, ry);
+      this.arc(0, 0, 1, 0, Math.PI * 2); this.restore();
+    };
+  }
+})();
+</script>
+
+<script src="demo-data.js"></script>
+<script>
+/* 图表库按浏览器能力选择：支持可选链（ES2020）用 Chart.js 4，
+   老内核（电视等）解析不了 v4 的新语法，降级加载 ES5 版 Chart.js 2.9.4 */
+(function () {
+  var modern = false;
+  try {
+    modern = !!window.Promise && !!window.fetch &&
+      new Function("var a = {b: 1}; return a?.b;")() === 1;
+  } catch (e) { modern = false; }
+  document.write('<script src="vendor/chart.umd' + (modern ? ".min.js" : "2.min.js") + '"><\/script>');
+})();
+</script>
+<script>
+(function () {
+  "use strict";
+
+  var SORT_KEYS = ["store_name", "total_revenue", "meituan_revenue",
+                   "douyin_revenue", "online_pct", "rating_meituan", "rating_dianping",
+                   "rating_douyin", "member_revenue", "recharge", "latest_revenue",
+                   "mom", "total_orders", "avg_ticket"];
+
+  var state = {
+    start: "",
+    end: "",
+    storeId: "all",
+    keyword: "",
+    sortKey: "total_revenue",
+    sortDir: -1,
+    countdown: 30,
+    timer: null,
+    hbTimer: null,
+    stopped: false,
+    cityMap: {},
+    weather: {},
+    ratings: {},
+    ratingsMeta: null,
+    // 昨日营业额口径：date=昨日、prevDate=上周同一天（昨日-7天），rev/prev 为 store_id → 当日营业额
+    yday: { date: "", prevDate: "", rev: null, prev: null, error: null },
+    tableAll: [],
+    tableView: [],
+    series: null,
+    overview: null,
+    channels: null,
+    intraday: null,
+    ticker: null,
+    alerts: [],
+    status: null,
+    demo: false,
+    hasReal: false,
+    linkError: null,
+    lastGoodAt: null,
+    // 加载序号：切换门店/日期/窗口期会发起新一轮 loadAll，
+    // 旧一轮响应若晚到直接丢弃，避免旧数据覆盖当前选择（竞态防护）
+    loadSeq: 0
+  };
+  var charts = { trend: null, channel: null };
+
+  /* ---------- 格式化 ---------- */
+  function fmtMoney(v, digits) {
+    if (v === null || v === undefined || isNaN(v)) return "--";
+    var d = digits === undefined ? 0 : digits;
+    return "¥" + Number(v).toLocaleString("zh-CN", { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  function fmtInt(v) {
+    if (v === null || v === undefined || isNaN(v)) return "--";
+    return Number(v).toLocaleString("zh-CN");
+  }
+  function fmtRatio(r) {
+    if (r === null || r === undefined || isNaN(r)) return null;
+    return r * 100;
+  }
+  function fmtPctValue(p) {
+    if (p === null || p === undefined || isNaN(p)) return "--";
+    return (p > 0 ? "+" : "") + p.toFixed(1) + "%";
+  }
+  function fmtAxisMoney(v) {
+    if (Math.abs(v) >= 10000) return (v / 10000).toFixed(1) + "万";
+    return Number(v).toLocaleString("zh-CN");
+  }
+  function nowStamp() {
+    var d = new Date();
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+      p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+  function fmtTime(s) {
+    if (!s) return "--";
+    var d = new Date(String(s).replace(" ", "T"));
+    if (isNaN(d.getTime())) return String(s);
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+  function escapeHtml(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function ratioChip(r, emptyText) {
+    var p = fmtRatio(r);
+    if (p === null) return '<span class="chip flat">' + (emptyText || "无对比") + "</span>";
+    var cls = p > 0.05 ? "up" : (p < -0.05 ? "down" : "flat");
+    var arrow = p > 0.05 ? "▲" : (p < -0.05 ? "▼" : "■");
+    return '<span class="chip ' + cls + '">' + arrow + " " + fmtPctValue(p) + "</span>";
+  }
+  function alertChip(level) {
+    if (level === "critical") return '<span class="chip crit">严重</span>';
+    if (level === "warning") return '<span class="chip warn">预警</span>';
+    return '<span class="chip flat">正常</span>';
+  }
+
+  /* ---------- 日期工具 ---------- */
+  function isoDate(d) {
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+  }
+  function addDays(d, n) {
+    var r = new Date(d.getTime());
+    r.setDate(r.getDate() + n);
+    return r;
+  }
+
+  /* ---- 昨日营业额口径工具 ---- */
+  // 业务日期按 Asia/Shanghai 时区取「今天 + offset 天」，纯自然日，与节假日无关
+  var bizFmt = null;
+  try {
+    bizFmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit"
+    });
+  } catch (e) { bizFmt = null; }
+  function bizDate(offsetDays) {
+    var t = Date.now() + offsetDays * 86400000;
+    if (bizFmt) return bizFmt.format(new Date(t));
+    return new Date(t + 8 * 3600000).toISOString().slice(0, 10);
+  }
+  // 字符串日期平移：用当地正午 12:00 构造，避免夏令时/午夜边界把日期挤到前后一天
+  function shiftDateStr(s, n) {
+    var d = new Date(String(s).replace(/-/g, "/") + " 12:00:00");
+    d.setDate(d.getDate() + n);
+    return isoDate(d);
+  }
+  var WEEKDAY = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  function weekdayOf(s) {
+    var d = new Date(String(s).replace(/-/g, "/") + " 12:00:00");
+    return isNaN(d.getTime()) ? "" : WEEKDAY[d.getDay()];
+  }
+  // 昨日 = 今天 - 1 天；对比基准 = 昨日 - 7 天（同一星期几，跨周/跨月/跨年由 Date 自动推算）
+  function ydayPlan() {
+    var y = bizDate(-1);
+    return { date: y, prevDate: shiftDateStr(y, -7) };
+  }
+  function ydayRev(s) {
+    var m = state.yday.rev;
+    if (!m) return null;
+    var v = m[String(s.store_id)];
+    return (v === undefined || v === null || isNaN(v)) ? null : Number(v);
+  }
+  function ydayPrevRev(s) {
+    var m = state.yday.prev;
+    if (!m) return null;
+    var v = m[String(s.store_id)];
+    return (v === undefined || v === null || isNaN(v)) ? null : Number(v);
+  }
+  // 环比 =（昨日 - 上周同日）/ 上周同日；基准缺失或为 0 时返回 null，不臆造 0%
+  function ydayMom(s) {
+    var a = ydayRev(s), b = ydayPrevRev(s);
+    if (a === null || b === null || b === 0) return null;
+    return (a - b) / b;
+  }
+  // 昨日营业额统计范围：按「当前门店筛选」取门店全集，不能拿窗口内的表格行当范围。
+  // 当日抓取刚开始时表格里可能只有 1 家门店，用它累加会把全门店昨日额算成单店值（如 ¥3,441）。
+  function ydayStats() {
+    var m = state.yday.rev;
+    var out = { sum: 0, count: 0, pairSum: 0, pairPrev: 0, pairCount: 0, mom: null, scope: 0 };
+    if (!m) return out;
+    var single = state.storeId && state.storeId !== "all";
+    var ids = single ? [String(state.storeId)] : Object.keys(m);
+    var prev = state.yday.prev || {};
+    out.scope = single ? 1 : ids.length;
+    ids.forEach(function (id) {
+      var a = m[id];
+      if (a === undefined || a === null || a === "" || isNaN(a)) return;
+      a = Number(a);
+      // 单店筛选时该店昨日无数据，count 为 0，KPI 显示「--」而不是 0
+      (out.sum += a), out.count++;
+      var p = prev[id];
+      if (p !== undefined && p !== null && p !== "" && !isNaN(p) && Number(p) > 0) {
+        out.pairSum += a; out.pairPrev += Number(p); out.pairCount++;
+      }
+    });
+    out.mom = (out.pairCount && out.pairPrev > 0) ? (out.pairSum - out.pairPrev) / out.pairPrev : null;
+    return out;
+  }
+  function windowDays() {
+    if (!state.start || !state.end) return 0;
+    var s = new Date(state.start.replace(/-/g, "/"));
+    var e = new Date(state.end.replace(/-/g, "/"));
+    return Math.round((e - s) / 86400000) + 1;
+  }
+  function windowLabel() {
+    if (!state.start || !state.end) return "";
+    if (state.start === state.end) return "单日 " + state.end;
+    return state.start + " ~ " + state.end + "（" + windowDays() + " 天）";
+  }
+
+  /* ---------- 数字滚动 ---------- */
+  function animateValue(el, to, formatter) {
+    var start = null, duration = 550;
+    function step(ts) {
+      if (!start) start = ts;
+      var p = Math.min(1, (ts - start) / duration);
+      var eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = formatter(to * eased);
+      if (p < 1) requestAnimationFrame(step);
+    }
+    if (el._raf) cancelAnimationFrame(el._raf);
+    el._raf = requestAnimationFrame(step);
+  }
+
+  /* ---------- 图表 ---------- */
+  /* CHART_V2：老内核（电视）降级到 Chart.js 2（ES5），API 与 v4 有差异需分支适配 */
+  var CHART_V2 = !!(window.Chart && parseInt((Chart.version || "0"), 10) < 3);
+  var CHART_FONT = '"PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif';
+  if (window.Chart && !CHART_V2) {
+    Chart.defaults.font.family = CHART_FONT;
+    Chart.defaults.font.size = 11.5;
+    Chart.defaults.color = "#7f9cbe";
+  } else if (window.Chart) {
+    Chart.defaults.font = Chart.defaults.font || {};   /* v2 无 defaults.font，建立占位 */
+    Chart.defaults.font.family = CHART_FONT;
+    Chart.defaults.font.size = 11.5;
+    Chart.defaults.global.defaultFontFamily = CHART_FONT;
+    Chart.defaults.global.defaultFontSize = 11.5;
+    Chart.defaults.global.defaultFontColor = "#7f9cbe";
+  }
+  /* v2 无 Chart.getChart（v3+ API）：按画布元素反查实例，供特效层取样折线像素点 */
+  if (window.Chart && CHART_V2 && !Chart.getChart) {
+    Chart.getChart = function (canvas) {
+      var ids = Object.keys(Chart.instances || {});
+      for (var i = 0; i < ids.length; i++) {
+        var ch = Chart.instances[ids[i]];
+        if (ch && ch.canvas === canvas) return ch;
+      }
+      return null;
+    };
+  }
+  var GRID_COLOR = "rgba(86, 190, 255, .12)";
+
+  /* ---------- 霓虹自发光插件：折线、柱、圆弧统一带光晕 ---------- */
+  var neonGlow = {
+    id: "neonGlow",
+    beforeDatasetDraw: function (chart, args) {
+      var ds = (chart.data.datasets || [])[(args && args.index) || 0] || {};
+      var ctx = chart.ctx;
+      var raw = ds.borderColor || ds.backgroundColor;
+      var color = typeof raw === "string" ? raw : "#38e1ff";
+      if (color.indexOf("rgba") === 0 && color.indexOf(", .0") > -1) color = "#38e1ff";
+      ctx.save();
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = color;
+    },
+    afterDatasetDraw: function (chart) { chart.ctx.restore(); }
+  };
+  if (window.Chart) {
+    if (CHART_V2) {
+      if (Chart.plugins && Chart.plugins.register) Chart.plugins.register(neonGlow);
+      Chart.defaults.global.animation.duration = 720;
+      Chart.defaults.global.animation.easing = "easeOutQuart";
+    } else {
+      Chart.register(neonGlow);
+      Chart.defaults.animation.duration = 720;
+      Chart.defaults.animation.easing = "easeOutQuart";
+    }
+  }
+
+  /* v4 配置 → v2 适配：老内核下把 plugins.legend/tooltip、scales.x/y、cutout
+     翻译成 v2 的等价键名；未识别项忽略，不会崩溃，只是样式略有差异 */
+  function adaptCfgForV2(cfg) {
+    if (!CHART_V2 || !cfg || !cfg.options) return cfg;
+    var o = cfg.options;
+    var v2o = {
+      responsive: o.responsive !== false,
+      maintainAspectRatio: o.maintainAspectRatio !== false,
+      animation: o.animation || { duration: 500 }
+    };
+    if (o.plugins && o.plugins.legend) {
+      var lg = o.plugins.legend, llg = lg.labels || {};
+      v2o.legend = {
+        display: lg.display !== false,
+        position: lg.position || "top",
+        labels: {
+          boxWidth: llg.boxWidth || 14,
+          fontSize: (llg.font && llg.font.size) || 11,
+          padding: llg.padding || 10
+        }
+      };
+    }
+    if (o.plugins && o.plugins.tooltip) {
+      var tt = o.plugins.tooltip;
+      v2o.tooltips = {
+        backgroundColor: tt.backgroundColor || "rgba(0,0,0,.8)",
+        xPadding: 10, yPadding: (tt.padding && tt.padding >= 10) ? 10 : 8,
+        cornerRadius: tt.cornerRadius || 6,
+        borderColor: tt.borderColor, borderWidth: tt.borderWidth || 0,
+        callbacks: tt.callbacks ? {
+          label: function (t) {
+            var fake = {
+              dataset: { label: t._chart && t._chart.data.datasets[t.datasetIndex] ? t._chart.data.datasets[t.datasetIndex].label : "" },
+              parsed: { y: t.value }, dataIndex: t.index
+            };
+            return tt.callbacks.label(fake);
+          }
+        } : undefined
+      };
+    }
+    if (o.scales && (o.scales.x || o.scales.y)) {
+      v2o.scales = {
+        xAxes: [{ gridLines: { display: !(o.scales.x && o.scales.x.grid && o.scales.x.grid.display === false) } }],
+        yAxes: [{
+          gridLines: { color: (o.scales.y && o.scales.y.grid && o.scales.y.grid.color) || GRID_COLOR },
+          ticks: (o.scales.y && o.scales.y.ticks) || {}
+        }]
+      };
+    }
+    if (o.cutout !== undefined) v2o.cutoutPercentage = parseInt(o.cutout, 10) || 50;
+    cfg.options = v2o;
+    return cfg;
+  }
+
+  function isTodayRange() {
+    return !!(state.start && state.end && state.start === state.end && state.start === isoDate(new Date()));
+  }
+
+  /* ---------- 今日分时对比：今日累计 vs 昨日同时段 ---------- */
+  function slotMinutes(ts) {
+    var m = String(ts || "").split(" ")[1] || "";
+    var p = m.split(":");
+    if (p.length < 2) return null;
+    return parseInt(p[0], 10) * 60 + parseInt(p[1], 10);
+  }
+  function mmLabel(m) {
+    var h = Math.floor(m / 60), mm = m % 60;
+    return (h < 10 ? "0" : "") + h + ":" + (mm < 10 ? "0" : "") + mm;
+  }
+  /* 同期对齐：刻度 s 的取值 = 该时刻及之前最近一条快照的累计值（按真实分钟前向填充）。
+     不按 30 分钟桶归并，因为归并会把 10:29 的累计塞进 10:00 档，等于把曲线左移 29 分钟，
+     两条线在同一个刻度上比的就不是同一时刻。30 分钟只决定采样刻度的疏密，不做聚合。
+     单调保证：POS 退款/撤单会让「今日实收」短暂回撤（累计口径出现负增量），
+     曲线取已上报快照的累计峰值（running max）——所有绘制值都取自真实快照，
+     不凭空构造数字；回撤段显示为持平，待实收重新超过峰值后恢复真实值。
+     回撤事件数与合计金额记录在 lastDrops/lastDropSum，供图表下方提示披露。 */
+  function buildSeries(points, slots) {
+    var arr = [];
+    for (var i = 0; i < (points || []).length; i++) {
+      var m = slotMinutes(points[i].ts);
+      if (m === null) continue;
+      arr.push({ m: m, v: points[i].revenue });
+    }
+    arr.sort(function (a, b) { return a.m - b.m; });
+    var out = [], k = -1, last = null;
+    var prevRaw = null, drops = 0, dropSum = 0;
+    for (var s = 0; s < slots.length; s++) {
+      while (k + 1 < arr.length && arr[k + 1].m <= slots[s]) {
+        k++;
+        if (prevRaw !== null && arr[k].v < prevRaw - 1e-9) {
+          drops += 1;
+          dropSum += arr[k].v - prevRaw;
+        }
+        prevRaw = arr[k].v;
+        if (last === null || arr[k].v > last) last = arr[k].v;
+      }
+      out.push(last);
+    }
+    buildSeries.lastDrops = drops;
+    buildSeries.lastDropSum = dropSum;
+    return out;
+  }
+
+  /* 金额轴上限：按峰值上浮 8% 后向上取整到常用刻度档，保证刻度整洁又不浪费留白 */
+  function niceMoneyMax(v) {
+    if (!v || v <= 0) return 100;
+    var exp = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+    var f = v / exp;
+    var ladder = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    for (var i = 0; i < ladder.length; i++) {
+      if (f <= ladder[i]) return ladder[i] * exp;
+    }
+    return 10 * exp;
+  }
+
+  function storeLabel() {
+    if (state.storeId === "all") return "全门店";
+    // 首屏渲染早于门店下拉填充，优先从明细数据里取店名
+    var rows = (state.tableAll && state.tableAll.length ? state.tableAll : state.tableView) || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i].store_id) === String(state.storeId)) return rows[i].store_name;
+    }
+    var sel = document.getElementById("store-select");
+    if (sel && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex] &&
+        sel.options[sel.selectedIndex].value === String(state.storeId)) {
+      return sel.options[sel.selectedIndex].textContent || "单门店";
+    }
+    return "单门店";
+  }
+
+  function renderIntradayChart(intra) {
+    var SLOT = 30;
+    var today = (intra && intra.today) || [];
+    var prev = (intra && intra.prev) || [];
+    var prevTotal = (intra && intra.prev_total) || {};
+
+    var nowD = new Date();
+    var nowMin = nowD.getHours() * 60 + nowD.getMinutes();
+    var firstMin = null, lastMin = null;
+    for (var i = 0; i < today.length; i++) {
+      var m0 = slotMinutes(today[i].ts);
+      if (m0 !== null) { firstMin = m0; break; }
+    }
+    for (var j = today.length - 1; j >= 0; j--) {
+      var m1 = slotMinutes(today[j].ts);
+      if (m1 !== null) { lastMin = m1; break; }
+    }
+    // 时段轴：左端不早于 09:00；右端取最后一个数据点所属档位，
+    // 若该点不在整半点上，额外补一个真实时刻的刻度，保证末点时间不被四舍五入
+    var startMin = 9 * 60;
+    if (firstMin !== null && firstMin < startMin) startMin = Math.floor(firstMin / SLOT) * SLOT;
+    var endMin;
+    if (lastMin === null) {
+      endMin = Math.ceil(Math.max(nowMin, startMin + SLOT) / SLOT) * SLOT;
+    } else {
+      endMin = Math.floor(lastMin / SLOT) * SLOT;
+    }
+    endMin = Math.min(Math.max(endMin, startMin + SLOT), 24 * 60);
+
+    var slots = [];
+    for (var s = startMin; s <= endMin; s += SLOT) slots.push(s);
+    if (lastMin !== null && lastMin % SLOT !== 0 && lastMin > slots[slots.length - 1]) {
+      slots.push(lastMin);
+    }
+    var labels = slots.map(mmLabel);
+    var todayData = buildSeries(today, slots);
+    var todayDrops = buildSeries.lastDrops || 0, todayDropSum = buildSeries.lastDropSum || 0;
+    var prevData = buildSeries(prev, slots);
+    var prevDrops = buildSeries.lastDrops || 0, prevDropSum = buildSeries.lastDropSum || 0;
+
+    // 昨日快照的覆盖起点：早于该时刻的时间轴不绘制对比线
+    var prevFirst = null;
+    for (var q = 0; q < prev.length; q++) {
+      var mq = slotMinutes(prev[q].ts);
+      if (mq === null) continue;
+      if (prevFirst === null || mq < prevFirst) prevFirst = mq;
+    }
+
+    // 两条线在同一时刻已上报的门店数，用于解释早盘累计的差距来源
+    var todayStores = 0, prevStores = 0, prevBestM = -1;
+    if (lastMin !== null) {
+      for (var ti = 0; ti < today.length; ti++) {
+        if (slotMinutes(today[ti].ts) === lastMin) { todayStores = today[ti].store_count || 0; break; }
+      }
+      for (var pj = 0; pj < prev.length; pj++) {
+        var mj = slotMinutes(prev[pj].ts);
+        if (mj === null || mj > lastMin) continue;
+        if (mj >= prevBestM) { prevBestM = mj; prevStores = prev[pj].store_count || 0; }
+      }
+    }
+
+    var peak = 0;
+    todayData.concat(prevData).forEach(function (v) {
+      if (v !== null && v !== undefined && v > peak) peak = v;
+    });
+    var yMax = niceMoneyMax(peak * 1.08);
+
+    // 数据点很少时（例如逐店快照刚开始记录）把圆点画出来，否则整条线看不出落点
+    var dense = 0;
+    todayData.forEach(function (v) { if (v !== null && v !== undefined) dense += 1; });
+    var dotR = dense <= 2 ? 4 : 0;
+
+    var datasets = [{
+      label: "今日累计",
+      data: todayData,
+      borderColor: "#38e1ff", borderWidth: 2.4, tension: .3, spanGaps: false, fill: true,
+      backgroundColor: function (ctx) {
+        var chart = ctx.chart, area = chart.chartArea;
+        if (!area) return "rgba(56,225,255,.12)";
+        var g = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+        g.addColorStop(0, "rgba(56,225,255,.30)");
+        g.addColorStop(1, "rgba(56,225,255,.01)");
+        return g;
+      },
+      pointRadius: dotR, pointHoverRadius: 5
+    }, {
+      label: "昨日同时段",
+      data: prevData,
+      borderColor: "#8b6cff", borderWidth: 1.8, borderDash: [6, 4],
+      tension: .3, spanGaps: false, fill: false,
+      pointRadius: 0, pointHoverRadius: 4
+    }];
+
+    var cfg = {
+      type: "line",
+      data: { labels: labels, datasets: datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: { duration: 560 },
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: true, labels: { boxWidth: 14, boxHeight: 2, font: { size: 11 } } },
+          tooltip: {
+            backgroundColor: "rgba(4, 12, 22, .96)", padding: 10, cornerRadius: 8,
+            borderColor: "rgba(86, 225, 255, .35)", borderWidth: 1,
+            callbacks: {
+              title: function (items) { return items[0].label + " 累计"; },
+              label: function (ctx) {
+                if (ctx.parsed.y === null) return ctx.dataset.label + " 无数据";
+                return ctx.dataset.label + " " + fmtMoney(ctx.parsed.y);
+              }
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, border: { display: false },
+               ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
+          y: { beginAtZero: true, max: yMax, grid: { color: GRID_COLOR }, border: { display: false },
+               ticks: { maxTicksLimit: 6, callback: function (v) { return "¥" + fmtAxisMoney(v); } } }
+        }
+      }
+    };
+    if (charts.trend) { cfg = adaptCfgForV2(cfg); charts.trend.data = cfg.data; charts.trend.options = cfg.options; charts.trend.update(); }
+    else charts.trend = new Chart(document.getElementById("chart-trend"), adaptCfgForV2(cfg));
+
+    var titleEl = document.getElementById("trend-title");
+    if (titleEl) titleEl.textContent = "今日分时营业额（对比昨日同时段）";
+    document.getElementById("trend-hint").textContent =
+      storeLabel() + " · " + (intra.date || state.start) + " · 30 分钟粒度";
+
+    var notes = ["青线为今日累计实收，紫虚线为昨日同一时刻的累计；同一刻度取该时刻及之前最近一次快照"];
+    if (intra && intra.synthetic) {
+      notes.push("该门店自本版本起才记录逐店快照，当前只有一个最新累计点，后续抓取自动补齐曲线");
+    } else if (today.length < 2) {
+      notes.push("今日分时快照刚开始记录（首个 " + (today.length ? today[0].ts.slice(11) : "--") + "），曲线随抓取逐段延展");
+    }
+    if (!prev.length) {
+      notes.push("昨日无该口径的分时快照，暂不绘制对比线；昨日全天累计 " + fmtMoney(prevTotal.revenue || 0));
+    } else if (prevFirst !== null && prevFirst > startMin) {
+      notes.push("昨日 " + mmLabel(prevFirst) + " 之前无快照，该段不可比；昨日全天累计 " +
+        fmtMoney(prevTotal.revenue || 0));
+    }
+    if (todayDrops) {
+      notes.push("今日检测到 " + todayDrops + " 处退款回撤（合计 " + fmtMoney(todayDropSum, 1) +
+        "），回撤段按已上报峰值持平绘制，曲线保持单调不降，待实收超过峰值后恢复真实值");
+    }
+    if (prevDrops) {
+      notes.push("昨日 " + prevDrops + " 处退款回撤（合计 " + fmtMoney(prevDropSum, 1) + "）同样按峰值口径绘制");
+    }
+    if (state.storeId === "all" && todayStores && prevStores && todayStores !== prevStores) {
+      notes.push("今日已报 " + todayStores + " 家、昨日同一时刻 " + prevStores +
+        " 家，早盘差额来自门店上报进度，不是经营下滑");
+    }
+    document.getElementById("trend-note").textContent = notes.join("；");
+  }
+
+  /* ---------- 江浙沪区域实收分布（地图仅用腾讯位置服务，密钥留空则降级为城市排行） ---------- */
+  // 城市中心点（GCJ-02），用于把柱子定位到地图坐标
+  var CITY_LL = {
+    "上海": [121.4737, 31.2304], "苏州": [120.5853, 31.2989], "南京": [118.7969, 32.0603],
+    "杭州": [120.1551, 30.2741], "宁波": [121.5440, 29.8683], "无锡": [120.3119, 31.4912],
+    "常州": [119.9741, 31.8112], "南通": [120.8943, 31.9802], "扬州": [119.4129, 32.3942],
+    "镇江": [119.4250, 32.1879], "泰州": [119.9150, 32.4849], "盐城": [120.1399, 33.3776],
+    "淮安": [119.0153, 33.6104], "连云港": [119.2216, 34.5967], "宿迁": [118.2752, 33.9631],
+    "徐州": [117.1848, 34.2618], "温州": [120.6994, 27.9944], "嘉兴": [120.7555, 30.7461],
+    "湖州": [120.0868, 30.8943], "绍兴": [120.5820, 29.9971], "金华": [119.6495, 29.0895],
+    "台州": [121.4286, 28.6613], "丽水": [119.9218, 28.4672], "衢州": [118.8729, 28.9417],
+    "舟山": [122.2072, 29.9853], "昆山": [120.9807, 31.3856], "常熟": [120.7525, 31.6538],
+    "张家港": [120.5550, 31.8750], "江阴": [120.2867, 31.9200], "宜兴": [119.8233, 31.3400],
+    "启东": [121.6576, 31.8086], "海门": [121.1766, 31.8697], "如皋": [120.5738, 32.3767],
+    "东台": [120.3206, 32.8518], "兴化": [119.8527, 32.9100], "靖江": [120.2730, 32.0250],
+    "温岭": [121.3850, 28.3710], "余杭": [120.0000, 30.4200], "萧山": [120.2643, 30.1840],
+    "鄞州": [121.5470, 29.8160], "平阳": [120.5650, 27.6620], "龙港": [120.5480, 27.5800],
+    "海安": [120.4670, 32.5330]
+  };
+
+  var mapCtl = { cfg: null, map: null, list: [], max: 0 };
+
+  function compactMoney(v) {
+    if (v === null || v === undefined || isNaN(v)) return "--";
+    if (Math.abs(v) >= 10000) return "¥" + (v / 10000).toFixed(1) + "万";
+    return fmtMoney(v);
+  }
+
+  function cityAggregate(rows) {
+    var agg = {};
+    (rows || []).forEach(function (s) {
+      var c = parentCity(s.city || "");
+      if (!c) return;
+      if (!agg[c]) agg[c] = { city: c, value: 0, stores: 0 };
+      agg[c].value += (s.total_revenue || 0);
+      agg[c].stores += 1;
+    });
+    return Object.keys(agg).map(function (k) { return agg[k]; })
+      .sort(function (a, b) { return b.value - a.value; });
+  }
+
+  /* 县级市 / 市辖区归并到地级市，保证轮廓填色与数据口径一致 */
+  var CITY_PARENT = {
+    "昆山": "苏州", "常熟": "苏州", "张家港": "苏州", "太仓": "苏州", "吴江": "苏州",
+    "江阴": "无锡", "宜兴": "无锡",
+    "余杭": "杭州", "萧山": "杭州", "临平": "杭州", "富阳": "杭州",
+    "海门": "南通", "启东": "南通", "如皋": "南通", "海安": "南通",
+    "靖江": "泰州", "兴化": "泰州", "泰兴": "泰州",
+    "东台": "盐城", "大丰": "盐城",
+    "温岭": "台州", "玉环": "台州",
+    "平阳": "温州", "苍南": "温州", "龙港": "温州",
+    "鄞州": "宁波", "慈溪": "宁波", "余姚": "宁波"
+  };
+
+  function parentCity(name) {
+    return CITY_PARENT[name] || name;
+  }
+
+  var geoCache = null;
+  var geoPending = false;
+
+  function mapBox() {
+    var host = document.getElementById("map-fallback");
+    var r = host ? host.getBoundingClientRect() : null;
+    return { w: (r && r.width) || 660, h: (r && r.height) || 306 };
+  }
+
+  function makeProjection(bbox, w, h, padLeft, padRight) {
+    var padL = padLeft === undefined ? 16 : padLeft;
+    var padR = padRight === undefined ? 16 : padRight;
+    var padTop = 22, padBottom = 12;
+    var midLat = (bbox[1] + bbox[3]) / 2;
+    var kx = Math.cos(midLat * Math.PI / 180);
+    var gw = (bbox[2] - bbox[0]) * kx, gh = bbox[3] - bbox[1];
+    var s = Math.min((w - padL - padR) / gw, (h - padTop - padBottom) / gh);
+    var ox = padL + ((w - padL - padR) - gw * s) / 2;
+    var oy = padTop + ((h - padTop - padBottom) - gh * s) / 2;
+    return function (lng, lat) {
+      return { x: ox + (lng - bbox[0]) * kx * s, y: oy + (bbox[3] - lat) * s };
+    };
+  }
+
+  function ringsToPath(rings, proj) {
+    var d = "";
+    for (var i = 0; i < rings.length; i++) {
+      var ring = rings[i];
+      for (var k = 0; k < ring.length; k++) {
+        var p = proj(ring[k][0], ring[k][1]);
+        d += (k === 0 ? "M" : "L") + p.x.toFixed(1) + " " + p.y.toFixed(1);
+      }
+      d += "Z";
+    }
+    return d;
+  }
+
+  /* 用矢量行政区划绘制轮廓底图，再叠加城市柱状 */
+  function renderChoropleth(list, max) {
+    var host = document.getElementById("map-fallback");
+    if (!host) return;
+    var box = mapBox();
+
+    function paint(geo) {
+      // 右侧榜单需要留白，地图向左让位；窄屏隐藏榜单、地图居中
+      var legendW = box.w >= 560 ? 168 : 0;
+      var proj = makeProjection(geo.bbox, box.w, box.h, 14, legendW ? legendW + 10 : 14);
+      mapCtl.proj = proj;
+      var valBy = {};
+      list.forEach(function (it) { valBy[parentCity(it.city)] = it; });
+
+      var areas = geo.cities.slice();
+      (geo.provinces || []).forEach(function (p) {
+        if (p.name === "上海市") areas.push({ name: "上海市", rings: p.rings });
+      });
+
+      // 实收前 3 名城市做呼吸高亮，其余保持静态填色以保证读数稳定
+      var hot = {};
+      list.slice(0, 3).forEach(function (it) { hot[parentCity(it.city)] = 1; });
+
+      var shapes = areas.map(function (a) {
+        var key = a.name.replace(/(市|省)$/, "");
+        var hit = valBy[key];
+        var t = hit && max > 0 ? Math.min(1, hit.value / max) : 0;
+        var fill = hit
+          ? "rgba(56, 225, 255, " + (0.10 + 0.40 * t).toFixed(3) + ")"
+          : "rgba(70, 120, 165, .10)";
+        var title = hit
+          ? key + "　¥" + (hit.value / 10000).toFixed(1) + " 万　" + hit.stores + " 家门店"
+          : key + "　无数据";
+        return '<path class="geo-area' + (hit ? " on" : "") + (hot[key] ? " hot" : "") + '" d="' +
+          ringsToPath(a.rings, proj) + '" fill="' + fill + '">' +
+          "<title>" + escapeHtml(title) + "</title></path>";
+      }).join("");
+
+      var provDs = (geo.provinces || []).map(function (p) {
+        return ringsToPath(p.rings, proj);
+      });
+      var outlines = provDs.map(function (d) {
+        return '<path class="geo-prov" d="' + d + '"></path>';
+      }).join("");
+
+      // 扫描光带只在陆地轮廓内掠过，靠 clipPath 裁切
+      var clip = provDs.length
+        ? '<clipPath id="geoClip">' + provDs.map(function (d) {
+            return '<path d="' + d + '"></path>';
+          }).join("") + "</clipPath>"
+        : "";
+      var noMotion = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      var scan = (provDs.length && !noMotion)
+        ? '<g class="geo-scan-wrap" clip-path="url(#geoClip)">' +
+          '<rect class="geo-scan" x="-90" y="0" width="90" height="' + box.h +
+          '" fill="url(#geoScanGrad)">' +
+          '<animate attributeName="x" from="-90" to="' + box.w + '" dur="12s" repeatCount="indefinite"></animate>' +
+          "</rect></g>"
+        : "";
+
+      // 柱状与底图同处一个坐标系，避免 SVG 缩放后柱位漂移
+      var bars = "";
+      if (max > 0) {
+        list.slice(0, 12).forEach(function (it, i) {
+          var ll = CITY_LL[it.city];
+          if (!ll) return;
+          var p = proj(ll[0], ll[1]);
+          var h = Math.max(5, (it.value / max) * 86);
+          var delay = i * 55;
+          var tip = it.city + "　实收 ¥" + (it.value / 10000).toFixed(1) + " 万　" + it.stores + " 家门店";
+          bars += '<g class="geo-bar"><title>' + escapeHtml(tip) + "</title>" +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) +
+            '" r="1.8" style="animation-delay:' + (delay + 320) + 'ms"></circle>' +
+            '<rect x="' + (p.x - 4).toFixed(1) + '" y="' + (p.y - h).toFixed(1) +
+            '" width="8" height="' + h.toFixed(1) + '" rx="2.5" style="animation-delay:' + delay + 'ms"></rect></g>';
+        });
+      }
+
+      host.classList.add("has-geo");
+      var stage = document.getElementById("map-stage");
+      if (stage) stage.classList.toggle("with-legend", legendW > 0);
+      host.innerHTML = '<svg class="geo-svg" viewBox="0 0 ' + box.w + " " + box.h +
+        '" preserveAspectRatio="xMidYMid meet">' +
+        "<defs>" +
+        '<linearGradient id="geoBarGrad" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0" stop-color="#b6f8ff" stop-opacity=".95"></stop>' +
+        '<stop offset="1" stop-color="#38e1ff" stop-opacity=".22"></stop>' +
+        "</linearGradient>" +
+        '<linearGradient id="geoScanGrad" x1="0" y1="0" x2="1" y2="0">' +
+        '<stop offset="0" stop-color="#8ff3ff" stop-opacity="0"></stop>' +
+        '<stop offset=".5" stop-color="#b6f8ff" stop-opacity=".30"></stop>' +
+        '<stop offset="1" stop-color="#8ff3ff" stop-opacity="0"></stop>' +
+        "</linearGradient>" + clip +
+        "</defs>" +
+        shapes + outlines + scan + bars + "</svg>";
+      var bars2 = document.getElementById("map-bars");
+      if (bars2) bars2.innerHTML = "";
+      renderGeoLegend(list, max, legendW > 0);
+    }
+
+    if (geoCache) { paint(geoCache); return; }
+    if (geoPending) return;
+    geoPending = true;
+    fetch("geo/jiangzhehu.json", { cache: "force-cache" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (geo) {
+        geoPending = false;
+        if (!geo) throw new Error("geo missing");
+        geoCache = geo;
+        renderChoropleth(list, max);
+      })
+      .catch(function () {
+        geoPending = false;
+        host.innerHTML = '<div class="mf-tip">轮廓底图加载失败，请检查 web/geo/jiangzhehu.json</div>';
+      });
+  }
+
+  /* 轮廓模式下的城市实收榜单：替代地图内文字，避免密集区标签互相遮挡 */
+  function renderGeoLegend(list, max, show) {
+    var el = document.getElementById("geo-legend");
+    if (!el) return;
+    if (!show) { el.innerHTML = ""; return; }
+    var rows = list.slice(0, 10).map(function (it, i) {
+      var w = max > 0 ? Math.max(3, Math.round(it.value / max * 100)) : 0;
+      return '<div class="lg-row' + (i < 3 ? " top" : "") + '">' +
+        '<i class="bg" style="width:' + w + '%;animation-delay:' + (i * 60) + 'ms"></i>' +
+        '<span class="cn">' + escapeHtml(it.city) + "</span>" +
+        '<b class="amt">' + compactMoney(it.value) + "</b>" +
+        '<span class="st">' + it.stores + "</span></div>";
+    }).join("");
+    el.innerHTML = '<div class="lg-head"><span>城市</span><span>实收</span><span>店</span></div>' + rows;
+  }
+
+  function drawMapBars() {
+    var host = document.getElementById("map-bars");
+    if (!host) return;
+    host.innerHTML = "";
+    var max = mapCtl.max;
+    if (!max) return;
+    mapCtl.list.slice(0, 12).forEach(function (it) {
+      var ll = CITY_LL[it.city];
+      if (!ll) return;
+      var p;
+      if (mapCtl.map && window.TMap) p = mapCtl.map.projectToContainer(new TMap.LatLng(ll[1], ll[0]));
+      else if (mapCtl.proj) p = mapCtl.proj(ll[0], ll[1]);
+      if (!p || isNaN(p.x) || isNaN(p.y)) return;
+      var h = max > 0 ? Math.max(6, (it.value / max) * 74) : 6;
+      var el = document.createElement("div");
+      el.className = "map-bar";
+      el.style.left = p.x + "px";
+      el.style.top = p.y + "px";
+      el.innerHTML = '<span class="v">' + compactMoney(it.value) + "</span>" +
+                     '<i class="b" style="height:' + h.toFixed(0) + 'px"></i>' +
+                     '<span class="l">' + escapeHtml(it.city) + "</span>";
+      el.title = it.city + "　窗口期实收 " + fmtMoney(it.value) + "　" + it.stores + " 家门店";
+      host.appendChild(el);
+    });
+    relaxMapBars(host);
+  }
+
+  /* 城市密集区（苏州、上海、无锡一带）标签互相遮挡：按实收从大到小做水平避让 */
+  function relaxMapBars(host) {
+    var placed = [];
+    var steps = [0, 30, -30, 58, -58];
+    Array.prototype.forEach.call(host.children, function (el) {
+      var w = el.offsetWidth || 60, h = el.offsetHeight || 90;
+      var x = parseFloat(el.style.left) || 0;
+      var y = parseFloat(el.style.top) || 0;
+      for (var i = 0; i < steps.length; i++) {
+        var rx = x + steps[i];
+        var box = { l: rx - w / 2, r: rx + w / 2, t: y - h, b: y };
+        var hit = placed.some(function (o) {
+          return !(box.r < o.l || box.l > o.r || box.b < o.t || box.t > o.b);
+        });
+        if (!hit) {
+          el.style.left = rx + "px";
+          placed.push(box);
+          return;
+        }
+      }
+      placed.push({ l: x - w / 2, r: x + w / 2, t: y - h, b: y });
+    });
+  }
+
+  function createMap(cfg) {
+    if (mapCtl.map || !window.TMap) return;
+    var c = cfg.center || [31.2, 119.6];
+    mapCtl.map = new TMap.Map("cn-map", {
+      center: new TMap.LatLng(c[0], c[1]),
+      zoom: cfg.zoom || 7,
+      showControl: false
+    });
+    mapCtl.map.on("idle", drawMapBars);
+    mapCtl.map.on("camerachange", drawMapBars);
+    drawMapBars();
+  }
+
+  function initMap(cfg) {
+    if (window.TMap) { createMap(cfg); return; }
+    var s = document.createElement("script");
+    s.src = "https://map.qq.com/api/gljs?v=1.exp&key=" + encodeURIComponent(cfg.key);
+    s.onload = function () { createMap(cfg); };
+    s.onerror = function () {
+      var fb = document.getElementById("map-fallback");
+      if (fb) { fb.style.display = ""; renderChoropleth(mapCtl.list, mapCtl.max); }
+    };
+    document.head.appendChild(s);
+  }
+
+  var mapResizeTimer = null;
+  window.addEventListener("resize", function () {
+    if (mapCtl.map) return;
+    clearTimeout(mapResizeTimer);
+    mapResizeTimer = setTimeout(function () { renderMap(currentMapRows()); }, 220);
+  });
+  /* 渠道图自适应：窗口宽度跨过宽/窄断点时重算旁侧图例 vs 下方标签行的布局 */
+  var channelResizeTimer = null;
+  window.addEventListener("resize", function () {
+    clearTimeout(channelResizeTimer);
+    channelResizeTimer = setTimeout(function () {
+      if (state.channels) renderChannelDonut(state.channels);
+    }, 220);
+  });
+
+  // 地图数据源随门店筛选收敛：单店视图只统计该店所在城市
+  function currentMapRows() {
+    if (state.storeId === "all") return state.tableAll;
+    // 单店无数据时返回空集，不退回全量，否则地图口径与单店 KPI 冲突
+    return state.tableView || [];
+  }
+
+  function renderMap(rows) {
+    var list = cityAggregate(rows);
+    mapCtl.list = list;
+    mapCtl.max = list.length ? list[0].value : 0;
+    var hint = document.getElementById("map-hint");
+    if (hint) {
+      if (!list.length) {
+        hint.textContent = "按城市累计实收";
+      } else if (state.storeId !== "all") {
+        hint.textContent = "单店视图 · " + list[0].city + " · 实收 " + fmtMoney(list[0].value);
+      } else {
+        hint.textContent = "按城市累计实收 · 覆盖 " + list.length + " 城";
+      }
+    }
+    function withCfg(cfg) {
+      mapCtl.cfg = cfg;
+      var key = (cfg && cfg.key) || "";
+      var fallbackEl = document.getElementById("map-fallback");
+      var canvasEl = document.getElementById("cn-map");
+      var noteEl = document.getElementById("map-note");
+      if (!key) {
+        if (fallbackEl) fallbackEl.style.display = "";
+        if (canvasEl) canvasEl.style.display = "none";
+        renderChoropleth(list, mapCtl.max);
+        if (noteEl) noteEl.innerHTML = "底图为江苏、浙江、上海行政区划矢量轮廓（DataV.GeoAtlas），" +
+          "面色深浅表示该市窗口期实收；仅作经营分析示意，不作为测绘成果";
+        return;
+      }
+      if (noteEl) noteEl.textContent = "柱高对应该城市窗口期实收，柱位取城市中心点（GCJ-02）";
+      if (fallbackEl) fallbackEl.style.display = "none";
+      if (canvasEl) canvasEl.style.display = "";
+      initMap(cfg);
+    }
+    if (mapCtl.cfg) { withCfg(mapCtl.cfg); return; }
+    getJson("api/mapconfig").then(withCfg).catch(function () {
+      renderChoropleth(list, mapCtl.max);
+    });
+  }
+
+  function renderTrendChart(series) {
+    var titleEl = document.getElementById("trend-title");
+    if (isTodayRange() && state.intraday) {
+      renderIntradayChart(state.intraday);
+      return;
+    }
+    if (titleEl) titleEl.textContent = "营业额趋势";
+    var labels = (series && series.labels || []).map(function (d) { return d.length >= 10 ? d.slice(5) : d; });
+    var datasets;
+    if (state.storeId !== "all" && series && series.stores && series.stores.length) {
+      var store = series.stores[0];
+      datasets = [{
+        label: store.store_name,
+        data: store.data,
+        borderColor: "#38e1ff",
+        backgroundColor: "rgba(56, 225, 255, .10)",
+        borderWidth: 2.2, tension: .35, fill: true, spanGaps: true,
+        pointRadius: 3, pointBackgroundColor: "#9bf3ff"
+      }];
+    } else {
+      datasets = [
+        {
+          label: "每日总营业额",
+          data: (series && series.total) || [],
+          borderColor: "#38e1ff", borderWidth: 2.2, tension: .35, fill: true, spanGaps: true,
+          backgroundColor: function (ctx) {
+            var chart = ctx.chart, area = chart.chartArea;
+            if (!area) return "rgba(56,225,255,.12)";
+            var g = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+            g.addColorStop(0, "rgba(56,225,255,.30)");
+            g.addColorStop(1, "rgba(56,225,255,.01)");
+            return g;
+          },
+          pointRadius: 0, pointHoverRadius: 5
+        },
+        {
+          label: "平均单店营业额",
+          data: (series && series.average) || [],
+          borderColor: "#f5a524", borderWidth: 1.8, borderDash: [6, 4],
+          tension: .35, fill: false, spanGaps: true, pointRadius: 0, pointHoverRadius: 4
+        }
+      ];
+    }
+    var cfg = {
+      type: "line",
+      data: { labels: labels, datasets: datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: { duration: 500 },
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: state.storeId === "all", labels: { boxWidth: 14, boxHeight: 2, font: { size: 11 } } },
+          tooltip: {
+            backgroundColor: "rgba(4, 12, 22, .96)", padding: 10, cornerRadius: 8,
+            borderColor: "rgba(86, 225, 255, .35)", borderWidth: 1,
+            callbacks: { label: function (ctx) { return ctx.dataset.label + " " + fmtMoney(ctx.parsed.y); } }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, border: { display: false } },
+          y: { grid: { color: GRID_COLOR }, border: { display: false },
+               ticks: { callback: function (v) { return "¥" + fmtAxisMoney(v); } } }
+        }
+      }
+    };
+    if (charts.trend) { cfg = adaptCfgForV2(cfg); charts.trend.data = cfg.data; charts.trend.options = cfg.options; charts.trend.update(); }
+    else charts.trend = new Chart(document.getElementById("chart-trend"), adaptCfgForV2(cfg));
+    document.getElementById("trend-hint").textContent =
+      (state.storeId === "all" ? "全门店按日" : "单门店按日") + " · " + windowLabel();
+    document.getElementById("trend-note").textContent = state.storeId === "all"
+      ? "实线为每日总营业额，虚线为平均单店营业额"
+      : "当前展示所选门店的每日营业额";
+  }
+
+  /* ---------- 渠道图表 ---------- */
+  // 环形图中心文字：美团 + 抖音占比
+  var channelCenterPlugin = {
+    id: "channelCenter",
+    afterDraw: function (chart) {
+      if (chart.config.type !== "doughnut") return;
+      var area = chart.chartArea;
+      if (!area) return;
+      var online = state.channels && state.channels.online;
+      var pct = (online && online.pct !== null && online.pct !== undefined)
+        ? (online.pct * 100).toFixed(1) + "%" : "--";
+      var ctx = chart.ctx;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#eaf9ff";
+      ctx.font = "600 21px " + Chart.defaults.font.family;
+      ctx.fillText(pct, (area.left + area.right) / 2, (area.top + area.bottom) / 2 - 9);
+      ctx.fillStyle = "#7f9cbe";
+      ctx.font = "11px " + Chart.defaults.font.family;
+      ctx.fillText("美团+抖音占比", (area.left + area.right) / 2, (area.top + area.bottom) / 2 + 13);
+      ctx.restore();
+    }
+  };
+
+  /* 渠道颜色标签：色块直接取每个渠道 segment 的原色（g.color 与 Chart backgroundColor 同源），
+     标签为 HTML 流式布局（flex wrap），围绕在环形图下方，不会与图形元素重叠。
+     悬停标签 ↔ 高亮对应扇区双向联动；老内核无对应 API 时静默跳过，仅保留标签展示。 */
+  function bindChannelTags(tagsEl) {
+    if (!tagsEl || tagsEl.dataset.bound) return;
+    tagsEl.dataset.bound = "1";
+    function tagFromEvent(e) {
+      var t = e.target;
+      while (t && t !== tagsEl && !(t.classList && t.classList.contains("channel-tag"))) t = t.parentNode;
+      return (t && t !== tagsEl) ? t : null;
+    }
+    tagsEl.addEventListener("mouseover", function (e) {
+      var tag = tagFromEvent(e);
+      if (!tag || !charts.channel) return;
+      var idx = parseInt(tag.getAttribute("data-idx"), 10);
+      try {
+        if (charts.channel.setActiveElements) {
+          charts.channel.setActiveElements([{ datasetIndex: 0, index: idx }]);
+          charts.channel.update();
+        }
+      } catch (err) { /* v2 老内核无此 API，忽略 */ }
+      Array.prototype.forEach.call(tagsEl.children, function (el, i) {
+        if (el.classList) el.classList.toggle("dim", i !== idx);
+      });
+    });
+    tagsEl.addEventListener("mouseleave", function () {
+      try {
+        if (charts.channel && charts.channel.setActiveElements) {
+          charts.channel.setActiveElements([]);
+          charts.channel.update();
+        }
+      } catch (err) { /* 忽略 */ }
+      Array.prototype.forEach.call(tagsEl.children, function (el) {
+        if (el.classList) el.classList.remove("dim");
+      });
+    });
+  }
+
+  function renderChannelTags(groups, hasData) {
+    var tagsEl = document.getElementById("channel-tags");
+    bindChannelTags(tagsEl);
+    if (!tagsEl) return;
+    if (!hasData) {
+      tagsEl.innerHTML = "";
+      tagsEl.hidden = true;
+      return;
+    }
+    var html = "";
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      var pct = (g.pct * 100).toFixed(1) + "%";
+      html += '<span class="channel-tag" data-idx="' + i +
+        '" title="' + escapeHtml(g.label) + " " + fmtMoney(g.amount) + "（" + pct + '）">' +
+        '<span class="swatch" style="background:' + g.color + ';color:' + g.color + '"></span>' +
+        '<span class="name">' + escapeHtml(g.label) + "</span>" +
+        '<span class="val">' + fmtMoney(g.amount) + "</span>" +
+        '<span class="pct">' + pct + "</span>" +
+        "</span>";
+    }
+    tagsEl.innerHTML = html;
+    tagsEl.hidden = false;
+  }
+
+  /* 渠道引导线图例：为每个 amount>0 的扇区画「弧缘→肘线→箭头」引导线，
+     在图表两侧标注 色点+渠道名+金额+占比；左右两列各按 y 排序并强制最小间距防重叠。
+     角度不读图表内部角度字段，按 doughnut 默认 12 点起点顺时针自行推算，v2/v4 内核通用；
+     仅画线与文字，不改动扇区本体（颜色/半径/中心文字均不变）；
+     窄容器时由调用方回退为下方标签行，本插件自动跳过。 */
+  var channelLeaderPlugin = {
+    id: "channelLeader",
+    afterDraw: function (chart) {
+      var groups = chart.$channelGroups;
+      if (!chart.$channelCallouts || !groups || !groups.length) return;
+      var area = chart.chartArea;
+      var meta = chart.getDatasetMeta ? chart.getDatasetMeta(0) : null;
+      var arc0 = meta && meta.data && meta.data[0];
+      if (!area || !arc0) return;
+      var m0 = arc0._model || arc0;
+      var cx = m0.x, cy = m0.y;
+      var R = Math.max(m0.outerRadius || 0, 0);
+      if (!R) return;
+      var total = 0, i, g, v;
+      for (i = 0; i < groups.length; i++) total += Math.max(groups[i].amount, 0);
+      if (total <= 0) return;
+      /* 按默认起点（12 点方向）顺时针累计推算每个扇区中线角 */
+      var left = [], right = [], cum = 0;
+      for (i = 0; i < groups.length; i++) {
+        g = groups[i]; v = Math.max(g.amount, 0);
+        if (v <= 0) continue;
+        var mid = -Math.PI / 2 + Math.PI * 2 * (cum + v / 2) / total;
+        cum += v;
+        var item = { g: g, mid: mid, y: cy + Math.sin(mid) * (R + 16) };
+        (Math.cos(mid) < 0 ? left : right).push(item);
+      }
+      /* 同侧标签自上而下排序，强制最小垂直间距，防止文字相互压叠 */
+      var GAP = 30, minY = area.top + 14, maxY = area.bottom - 14;
+      function layoutSide(list) {
+        list.sort(function (a, b) { return a.y - b.y; });
+        var j, y;
+        for (j = 0; j < list.length; j++) {
+          y = list[j].y;
+          if (j > 0 && y - list[j - 1].ly0 < GAP) y = list[j - 1].ly0 + GAP;
+          list[j].ly0 = Math.min(Math.max(y, minY), maxY);
+        }
+        for (j = list.length - 2; j >= 0; j--) {
+          if (list[j + 1].ly0 - list[j].ly0 < GAP) list[j].ly0 = list[j + 1].ly0 - GAP;
+        }
+      }
+      layoutSide(left);
+      layoutSide(right);
+      var fam = (Chart.defaults && Chart.defaults.font && Chart.defaults.font.family) ||
+                (Chart.defaults && Chart.defaults.global && Chart.defaults.global.font &&
+                 Chart.defaults.global.font.family) || "sans-serif";
+      var ctx = chart.ctx;
+      ctx.save();
+      ctx.textBaseline = "middle";
+      function draw(it, isLeft) {
+        var g2 = it.g;
+        var ax = cx + Math.cos(it.mid) * (R + 2);
+        var ay = cy + Math.sin(it.mid) * (R + 2);
+        var dir = isLeft ? -1 : 1;
+        var elbowX = cx + dir * (R + 12);
+        var anchor = isLeft ? area.left - 16 : area.right + 16;
+        var lineEndX = anchor + dir * 14;
+        var ly = it.ly0;
+        /* 引导线：弧缘 → 肘点 → 水平段 */
+        ctx.strokeStyle = g2.color;
+        ctx.lineWidth = 1.2;
+        ctx.globalAlpha = .8;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(elbowX, ly);
+        ctx.lineTo(lineEndX, ly);
+        ctx.stroke();
+        /* 箭头头部：指向标签一侧 */
+        ctx.beginPath();
+        ctx.moveTo(lineEndX - dir * 5, ly - 3.2);
+        ctx.lineTo(lineEndX, ly);
+        ctx.lineTo(lineEndX - dir * 5, ly + 3.2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        /* 色点（颜色标识） */
+        ctx.fillStyle = g2.color;
+        ctx.beginPath();
+        ctx.arc(anchor + dir * 6, ly, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        /* 名称 + 数值两行，文字向远离饼图方向延伸，不遮挡扇区 */
+        ctx.textAlign = isLeft ? "right" : "left";
+        ctx.fillStyle = "#eaf9ff";
+        ctx.font = "600 11.5px " + fam;
+        ctx.fillText(g2.label, anchor, ly - 8);
+        ctx.fillStyle = "#8fb0d8";
+        ctx.font = "10.5px " + fam;
+        ctx.fillText(fmtMoney(g2.amount) + " · " + (g2.pct * 100).toFixed(1) + "%", anchor, ly + 9);
+      }
+      for (i = 0; i < left.length; i++) draw(left[i], true);
+      for (i = 0; i < right.length; i++) draw(right[i], false);
+      ctx.restore();
+    }
+  };
+
+  function renderChannelDonut(channels) {
+    var groups = (channels && channels.groups) || [];
+    var hasData = groups.length > 0 && groups.some(function (g) { return g.amount > 0; });
+    document.getElementById("channel-hint").textContent = state.storeId === "all"
+      ? "全部门店 · " + windowLabel() : "当前门店 · " + windowLabel();
+    if (!hasData) {
+      document.getElementById("channel-note").textContent = "暂无渠道数据（后台未返回支付明细或窗口期内无记录）";
+    } else {
+      document.getElementById("channel-note").textContent =
+        "美团含新美大与美团外卖；抖音为抖音券；储值为会员预存实收";
+    }
+    var canvasEl = document.getElementById("chart-channel");
+    /* 宽容器：两侧预留引导图例区（饼图半径本就受 300px 高度约束，留白不改变其大小与样式）；
+       窄容器放不下旁侧图例，回退为下方标签行。 */
+    var boxW = (canvasEl.parentNode && canvasEl.parentNode.clientWidth) || 900;
+    var padSide = boxW >= 660 ? 195 : (boxW >= 500 ? 130 : 8);
+    var useCallouts = padSide >= 120;
+    var cfg = {
+      type: "doughnut",
+      data: {
+        labels: groups.map(function (g) { return g.label; }),
+        datasets: [{
+          data: groups.map(function (g) { return g.amount; }),
+          backgroundColor: groups.map(function (g) { return g.color; }),
+          borderColor: "#071120",
+          borderWidth: 2,
+          hoverOffset: 6
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: "64%",
+        animation: { duration: 500 },
+        layout: { padding: { top: 8, bottom: 8, left: padSide, right: padSide } },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: "rgba(4, 12, 22, .96)", padding: 10, cornerRadius: 8,
+            borderColor: "rgba(86, 225, 255, .35)", borderWidth: 1,
+            callbacks: {
+              label: function (ctx) {
+                var g = groups[ctx.dataIndex];
+                return g.label + " " + fmtMoney(g.amount) + "（" + (g.pct * 100).toFixed(1) + "%）";
+              }
+            }
+          }
+        }
+      },
+      plugins: [channelCenterPlugin, channelLeaderPlugin]
+    };
+    /* 宽屏：旁侧引导图例取代下方标签行（信息重复）；窄屏：回退下方标签行 */
+    renderChannelTags(groups, hasData && !useCallouts);
+    if (charts.channel) {
+      charts.channel.$channelGroups = groups;
+      charts.channel.$channelCallouts = useCallouts;
+      charts.channel.data = cfg.data; charts.channel.options = cfg.options; charts.channel.update();
+    } else {
+      charts.channel = new Chart(canvasEl, adaptCfgForV2(cfg));
+      charts.channel.$channelGroups = groups;
+      charts.channel.$channelCallouts = useCallouts;
+    }
+  }
+
+  /* ---------- 状态与 KPI ---------- */
+  function renderStatus() {
+    var st = state.status || {};
+    var isMock = st.mode === "mock";
+    var failed = st.last_status === "failed";
+    var dot = document.getElementById("crawl-dot");
+    var pill = document.getElementById("source-pill");
+    var text = document.getElementById("source-text");
+
+    if (failed) {
+      pill.className = "pill err";
+      dot.className = "dot err";
+      text.textContent = "抓取异常";
+      dot.title = st.last_error || st.last_message || "";
+    } else if (isMock) {
+      pill.className = "pill mock";
+      dot.className = "dot idle";
+      text.textContent = "演示数据";
+    } else if (state.linkError) {
+      pill.className = "pill err";
+      dot.className = "dot err";
+      text.textContent = "连接中断";
+      dot.title = state.linkError.message || "";
+    } else {
+      pill.className = "pill live";
+      dot.className = "dot pulse";
+      text.textContent = "实时数据";
+    }
+    document.getElementById("fetch-time").textContent = fmtTime(st.last_fetch_at);
+
+    var banner = document.getElementById("mode-banner");
+    var bannerText = document.getElementById("mode-banner-text");
+    var retryBtn = document.getElementById("banner-retry");
+    function showBanner(msg, canRetry) {
+      banner.classList.remove("hidden");
+      bannerText.textContent = msg;
+      if (retryBtn) retryBtn.classList.toggle("hidden", !canRetry);
+    }
+    if (state.demo) {
+      // 首屏就取不到数据，只能拿本地快照垫底，必须明确标注为演示数据
+      showBanner("数据接口暂不可达，当前展示演示数据快照（web/demo-data.js），非真实经营数据。系统每隔十余秒自动重试。", true);
+    } else if (state.linkError) {
+      // 已经拿到过真实数据：保留上次成功的数据，只提示连接中断，不切换到演示快照
+      showBanner("与本地服务连接中断（" + state.linkError.message + "），页面保留 " +
+        (state.lastGoodAt ? fmtTime(state.lastGoodAt) : "上次成功") +
+        " 的数据。抓取服务若已重启，点击右侧按钮或等待自动重试即可恢复。", true);
+    } else if (isMock) {
+      showBanner("当前运行于演示模式（config.ini 中 site.mode 为 mock）。按 README 填入餐行健后台地址与账号密码，并将 mode 改为 pzcatering 后，系统自动切换为实时数据。", false);
+    } else {
+      banner.classList.add("hidden");
+      if (retryBtn) retryBtn.classList.add("hidden");
+    }
+
+    if (st.next_run_at) {
+      var target = new Date(String(st.next_run_at).replace(" ", "T")).getTime();
+      var diff = Math.max(0, Math.round((target - Date.now()) / 1000));
+      state.countdown = diff;
+    } else if (state.countdown <= 0) {
+      // 无下次抓取时间（抓取失败或调度尚未启动）时按间隔刷新，避免每秒重复请求
+      state.countdown = Math.max(30, (st.interval_minutes || 30) * 60);
+    }
+    // 处于断连状态时缩短重试间隔，便于服务恢复后自动回正
+    if (state.linkError && state.countdown > 12) state.countdown = 12;
+    updateCountdownLabel();
+  }
+
+  function updateCountdownLabel() {
+    var s = Math.max(0, state.countdown);
+    var m = Math.floor(s / 60);
+    var r = s % 60;
+    document.getElementById("countdown").textContent =
+      (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+  }
+
+  /* ---------- 行情跑马灯 ----------
+     口径：营业额取该门店「昨日」的日营业汇总；百分比为周同比，
+     即昨日与上周同一星期几（基准日减 7 天）相比的涨跌幅。
+     数据来自 /api/ticker，与页面其余板块同源（revenue_records）。 */
+  function tkMark(p) {
+    if (p === null || p === undefined || isNaN(p)) return { cls: "flat", arrow: "■", text: "无基准" };
+    if (p > 0) return { cls: "up", arrow: "▲", text: Math.abs(p).toFixed(1) + "%" };
+    if (p < 0) return { cls: "down", arrow: "▼", text: Math.abs(p).toFixed(1) + "%" };
+    return { cls: "flat", arrow: "■", text: "0.0%" };
+  }
+  function renderTicker() {
+    var track = document.getElementById("tk-track");
+    var meta = document.getElementById("tk-meta");
+    if (!track) return;
+    var t = state.ticker;
+
+    /* 降级：接口缺失时用明细表最新的门店数据，口径退化为日环比 */
+    var rows, head;
+    if (t && t.items && t.items.length) {
+      rows = t.items.slice(0, 40);
+      var mk = tkMark(t.total_pct);
+      head = {
+        label: "全品牌 " + t.store_count + " 店",
+        value: fmtMoney(t.total_revenue),
+        mark: mk,
+        tip: t.base_date + " " + t.base_weekday + " 合计 " + fmtMoney(t.total_revenue) +
+          "；上周同日 " + t.ref_date + " 合计 " + fmtMoney(t.total_base_revenue) +
+          "；周比 " + (t.total_pct === null ? "无基准" : (t.total_pct > 0 ? "+" : "") + t.total_pct.toFixed(1) + "%")
+      };
+    } else {
+      rows = (state.tableAll || []).map(function (s) {
+        var p = fmtRatio(ydayMom(s));
+        return {
+          store_name: s.store_name,
+          revenue: ydayRev(s),
+          pct: p,
+          base_revenue: ydayPrevRev(s),
+          _fallback: true
+        };
+      }).filter(function (s) { return s.revenue !== null && s.revenue !== undefined; })
+        .sort(function (a, b) { return (b.revenue || 0) - (a.revenue || 0); })
+        .slice(0, 40);
+      head = null;
+    }
+
+    if (!rows.length) {
+      track.innerHTML = "";
+      if (meta) meta.innerHTML = "";
+      var sumEmpty = document.getElementById("tk-sum");
+      if (sumEmpty) sumEmpty.innerHTML = "";
+      return;
+    }
+
+    var html = rows.map(function (s) {
+      var mk = tkMark(s.pct);
+      var tip = s._fallback
+        ? s.store_name + " 最新日 " + fmtMoney(s.revenue) + "；日环比 " + mk.text
+        : s.store_name + " · " + (t && t.base_date ? t.base_date : "") +
+          " 营业额 " + fmtMoney(s.revenue) +
+          (s.base_revenue === null || s.base_revenue === undefined
+            ? "；上周同日无营业数据"
+            : "；上周同日 " + fmtMoney(s.base_revenue) + "；周比 " + mk.text);
+      return '<span class="tk" title="' + escapeHtml(tip) + '">' +
+        '<span class="n">' + escapeHtml(s.store_name) + "</span>" +
+        '<span class="v">' + fmtMoney(s.revenue) + "</span>" +
+        '<span class="c ' + mk.cls + '">' + mk.arrow + " " + mk.text + "</span></span>";
+    }).join("");
+
+    // 全品牌合计固定在左侧，不随列表滚走
+    var sumEl = document.getElementById("tk-sum");
+    if (sumEl) {
+      sumEl.innerHTML = head
+        ? '<span class="n">' + escapeHtml(head.label) + "</span>" +
+          '<span class="v">' + head.value + "</span>" +
+          '<span class="c ' + head.mark.cls + '">' + head.mark.arrow + " " + head.mark.text + "</span>"
+        : "";
+      if (head) sumEl.title = head.tip;
+    }
+    // 复制一份实现无缝滚动（轨道位移 -50%）
+    track.innerHTML = html + html;
+
+    if (meta) {
+      if (t && t.base_date) {
+        meta.innerHTML = '<span class="lb">门店日榜</span>' +
+          '<span class="d">' + t.base_date.slice(5) + " " + t.base_weekday + "</span>" +
+          '<span class="ar">／周同比</span>' +
+          '<span class="d">' + t.ref_date.slice(5) + " " + t.ref_weekday + "</span>" +
+          (t.fallback_days > 0 ? '<span class="wr">·昨日无数据</span>' : "");
+        document.getElementById("ticker").title =
+          "数据来源：餐行健日营业汇总（revenue_records）。营业额取各门店 " + t.base_date +
+          "（" + t.base_weekday + "）数据；百分比为周同比，与上周同一星期几 " + t.ref_date +
+          "（" + t.ref_weekday + "）相比，红涨绿跌。可比门店 " + t.compare_count + "/" + t.store_count + " 家。";
+      } else {
+        meta.innerHTML = '<span class="lb">门店日榜</span><span class="ar">／环比</span>';
+        document.getElementById("ticker").title = "降级展示：明细表昨日营业额与上周同日环比";
+      }
+    }
+  }
+
+  function tickKpiNumbers() {
+    Array.prototype.forEach.call(document.querySelectorAll(".kpi .val"), function (el, i) {
+      setTimeout(function () {
+        el.classList.remove("tick");
+        void el.offsetWidth;
+        el.classList.add("tick");
+      }, i * 90);
+    });
+  }
+
+  function renderKpis() {
+    var k = (state.overview && state.overview.kpi) || {};
+    // 昨日营业额：按当前门店筛选的全量门店累加（与窗口内已抓到的行数无关，避免当日刚开抓时只算到个别门店）
+    var ys = ydayStats();
+    var ySum = ys.sum, yCount = ys.count, yPairCount = ys.pairCount;
+    var yMom = ys.mom;
+    state.yday.pairCount = yPairCount;
+    state.yday.storeCount = yCount;
+    animateValue(document.getElementById("kpi-stores"), k.store_count || 0, function (v) { return String(Math.round(v)); });
+    animateValue(document.getElementById("kpi-total"), k.total_revenue || 0, function (v) { return fmtMoney(v); });
+    animateValue(document.getElementById("kpi-latest"), yCount ? ySum : 0, function (v) { return fmtMoney(v); });
+    animateValue(document.getElementById("kpi-orders"), k.total_orders || 0, function (v) { return fmtInt(Math.round(v)); });
+    animateValue(document.getElementById("kpi-recharge"), k.total_recharge || 0, function (v) { return fmtMoney(v); });
+    animateValue(document.getElementById("kpi-alerts"), k.alert_count || 0, function (v) { return String(Math.round(v)); });
+
+    // 单店视图下取店名做副标题前缀；首屏下拉可能尚未填充，交由 storeLabel() 兜底
+    var storeTag = state.storeId === "all" ? "" : storeLabel();
+    if (storeTag === "单门店") storeTag = "";
+    document.getElementById("kpi-stores-sub").textContent = (storeTag ? storeTag + " · " : "") +
+      "数据日期 " + (k.latest_date || "--") + " · 记录 " + fmtInt(k.record_count) + " 条";
+    document.getElementById("kpi-total-sub").innerHTML = windowLabel() + " 累计";
+    document.getElementById("kpi-latest-sub").innerHTML = yCount
+      ? (state.storeId === "all" ? "全部门店 " + yCount + " 家 · " : "") +
+        "统计日期 " + escapeHtml(state.yday.date) + "（" + weekdayOf(state.yday.date) + "） · 环比 " +
+        escapeHtml((state.yday.prevDate || "").slice(5)) + " " + ratioChip(yMom, "无上周同日") +
+        (yPairCount < yCount ? '<span title="仅统计两日均有数据的门店">（可比 ' + yPairCount + "/" + yCount + " 家）</span>" : "")
+      : escapeHtml(state.yday.error || (state.yday.date ? "统计日期 " + state.yday.date + " 暂无营业额数据" : "昨日营业额统计中"));
+    document.getElementById("kpi-orders-sub").innerHTML = windowLabel() + " 累计";
+    var rcCount = k.total_recharge_count || 0;
+    var rcStores = k.recharge_store_count || 0;
+    document.getElementById("kpi-recharge-sub").textContent = rcCount
+      ? (storeTag ? storeTag + " · " : "") + "充值 " + fmtInt(rcCount) + " 笔" +
+        (storeTag ? "" : " · 涉及 " + rcStores + " 店")
+      : (isTodayRange() ? "今日暂无充值数据，随抓取刷新" : "窗口期内无会员充值记录");
+    document.getElementById("kpi-alerts-sub").innerHTML =
+      '<span class="chip crit">严重 ' + (k.critical_count || 0) + "</span>" +
+      '<span class="chip warn">预警 ' + (k.warning_count || 0) + "</span>" +
+      "<span>涉及 " + (k.alert_store_count || 0) + " 店</span>";
+  }
+
+  /* ---------- 告警专区 ---------- */
+  function alertItemHtml(item) {
+    var cls = item.level === "critical" ? "crit" : (item.level === "warning" ? "warn" : "sys");
+    return '<div class="alert-item ' + cls + '">' +
+      '<span class="bar"></span>' +
+      '<div class="body"><div class="msg">' + escapeHtml(item.message) + "</div>" +
+      '<div class="meta">' + escapeHtml(item.biz_date || "") +
+      (item.created_at ? " · " + escapeHtml(String(item.created_at).slice(5, 16)) : "") +
+      "</div></div></div>";
+  }
+
+  function renderAlerts() {
+    var crit = state.alerts.filter(function (a) { return a.level === "critical"; });
+    var warn = state.alerts.filter(function (a) { return a.level === "warning"; });
+    document.getElementById("count-crit").textContent = String(crit.length);
+    document.getElementById("count-warn").textContent = String(warn.length);
+    document.getElementById("list-crit").innerHTML = crit.length
+      ? crit.slice(0, 20).map(alertItemHtml).join("")
+      : '<div class="alert-empty">当前无严重告警</div>';
+    document.getElementById("list-warn").innerHTML = warn.length
+      ? warn.slice(0, 20).map(alertItemHtml).join("")
+      : '<div class="alert-empty">当前无预警</div>';
+
+    var st = state.status || {};
+    var sysItems = [];
+    if (st.last_status === "failed") {
+      sysItems.push({ level: "sys", message: "最近一次抓取失败：" + (st.last_error || st.last_message || "未知原因"),
+                      biz_date: st.last_run_at || "", created_at: "" });
+    }
+    if (st.mode === "mock") {
+      sysItems.push({ level: "sys", message: "演示模式运行中，数据为模拟生成，未连接收银后台",
+                      biz_date: "", created_at: "" });
+    }
+    if (st.running === false && st.last_run_at) {
+      sysItems.push({ level: "sys", message: "定时抓取线程未运行，请检查服务状态", biz_date: "", created_at: "" });
+    }
+    if (!sysItems.length) {
+      sysItems.push({ level: "sys", message: "抓取任务正常运行，间隔 " + (st.interval_minutes || "--") + " 分钟",
+                      biz_date: st.last_run_at || "", created_at: "" });
+    }
+    document.getElementById("count-sys").textContent = st.last_status === "failed" ? "异常" : "正常";
+    document.getElementById("list-sys").innerHTML = sysItems.map(alertItemHtml).join("");
+  }
+
+  /* 排序取值：门店名与平台评分不在行数据里（评分另存 state.ratings），统一在此转换；无值返回 null 排到最后 */
+  function sortValue(s, key) {
+    if (key === "store_name") return s.store_name || "";
+    if (key.indexOf("rating_") === 0) {
+      var r = (state.ratings || {})[s.store_id];
+      var rec = r ? r[key.slice(7)] : null;
+      var v = rec ? rec.rating : null;
+      return (v === null || v === undefined || v === "") ? null : Number(v);
+    }
+    // 昨日营业额与其环比不在行数据里，按业务日期单独取数
+    if (key === "latest_revenue") return ydayRev(s);
+    if (key === "mom") return ydayMom(s);
+    return s[key];
+  }
+
+  /* ---------- 明细表 ---------- */
+  function renderTable() {
+    var rows = state.tableView.slice();
+    var keyword = state.keyword.trim().toLowerCase();
+    if (keyword) {
+      rows = rows.filter(function (s) {
+        return (s.store_name + " " + (state.cityMap[s.store_id] || "")).toLowerCase().indexOf(keyword) >= 0;
+      });
+    }
+    var key = state.sortKey, dir = state.sortDir;
+    rows.sort(function (a, b) {
+      var va = sortValue(a, key), vb = sortValue(b, key);
+      var ea = (va === null || va === undefined || va === "");
+      var eb = (vb === null || vb === undefined || vb === "");
+      if (ea && eb) return 0;
+      if (ea) return 1;          // 空值恒排最后，不受升降序影响
+      if (eb) return -1;
+      if (typeof va === "string" || typeof vb === "string") {
+        return String(va).localeCompare(String(vb), "zh") * dir;
+      }
+      return (va - vb) * dir;
+    });
+
+    var totalRev = rows.reduce(function (acc, s) { return acc + (s.total_revenue || 0); }, 0);
+    var totalOrd = rows.reduce(function (acc, s) { return acc + (s.total_orders || 0); }, 0);
+    var totalMeituan = rows.reduce(function (acc, s) { return acc + (s.meituan_revenue || 0); }, 0);
+    var totalDouyin = rows.reduce(function (acc, s) { return acc + (s.douyin_revenue || 0); }, 0);
+    var totalMember = rows.reduce(function (acc, s) { return acc + (s.member_revenue || 0); }, 0);
+    var totalRecharge = rows.reduce(function (acc, s) { return acc + (s.recharge || 0); }, 0);
+    // 昨日营业额合计：同样按当前门店筛选的全量门店统计（不随窗口内已抓到的行数缩水）
+    var yFoot = ydayStats();
+    var ySum = yFoot.sum, yCount = yFoot.count, yPairCount = yFoot.pairCount;
+    var yTotalMom = yFoot.mom;
+
+    document.getElementById("tbody").innerHTML = rows.map(function (s, idx) {
+      var onlinePct = (s.online_pct !== null && s.online_pct !== undefined)
+        ? (s.online_pct * 100).toFixed(1) + "%" : "--";
+      var yRev = ydayRev(s);
+      var yCell = (yRev === null)
+        ? '<span class="muted" title="' + escapeHtml(state.yday.date || "") + ' 无营业额数据">--</span>'
+        : fmtMoney(yRev);
+      var yTip = (yRev === null) ? "" : ("昨日 " + (state.yday.date || "") + " " + fmtMoney(yRev) +
+        " · 上周同日 " + (state.yday.prevDate || "") + " " +
+        (ydayPrevRev(s) === null ? "无数据" : fmtMoney(ydayPrevRev(s))));
+      return "<tr>" +
+        '<td><span class="rank-badge' + (idx < 3 ? " top" : "") + '">' + (idx + 1) + "</span></td>" +
+        '<td class="store-name" title="' + escapeHtml(s.store_name) + '">' + escapeHtml(s.store_name) + "</td>" +
+        "<td>" + (state.cityMap[s.store_id] ? '<span class="tag">' + escapeHtml(state.cityMap[s.store_id]) + "</span>" : "--") + "</td>" +
+        '<td class="wx" data-wx-city="' + escapeHtml(state.cityMap[s.store_id] || "") + '">--</td>' +
+        "<td>" + fmtMoney(s.total_revenue) + "</td>" +
+        "<td>" + fmtMoney(s.meituan_revenue) + "</td>" +
+        "<td>" + fmtMoney(s.douyin_revenue) + "</td>" +
+        "<td>" + onlinePct + "</td>" +
+        '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
+        '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
+        '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="douyin">--</td>' +
+        "<td>" + fmtMoney(s.member_revenue) + "</td>" +
+        "<td>" + (s.recharge ? fmtMoney(s.recharge) : '<span class="muted">0</span>') + "</td>" +
+        "<td" + (yTip ? ' title="' + escapeHtml(yTip) + '"' : "") + ">" + yCell + "</td>" +
+        "<td>" + ratioChip(ydayMom(s), "无上周同日") + "</td>" +
+        "<td>" + fmtInt(s.total_orders) + "</td>" +
+        "<td>" + (s.avg_ticket ? fmtMoney(s.avg_ticket, 1) : "--") + "</td>" +
+        "<td>" + alertChip(s.alert_level) + "</td>" +
+        "</tr>";
+    }).join("");
+
+    document.getElementById("table-empty").hidden = rows.length > 0;
+    var onlineTotalPct = totalRev > 0 ? ((totalMeituan + totalDouyin) / totalRev * 100).toFixed(1) + "%" : "--";
+    document.getElementById("table-count").textContent =
+      "共 " + rows.length + " 家门店 · 窗口期营业额 " + fmtMoney(totalRev) +
+      " · 美团+抖音占比 " + onlineTotalPct + " · 会员储值 " + fmtMoney(totalRecharge) +
+      " · 订单 " + fmtInt(totalOrd);
+
+    document.getElementById("tfoot").innerHTML =
+      "<tr><td colspan='4'>合计（当前筛选范围）</td>" +
+      "<td>" + fmtMoney(totalRev) + "</td>" +
+      "<td>" + fmtMoney(totalMeituan) + "</td>" +
+      "<td>" + fmtMoney(totalDouyin) + "</td>" +
+      "<td>" + onlineTotalPct + "</td>" +
+      "<td>--</td><td>--</td><td>--</td>" +
+      "<td>" + fmtMoney(totalMember) + "</td>" +
+      "<td>" + fmtMoney(totalRecharge) + "</td>" +
+      '<td title="按当前门店筛选的全部门店统计 ' + (state.yday.date || "") + ' 营业额；与窗口期内当日抓取进度无关">' +
+        (yCount ? fmtMoney(ySum) : "--") + "</td>" +
+      '<td title="按两日均有数据的可比门店 ' + yPairCount + "/" + yCount + ' 家计算">' +
+        ratioChip(yTotalMom, "无上周同日") + "</td>" +
+      "<td>" + fmtInt(totalOrd) + "</td>" +
+      "<td>" + (totalOrd ? fmtMoney(totalRev / totalOrd, 1) : "--") + "</td><td>--</td></tr>";
+
+    var arrows = {};
+    SORT_KEYS.forEach(function (k) { arrows[k] = ""; });
+    arrows[key] = dir === 1 ? "▲" : "▼";
+    SORT_KEYS.forEach(function (k) {
+      var el = document.getElementById("arrow-" + k);
+      if (el) el.textContent = arrows[k];
+    });
+    // 高亮当前排序列，避免「点了没反应」的错觉
+    Array.prototype.forEach.call(document.querySelectorAll("#store-table thead th.sortable"), function (th) {
+      th.classList.toggle("sorted", th.getAttribute("data-key") === key);
+    });
+
+    // 列头日期标注：昨日营业额 = 哪一天；环比 = 对比的基准日
+    var yDate = state.yday.date || "";
+    var pDate = state.yday.prevDate || "";
+    var dEl = document.getElementById("th-yday-date");
+    if (dEl) dEl.textContent = yDate ? yDate.slice(5) + " " + weekdayOf(yDate) : "--";
+    var rEl = document.getElementById("th-yday-ref");
+    if (rEl) rEl.textContent = pDate ? "vs " + pDate.slice(5) : "--";
+    var thY = document.querySelector('#store-table thead th[data-key="latest_revenue"]');
+    if (thY) {
+      thY.title = (state.yday.error ? state.yday.error + "；" : "") +
+        (yDate ? "统计 " + yDate + "（" + weekdayOf(yDate) + "）营业额；" : "") +
+        (pDate ? "环比对比 " + pDate + "（" + weekdayOf(pDate) + "）" : "");
+    }
+    updateWeatherCells();
+    updateRatingCells();
+  }
+
+  /* 平台评分列：美团/大众点评/抖音；未接入或无数据显示「--」并在表下提示 */
+  function updateRatingCells() {
+    var cells = document.querySelectorAll("td[data-rt-store]");
+    var missing = 0;
+    cells.forEach(function (td) {
+      var storeId = td.getAttribute("data-rt-store");
+      var platform = td.getAttribute("data-rt-platform");
+      var r = (state.ratings || {})[storeId];
+      r = r ? r[platform] : null;
+      if (r && r.rating !== null && r.rating !== undefined) {
+        var cur = Number(r.rating);
+        td.textContent = cur.toFixed(1);
+        td.title = (r.review_count ? "评价 " + r.review_count + " 条 · " : "") +
+          "来源 " + (r.source === "import" ? "导入" : "商家后台") +
+          " · 更新 " + (r.fetched_at || "--");
+        // 涨跌配色：与昨日评分日报对比，升红降绿（与昨日无数据时保持原样）
+        td.classList.remove("rt-up", "rt-down");
+        var base = (state.ydayRatings || {})[String(storeId)];
+        var yv = base ? base[platform] : null;
+        if (yv !== null && yv !== undefined && yv !== "" && !isNaN(Number(yv))) {
+          var diff = cur - Number(yv);
+          var dayTag = state.ydayRatingsDate ? "较昨日 " + state.ydayRatingsDate.slice(5) + " " : "较上一统计日 ";
+          if (diff > 0.001) {
+            td.classList.add("rt-up");
+            td.title += " · " + dayTag + "+" + diff.toFixed(1);
+          } else if (diff < -0.001) {
+            td.classList.add("rt-down");
+            td.title += " · " + dayTag + diff.toFixed(1);
+          } else {
+            td.title += " · " + dayTag + "持平";
+          }
+        }
+        td.classList.remove("muted");
+      } else {
+        td.textContent = "--";
+        td.title = "该平台暂无评分数据";
+        td.classList.add("muted");
+        missing++;
+      }
+    });
+    var note = document.getElementById("ratings-note");
+    if (note) {
+      note.hidden = (missing === 0);
+      if (missing > 0) {
+        var meta = state.ratingsMeta || {};
+        var backends = meta.backends || {};
+        var connected = Object.keys(backends).filter(function (p) {
+          return backends[p] && backends[p].connected;
+        });
+        if (connected.length) {
+          var last = "";
+          connected.forEach(function (p) {
+            var t = (backends[p] || {}).last_fetch || "";
+            if (t > last) last = t;
+          });
+          note.textContent = "部分门店暂无评分：商家后台自动抓取仅覆盖账号绑定的门店" +
+            (last ? "（最近抓取 " + last + "）" : "") + "，其余平台可用 --ratings-import 导入";
+        } else {
+          note.textContent = "平台评分未接入：提供美团/大众点评/抖音商家后台 Cookie 后自动抓取，或用 run.py --ratings-import 导入";
+        }
+      }
+    }
+  }
+
+  /* 天气列：按城市填充实时天气；无数据留「--」并在卡片下方提示 */
+  function updateWeatherCells() {
+    var cells = document.querySelectorAll("td[data-wx-city]");
+    var missing = 0;
+    cells.forEach(function (td) {
+      var city = td.getAttribute("data-wx-city");
+      var w = city ? (state.weather || {})[city] : null;
+      if (w && w.cond) {
+        td.textContent = w.cond + (w.temp_c ? " " + w.temp_c + "°" : "");
+        td.title = (w.stale ? "天气数据未及时更新，等待下个抓取周期\n" : "") +
+          "更新时间 " + (w.fetched_at || "--");
+        td.classList.toggle("muted", !!w.stale);
+        td.classList.remove("empty-wx");
+      } else {
+        td.textContent = "--";
+        td.title = "天气暂未获取";
+        td.classList.add("muted");
+        td.classList.remove("empty-wx");
+        missing++;
+      }
+    });
+    var note = document.getElementById("weather-note");
+    if (note) note.hidden = (missing === 0 || cells.length === 0);
+  }
+
+  /* ---------- 数据加载 ---------- */
+  function getJson(url) {
+    return fetch(url, { cache: "no-store", credentials: "same-origin" }).then(function (resp) {
+      if (!resp.ok) {
+        var e = new Error("HTTP " + resp.status);
+        e.kind = "http";
+        e.status = resp.status;
+        if (resp.status === 401) {
+          // 信任 IP 会话丢失：刷新页面即可自动重建免登录会话；带防循环保护
+          e.kind = "auth";
+          try {
+            if (!sessionStorage.getItem("bi-reload-401")) {
+              sessionStorage.setItem("bi-reload-401", String(Date.now()));
+              setTimeout(function () { location.reload(); }, 800);
+            }
+          } catch (err) { /* 隐私模式下 sessionStorage 不可用，跳过自动刷新 */ }
+        }
+        throw e;
+      }
+      return resp.json();
+    }, function (err) {
+      var e = new Error(err && err.message ? err.message : "网络不可用");
+      e.kind = "network";
+      throw e;
+    });
+  }
+
+  // 可选数据：失败时返回 null，不影响主数据渲染（如昨日/上周同日营业额）
+  function softJson(url) {
+    return getJson(url).then(function (d) { return d; }, function () { return null; });
+  }
+
+  function applyPayload(data) {
+    state.overview = data.overview;
+    state.series = data.series;
+    state.tableAll = data.table || [];
+    state.tableView = data.table || [];
+    state.channels = data.channels || null;
+    state.alerts = data.alerts || [];
+    state.ticker = null;
+  }
+
+  function winParams() {
+    return "start=" + encodeURIComponent(state.start) + "&end=" + encodeURIComponent(state.end);
+  }
+
+  function showLoading(on) {
+    document.getElementById("loading-track").classList.toggle("hidden", !on);
+  }
+
+  function updateEmptyState() {
+    var hasData = !!(state.overview && state.overview.kpi && state.overview.kpi.record_count > 0);
+    document.getElementById("empty-banner").classList.toggle("hidden", hasData);
+    if (!hasData) {
+      document.getElementById("empty-banner-text").textContent =
+        "所选日期范围内暂无营业额数据，请调整日期或确认抓取状态。";
+    }
+  }
+
+  function loadAll() {
+    var seq = ++state.loadSeq;
+    showLoading(true);
+    var wp = winParams();
+    var tableUrl = "api/table?" + wp + "&store_id=" + encodeURIComponent(state.storeId);
+    var allUrl = "api/table?" + wp + "&store_id=all";
+    var channelUrl = "api/channels?" + wp + "&store_id=" + encodeURIComponent(state.storeId);
+    var intradayUrl = "api/intraday?date=" + encodeURIComponent(state.start) +
+      "&store_id=" + encodeURIComponent(state.storeId);
+    // 昨日营业额：昨日 + 上周同日各取一次单日全门店数据（与当前筛选窗口无关，始终以自然日为准）
+    var yd = ydayPlan();
+    var ydayUrl = function (d) {
+      return "api/table?start=" + encodeURIComponent(d) + "&end=" + encodeURIComponent(d) + "&store_id=all";
+    };
+    return Promise.all([
+      getJson("api/overview?" + wp + "&store_id=" + encodeURIComponent(state.storeId)),
+      getJson("api/series?" + wp + "&store_id=" + encodeURIComponent(state.storeId)),
+      getJson(allUrl),
+      getJson(tableUrl),
+      getJson(channelUrl),
+      getJson("api/alerts?limit=50&store_id=" + encodeURIComponent(state.storeId)),
+      getJson("api/status"),
+      getJson("api/stores"),
+      getJson(intradayUrl),
+      getJson("api/ticker"),
+      getJson("api/weather"),
+      getJson("api/ratings"),
+      softJson(ydayUrl(yd.date)),
+      softJson(ydayUrl(yd.prevDate)),
+      // 昨日评分基准（评分日报归档），供明细表三平台评分涨跌配色
+      softJson("geo/rating_daily.json")
+    ]).then(function (results) {
+      // 竞态防护：期间用户又切换了门店/日期/窗口期，本轮数据已过期，静默丢弃
+      if (seq !== state.loadSeq) return;
+      state.overview = results[0];
+      state.series = results[1];
+      state.tableAll = results[2] || [];
+      state.tableView = results[3] || [];
+      state.channels = results[4] || null;
+      state.alerts = results[5] || [];
+      state.status = results[6];
+      state.intraday = results[8] || null;
+      state.ticker = results[9] || null;
+      state.weather = (results[10] && results[10].available && results[10].cities) || {};
+      state.ratings = (results[11] && results[11].stores) || {};
+      state.ratingsMeta = results[11] || null;
+      state.cityMap = {};
+      (results[7] || []).forEach(function (s) { state.cityMap[s.store_id] = s.city || ""; });
+      // 昨日营业额：store_id → 当日营业额 映射
+      var idx = function (rows) {
+        var m = {};
+        (rows || []).forEach(function (s) {
+          var v = s.total_revenue;
+          if (v === null || v === undefined || isNaN(v)) return;
+          m[String(s.store_id)] = Number(v);
+        });
+        return m;
+      };
+      state.yday.date = yd.date;
+      state.yday.prevDate = yd.prevDate;
+      state.yday.rev = results[12] ? idx(results[12]) : null;
+      state.yday.prev = results[13] ? idx(results[13]) : null;
+      state.yday.error = (!results[12] || !results[13]) ? "昨日营业额数据暂时不可用" : null;
+      // 昨日评分基准：store_id → {meituan, dianping, douyin}（评分日报 biz_date 口径）
+      var yb = results[14] || null;
+      state.ydayRatingsDate = yb ? (yb.biz_date || "") : "";
+      state.ydayRatings = {};
+      ((yb && yb.stores) || []).forEach(function (s) {
+        state.ydayRatings[String(s.store_id)] = {
+          meituan: s.meituan, dianping: s.dianping, douyin: s.douyin
+        };
+      });
+      state.demo = false;
+      state.hasReal = true;
+      state.linkError = null;
+      state.lastGoodAt = nowStamp();
+      updateEmptyState();
+      // 渲染异常不应被当成接口故障，单独记录，避免整页退回演示快照
+      try {
+        renderAll();
+      } catch (e) {
+        state.linkError = { kind: "render", message: "绘制异常：" + ((e && e.message) || e) };
+        if (window.console && console.error) console.error(e);
+        renderStatus();
+      }
+      showLoading(false);
+    }).catch(function (err) {
+      // 过期请求的失败不影响新一轮加载的提示条与重试节奏
+      if (seq !== state.loadSeq) return;
+      showLoading(false);
+      if (state.stopped) {
+        stopPolling();
+        var pill = document.getElementById("source-pill");
+        var dot = document.getElementById("crawl-dot");
+        pill.className = "pill err";
+        dot.className = "dot err";
+        document.getElementById("source-text").textContent = "服务已停止";
+        document.getElementById("countdown").textContent = "--";
+        return;
+      }
+      state.linkError = {
+        kind: (err && err.kind) || "network",
+        message: (err && err.message) || "请求失败"
+      };
+      if (!state.hasReal && window.DEMO_DATA) {
+        // 首屏就没有真实数据可用，才退到本地快照
+        state.demo = true;
+        applyPayload(window.DEMO_DATA);
+        state.status = { mode: "mock", last_fetch_at: null, last_status: null, next_run_at: null };
+        updateEmptyState();
+        renderAll();
+      } else {
+        // 已有真实数据：保留上一份，只更新提示条并加快重试
+        renderStatus();
+      }
+    });
+  }
+
+  function renderAll() {
+    /* 分节容错：老内核浏览器（如电视）缺少个别渲染 API 时，
+       只跳过对应板块并在状态里记录，其余板块照常展示。 */
+    var sections = [
+      ["状态栏", renderStatus],
+      ["KPI", renderKpis],
+      ["趋势图", function () { renderTrendChart(state.series); }],
+      ["区域地图", function () { renderMap(currentMapRows()); }],
+      ["渠道构成", function () { renderChannelDonut(state.channels); }],
+      ["告警", renderAlerts],
+      ["明细表", renderTable],
+      ["跑马灯", renderTicker],
+      ["KPI动画", tickKpiNumbers]
+    ];
+    var failed = [];
+    for (var i = 0; i < sections.length; i++) {
+      try {
+        sections[i][1]();
+      } catch (e) {
+        failed.push(sections[i][0] + "：" + ((e && e.message) || e));
+        if (window.console && console.error) console.error("[" + sections[i][0] + "]", e);
+      }
+    }
+    try { if (window.FX) { FX.sync(); FX.sweep(); } } catch (e) { failed.push("特效：" + ((e && e.message) || e)); }
+    renderFailedSections(failed);
+  }
+
+  /* 渲染失败板块提示：显示在连接横幅位置，但不标记为「连接中断」 */
+  function renderFailedSections(failed) {
+    var banner = document.getElementById("mode-banner");
+    var bannerText = document.getElementById("mode-banner-text");
+    var retryBtn = document.getElementById("banner-retry");
+    if (!banner || !bannerText) return;
+    if (failed.length && state.hasReal && !state.linkError && !state.demo) {
+      banner.classList.remove("hidden");
+      bannerText.textContent = "部分板块渲染失败（浏览器内核过旧）： " + failed.join("；");
+      if (retryBtn) retryBtn.classList.add("hidden");
+    } else if (!state.linkError && !state.demo) {
+      banner.classList.add("hidden");
+      if (retryBtn) retryBtn.classList.add("hidden");
+    }
+  }
+
+  function startTimer() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = setInterval(function () {
+      if (state.countdown > 0) {
+        state.countdown -= 1;
+        updateCountdownLabel();
+      } else {
+        loadAll();
+      }
+    }, 1000);
+  }
+
+  /* 连通性心跳：与数据刷新周期解耦，断连后 20 秒内即可感知并提示，
+     服务恢复后立刻补一次完整加载，无需等待下一个抓取周期。 */
+  function startHeartbeat() {
+    if (state.hbTimer) clearInterval(state.hbTimer);
+    state.hbTimer = setInterval(function () {
+      if (state.stopped) return;
+      getJson("api/status").then(function (st) {
+        if (state.linkError) {
+          state.linkError = null;
+          state.countdown = 0;
+          loadAll();
+        }
+        state.status = st || state.status;
+      }).catch(function (err) {
+        if (state.linkError) return;
+        state.linkError = { kind: err.kind || "network", message: err.message };
+        renderStatus();
+      });
+    }, 20000);
+  }
+
+  /* ---------- 事件 ---------- */
+  document.getElementById("btn-refresh").addEventListener("click", function () { loadAll(); });
+
+  document.getElementById("banner-retry").addEventListener("click", function () {
+    if (this.disabled) return;
+    this.disabled = true;
+    var btn = this;
+    btn.textContent = "重试中…";
+    loadAll().then(function () {
+      btn.textContent = "立即重试";
+      btn.disabled = false;
+    });
+  });
+
+  document.getElementById("btn-crawl").addEventListener("click", function () {
+    var btn = this;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "抓取中…";
+    fetch("api/crawl", { method: "POST" })
+      .then(function (resp) { return resp.json(); })
+      .then(function () { pollCrawl(btn); })
+      .catch(function () {
+        btn.textContent = "抓取失败";
+        setTimeout(function () { btn.textContent = "立即抓取"; btn.disabled = false; }, 1600);
+      });
+  });
+
+  // 后端抓取为后台异步（约 1 分钟）：轮询状态，抓完后再刷新页面数据
+  function pollCrawl(btn) {
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      fetch("api/status").then(function (r) { return r.json(); }).then(function (s) {
+        var msg = s.crawl_message || "";
+        if (!s.crawling) {
+          clearInterval(timer);
+          btn.textContent = msg.indexOf("抓取完成") === 0 ? "抓取完成" : "抓取失败";
+          setTimeout(function () { btn.textContent = "立即抓取"; btn.disabled = false; }, 1600);
+          loadAll();
+        } else if (tries > 45) {  // 兜底：约 90 秒仍在进行则停止等待并刷新
+          clearInterval(timer);
+          btn.textContent = "抓取超时";
+          setTimeout(function () { btn.textContent = "立即抓取"; btn.disabled = false; }, 1600);
+          loadAll();
+        }
+      }).catch(function () {
+        clearInterval(timer);
+        btn.textContent = "抓取失败";
+        setTimeout(function () { btn.textContent = "立即抓取"; btn.disabled = false; }, 1600);
+      });
+    }, 2000);
+  }
+
+  /* ---------- 关闭服务 ---------- */
+  var confirmBox = document.getElementById("shutdown-confirm");
+  var doneBox = document.getElementById("shutdown-done");
+
+  function stopPolling() {
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+    if (state.hbTimer) { clearInterval(state.hbTimer); state.hbTimer = null; }
+  }
+
+  function markStopped() {
+    state.stopped = true;
+    stopPolling();
+    ["btn-refresh", "btn-crawl", "btn-shutdown"].forEach(function (id) {
+      document.getElementById(id).disabled = true;
+    });
+    document.getElementById("source-pill").className = "pill err";
+    document.getElementById("crawl-dot").className = "dot err";
+    document.getElementById("source-text").textContent = "服务已停止";
+    document.getElementById("countdown").textContent = "--";
+    doneBox.classList.remove("hidden");
+  }
+
+  document.getElementById("btn-shutdown").addEventListener("click", function () {
+    if (state.stopped) return;
+    confirmBox.classList.remove("hidden");
+  });
+
+  document.getElementById("btn-shutdown-cancel").addEventListener("click", function () {
+    confirmBox.classList.add("hidden");
+  });
+
+  document.getElementById("btn-shutdown-ok").addEventListener("click", function () {
+    var btn = this;
+    btn.disabled = true;
+    btn.textContent = "正在关闭…";
+    fetch("api/shutdown", { method: "POST" })
+      .then(function (resp) { return resp.json(); })
+      .then(function (result) {
+        confirmBox.classList.add("hidden");
+        if (result && result.ok) {
+          markStopped();
+        } else {
+          btn.textContent = "确认关闭";
+          btn.disabled = false;
+        }
+      })
+      .catch(function () {
+        // 响应未达但关闭线程已启动，按已关闭处理，避免重复点击
+        confirmBox.classList.add("hidden");
+        markStopped();
+      });
+  });
+
+  document.getElementById("btn-done-ok").addEventListener("click", function () {
+    doneBox.classList.add("hidden");
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !confirmBox.classList.contains("hidden")) {
+      confirmBox.classList.add("hidden");
+    }
+  });
+
+  function clearPresetActive() {
+    document.querySelectorAll("#range-presets button").forEach(function (b) { b.classList.remove("active"); });
+  }
+
+  function initDateFilter() {
+    var today = new Date();
+    var minDate = addDays(today, -90);
+    var startEl = document.getElementById("date-start");
+    var endEl = document.getElementById("date-end");
+    // 仅允许最近三个月：超出范围的日期在日历选择器中置灰且不可选
+    startEl.min = isoDate(minDate);
+    startEl.max = isoDate(today);
+    endEl.min = isoDate(minDate);
+    endEl.max = isoDate(today);
+    // 默认：今日单日
+    state.start = isoDate(today);
+    state.end = isoDate(today);
+    startEl.value = state.start;
+    endEl.value = state.end;
+
+    function onDateChange() {
+      var s = startEl.value || state.start;
+      var e = endEl.value || s;          // 仅填开始 → 单日
+      if (s > e) { var t = s; s = e; e = t; }   // 倒序自动纠正
+      state.start = s; state.end = e;
+      startEl.value = s; endEl.value = e;
+      clearPresetActive();
+      loadAll();
+    }
+    startEl.addEventListener("change", onDateChange);
+    endEl.addEventListener("change", onDateChange);
+
+    Array.prototype.forEach.call(document.querySelectorAll("#range-presets button"), function (btn) {
+      btn.addEventListener("click", function () {
+        var preset = btn.getAttribute("data-preset");
+        var t = new Date();
+        var e = isoDate(t);
+        var s = e;
+        if (preset !== "today") {
+          s = isoDate(addDays(t, -(parseInt(preset, 10) - 1)));
+        }
+        state.start = s; state.end = e;
+        startEl.value = s; endEl.value = e;
+        clearPresetActive();
+        btn.classList.add("active");
+        loadAll();
+      });
+    });
+
+    // 支持 ?preset=7|30|90 深链，便于分享固定视图与截图核对
+    try {
+      var want = new URLSearchParams(window.location.search).get("preset");
+      if (want) {
+        var target = document.querySelector('#range-presets button[data-preset="' + want + '"]');
+        if (target) target.click();
+      }
+    } catch (e) { /* 老浏览器忽略 */ }
+  }
+
+  function intradayStamp(d) {
+    var t = (d && d.today) || [];
+    return t.length ? t[t.length - 1].ts : "";
+  }
+  function refreshIntraday() {
+    if (state.stopped || !isTodayRange()) return;
+    getJson("api/intraday?date=" + encodeURIComponent(state.start) +
+            "&store_id=" + encodeURIComponent(state.storeId))
+      .then(function (d) {
+        if (!d) return;
+        var changed = intradayStamp(d) !== intradayStamp(state.intraday) ||
+          (d.store_id || "all") !== ((state.intraday && state.intraday.store_id) || "all");
+        state.intraday = d;
+        if (changed) {
+          renderIntradayChart(d);
+          if (window.FX) FX.sync();
+        }
+      })
+      .catch(function () { /* 静默：不打断主流程 */ });
+  }
+  setInterval(refreshIntraday, 60000);
+
+  document.getElementById("store-select").addEventListener("change", function () {
+    state.storeId = this.value;
+    loadAll();
+  });
+
+  document.getElementById("search").addEventListener("input", function () {
+    state.keyword = this.value;
+    renderTable();
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll("thead th.sortable"), function (th) {
+    th.addEventListener("click", function () {
+      var key = th.getAttribute("data-key");
+      if (state.sortKey === key) {
+        state.sortDir = -state.sortDir;
+      } else {
+        state.sortKey = key;
+        state.sortDir = -1;
+      }
+      renderTable();
+    });
+  });
+
+  /* ---------- 启动 ---------- */
+  // 深链支持 ?store=<store_id>，便于分享锁定某门店的视图
+  try {
+    var qStore = new URLSearchParams(window.location.search).get("store");
+    if (qStore) state.storeId = qStore;
+  } catch (e) { /* 忽略 */ }
+
+  // 只有通过登录门禁后才加载数据，未登录状态下不发任何业务请求
+  function bootApp() {
+    initDateFilter();
+    loadAll().then(function () {
+      getJson("api/stores").then(function (stores) {
+        var select = document.getElementById("store-select");
+        (stores || []).forEach(function (s) {
+          var opt = document.createElement("option");
+          opt.value = s.store_id;
+          opt.textContent = s.store_name;
+          select.appendChild(opt);
+        });
+        if (state.storeId !== "all") {
+          select.value = state.storeId;
+          // 首屏渲染早于下拉填充，补一次 KPI 以带出所选门店名
+          renderKpis();
+        }
+      }).catch(function () { /* 门店下拉加载失败不影响主流程 */ });
+      startTimer();
+      startHeartbeat();
+    });
+  }
+  window.__biBoot = bootApp;
+})();
+</script>
+
+<script>
+/* ---------- 免登录引导：信任 IP 自动会话，直接进入业务 ---------- */
+(function () {
+  "use strict";
+  // 页面正常加载超过 15 秒后，解除 401 自动刷新的一次性限制
+  try {
+    var t401 = Number(sessionStorage.getItem("bi-reload-401") || 0);
+    if (t401 && Date.now() - t401 > 15000) sessionStorage.removeItem("bi-reload-401");
+    if (!t401) setTimeout(function () {
+      try { sessionStorage.removeItem("bi-reload-401"); } catch (err) {}
+    }, 20000);
+  } catch (err) {}
+
+  function applyUser(user) {
+    if (!user) return;
+    document.getElementById("user-name").textContent = user.display_name || user.username;
+    document.getElementById("user-role").textContent = user.role === "admin" ? "管理员" : "查看";
+    var admin = user.role === "admin";
+    ["btn-crawl", "btn-shutdown"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.style.display = admin ? "" : "none";
+    });
+  }
+
+  fetch("api/auth/me", { credentials: "same-origin", cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d && d.user) applyUser(d.user); })
+    .catch(function () { /* 用户标识仅作展示，取不到不影响业务数据 */ });
+
+  if (window.__biBoot) window.__biBoot();
+})();
+</script>
+
+<script>
+/* ---------- 座舱氛围层：星域漂移 + 启动序列收尾 ---------- */
+(function () {
+  "use strict";
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var canvas = document.getElementById("fx-bg");
+  var boot = document.getElementById("boot");
+  if (boot) {
+    setTimeout(function () { if (boot.parentNode) boot.parentNode.removeChild(boot); }, 2100);
+  }
+  if (!canvas || reduce) return;
+
+  var ctx = canvas.getContext("2d");
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var stars = [];
+  var w = 0, h = 0, raf = null;
+
+  function resize() {
+    w = window.innerWidth; h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var count = Math.min(180, Math.round(w * h / 11000));
+    stars = [];
+    for (var i = 0; i < count; i++) {
+      stars.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        z: Math.random() * 0.85 + 0.15,
+        r: Math.random() * 1.5 + 0.4,
+        tw: Math.random() * Math.PI * 2
+      });
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, w, h);
+    var t = Date.now() / 1000;
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      s.y += s.z * 0.22;
+      if (s.y > h + 2) { s.y = -2; s.x = Math.random() * w; }
+      var alpha = 0.28 + 0.42 * (0.5 + 0.5 * Math.sin(t * 1.1 + s.tw)) * s.z;
+      ctx.beginPath();
+      ctx.fillStyle = "rgba(" + (s.z > 0.7 ? "150, 235, 255" : "110, 170, 220") + "," + alpha.toFixed(3) + ")";
+      ctx.arc(s.x, s.y, s.r * s.z, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    raf = requestAnimationFrame(draw);
+  }
+
+  resize();
+  draw();
+  window.addEventListener("resize", function () {
+    if (raf) cancelAnimationFrame(raf);
+    resize();
+    draw();
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { if (raf) { cancelAnimationFrame(raf); raf = null; } }
+    else if (!raf) { draw(); }
+  });
+})();
+</script>
+
+<script>
+/* ---------- 图表粒子 / 光流 / 实时跳动特效 ---------- */
+(function () {
+  "use strict";
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!window.Chart || reduce) { window.FX = { sync: function () {}, sweep: function () {} }; return; }
+
+  function rand(a, b) { return a + Math.random() * (b - a); }
+
+  function makeSprite(rgb) {
+    var s = document.createElement("canvas");
+    s.width = s.height = 32;
+    var c = s.getContext("2d");
+    var g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, "rgba(" + rgb + ",1)");
+    g.addColorStop(.3, "rgba(" + rgb + ",.55)");
+    g.addColorStop(1, "rgba(" + rgb + ",0)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 32, 32);
+    return s;
+  }
+  var SPR_CYAN = makeSprite("120, 235, 255");
+  var SPR_VIOLET = makeSprite("150, 120, 255");
+
+  function Layer(box) {
+    this.box = box;
+    this.cv = document.createElement("canvas");
+    this.cv.className = "fx-canvas";
+    box.appendChild(this.cv);
+    this.ctx = this.cv.getContext("2d");
+    this.parts = [];
+    this.resize();
+  }
+
+  Layer.prototype.chartCanvas = function () {
+    var all = this.box.querySelectorAll("canvas:not(.fx-canvas)");
+    return all.length ? all[0] : null;
+  };
+
+  Layer.prototype.resize = function () {
+    var r = this.box.getBoundingClientRect();
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.w = Math.max(1, Math.round(r.width));
+    this.h = Math.max(1, Math.round(r.height));
+    this.cv.width = Math.round(this.w * dpr);
+    this.cv.height = Math.round(this.h * dpr);
+    this.cv.style.width = this.w + "px";
+    this.cv.style.height = this.h + "px";
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.seed();
+  };
+
+  Layer.prototype.seed = function () {
+    var n = Math.max(20, Math.min(78, Math.round(this.w * this.h / 8200)));
+    this.parts = [];
+    for (var i = 0; i < n; i++) {
+      this.parts.push({
+        x: rand(0, this.w), y: rand(0, this.h),
+        r: rand(.7, 2.2), vx: rand(-.14, .14), vy: rand(-.34, -.07),
+        a: rand(.14, .55), tw: rand(0, 6.283), violet: Math.random() < .26, big: false
+      });
+    }
+    // 少量大光斑，制造景深
+    for (var b = 0; b < 3; b++) {
+      this.parts.push({
+        x: rand(0, this.w), y: rand(0, this.h),
+        r: rand(4, 7.5), vx: rand(-.07, .07), vy: rand(-.16, -.04),
+        a: rand(.06, .13), tw: rand(0, 6.283), violet: Math.random() < .4, big: true
+      });
+    }
+  };
+
+  /* 折线路径：取图表首条数据集的像素点，累计长度用于沿路径取样 */
+  Layer.prototype.linePath = function () {
+    var cvs = this.chartCanvas();
+    if (!cvs) return null;
+    var ch = Chart.getChart(cvs);
+    if (!ch || ch.config.type !== "line") return null;
+    var meta = ch.getDatasetMeta(0);
+    if (!meta || !meta.data) return null;
+    var pts = [];
+    for (var i = 0; i < meta.data.length; i++) {
+      var el = meta.data[i];
+      if (el && el.x !== undefined && el.y !== undefined && el.skip !== true) {
+        pts.push({ x: el.x, y: el.y });
+      }
+    }
+    if (pts.length < 2) return null;
+    var segs = [], total = 0;
+    for (var k = 1; k < pts.length; k++) {
+      var dx = pts[k].x - pts[k - 1].x, dy = pts[k].y - pts[k - 1].y;
+      var len = Math.sqrt(dx * dx + dy * dy) || 0.001;
+      segs.push({ a: pts[k - 1], b: pts[k], len: len, at: total });
+      total += len;
+    }
+    return { segs: segs, total: total };
+  };
+
+  /* 按弧长取路径上的坐标 */
+  function pointAt(path, u) {
+    for (var i = 0; i < path.segs.length; i++) {
+      var sg = path.segs[i];
+      if (u <= sg.at + sg.len) {
+        var f = (u - sg.at) / sg.len;
+        return { x: sg.a.x + (sg.b.x - sg.a.x) * f, y: sg.a.y + (sg.b.y - sg.a.y) * f };
+      }
+    }
+    var lastSeg = path.segs[path.segs.length - 1];
+    return lastSeg ? { x: lastSeg.b.x, y: lastSeg.b.y } : null;
+  }
+
+  Layer.prototype.livePoint = function () {
+    var cvs = this.chartCanvas();
+    if (!cvs) return null;
+    var ch = Chart.getChart(cvs);
+    if (!ch || ch.config.type !== "line") return null;
+    var meta = ch.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data.length) return null;
+    var pt = meta.data[meta.data.length - 1];
+    if (!pt || pt.skip === true || pt.x === undefined) return null;
+    return { x: pt.x, y: pt.y };
+  };
+
+  function drawLayer(L, t, dt) {
+    var ctx = L.ctx, w = L.w, h = L.h;
+    if (!w || !h) return;
+    ctx.clearRect(0, 0, w, h);
+
+    /* 粒子：向上漂移 + 闪烁，青色为主、紫色点缀 */
+    ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < L.parts.length; i++) {
+      var p = L.parts[i];
+      p.x += p.vx * dt * 26;
+      p.y += p.vy * dt * 26;
+      if (p.y < -6) { p.y = h + 4; p.x = rand(0, w); }
+      if (p.x < -6) p.x = w + 4;
+      if (p.x > w + 6) p.x = -4;
+      var tw = .55 + .45 * Math.sin(t * 1.6 + p.tw);
+      var size = p.r * 6 * (.75 + .35 * tw);
+      ctx.globalAlpha = Math.min(1, p.a * tw);
+      ctx.drawImage(p.violet ? SPR_VIOLET : SPR_CYAN, p.x - size / 2, p.y - size / 2, size, size);
+    }
+    ctx.globalAlpha = 1;
+
+    /* 沿折线流动的数据光点：示意数据由左至右持续流入 */
+    var path = L.linePath();
+    if (path) {
+      var dots = 3;
+      for (var q = 0; q < dots; q++) {
+        var head = ((t * .075 + q / dots) % 1) * path.total;
+        /* 彗尾：头部之后递减的若干点，形成柔和拖影 */
+        for (var tail = 7; tail >= 0; tail--) {
+          var u = head - tail * (path.total * 0.006);
+          if (u < 0) continue;
+          var pos = pointAt(path, u);
+          if (!pos) continue;
+          var fade = 1 - tail / 8;
+          var sz = 4 + 12 * fade;
+          ctx.globalAlpha = 0.12 + 0.78 * fade;
+          ctx.drawImage(SPR_CYAN, pos.x - sz / 2, pos.y - sz / 2, sz, sz);
+        }
+        // 光点核心：小尺寸高亮，保证在折线上可辨识
+        var corePos = pointAt(path, head);
+        if (corePos) {
+          ctx.globalAlpha = 0.95;
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(225, 252, 255, .95)";
+          ctx.arc(corePos.x, corePos.y, 1.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    /* 实时数据点：最新点外的扩散光环，类似行情报价跳动 */
+    var lp = L.livePoint();
+    if (lp) {
+      for (var k = 0; k < 3; k++) {
+        var prog = ((t * .55 + k / 3) % 1);
+        var rad = 3 + 20 * prog;
+        ctx.beginPath();
+        ctx.strokeStyle = "rgba(120, 245, 255, " + ((1 - prog) * .55).toFixed(3) + ")";
+        ctx.lineWidth = 1.4;
+        ctx.arc(lp.x, lp.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      var pulse = .55 + .45 * Math.sin(t * 3.2);
+      ctx.beginPath();
+      ctx.fillStyle = "rgba(180, 250, 255, " + (.5 + .35 * pulse).toFixed(3) + ")";
+      ctx.arc(lp.x, lp.y, 2.6 + .8 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      /* 由最新点散落的火花 */
+      for (var d = 0; d < 2; d++) {
+        var life = (t * 1.1 + d * .5) % 1;
+        ctx.globalAlpha = (1 - life) * .5;
+        ctx.drawImage(SPR_CYAN, lp.x - 6 + Math.sin(life * 6 + d) * 14, lp.y - life * 26 - 3, 12, 12);
+      }
+      ctx.globalAlpha = 1;
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  var layers = [];
+  var raf = null;
+  var last = 0;
+
+  function frame(ts) {
+    var t = ts / 1000;
+    var dt = last ? Math.min(.05, (ts - last) / 1000) : .016;
+    last = ts;
+    for (var i = 0; i < layers.length; i++) drawLayer(layers[i], t, dt);
+    raf = requestAnimationFrame(frame);
+  }
+
+  function sync() {
+    var boxes = document.querySelectorAll(".chart-box");
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      if (box.getAttribute("data-fx") === "1") {
+        var L0 = box._fx;
+        if (L0) {
+          var r = box.getBoundingClientRect();
+          if (Math.abs(r.width - L0.w) > 2 || Math.abs(r.height - L0.h) > 2) L0.resize();
+        }
+        continue;
+      }
+      box.setAttribute("data-fx", "1");
+      var L = new Layer(box);
+      box._fx = L;
+      layers.push(L);
+    }
+  }
+
+  function sweep() {
+    var el = document.createElement("div");
+    el.className = "refresh-sweep";
+    document.body.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1250);
+  }
+
+  window.FX = { sync: sync, sweep: sweep };
+
+  function start() {
+    sync();
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+
+  window.addEventListener("resize", function () {
+    for (var i = 0; i < layers.length; i++) layers[i].resize();
+  });
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      if (raf) { cancelAnimationFrame(raf); raf = null; last = 0; }
+    } else if (!raf) {
+      raf = requestAnimationFrame(frame);
+    }
+  });
+})();
+</script>
+
+<script>
+/* ---------- 侧边实时日志窗：轮询抓取日志并滚动展示 ---------- */
+(function () {
+  "use strict";
+  var dock = document.getElementById("logdock");
+  var body = document.getElementById("log-body");
+  var countEl = document.getElementById("log-count");
+  if (!dock || !body) return;
+
+  var seen = [];
+  var autoScroll = true;
+  var timer = null;
+  var wide = window.matchMedia ? window.matchMedia("(min-width: 1900px)") : null;
+
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function hhmmss(t) {
+    var s = String(t || "");
+    return s.length >= 8 ? s.slice(0, 8) : s;
+  }
+
+  function applyWidth() {
+    if (!wide) return;
+    if (wide.matches) dock.classList.add("is-open");
+    else dock.classList.remove("is-open");
+  }
+  if (wide) {
+    applyWidth();
+    if (wide.addEventListener) wide.addEventListener("change", applyWidth);
+    else if (wide.addListener) wide.addListener(applyWidth);
+  }
+
+  body.addEventListener("scroll", function () {
+    autoScroll = body.scrollHeight - body.scrollTop - body.clientHeight < 20;
+  });
+
+  function render(lines) {
+    if (!lines || !lines.length) return;
+    var fresh = [];
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      var key = ln.time + "|" + ln.msg;
+      if (seen.indexOf(key) === -1) { seen.push(key); fresh.push(ln); }
+    }
+    if (seen.length > 500) seen = seen.slice(-240);
+    if (!fresh.length) return;
+    for (var k = 0; k < fresh.length; k++) {
+      var item = fresh[k];
+      var div = document.createElement("div");
+      div.className = "log-line " + String(item.level || "info").toLowerCase();
+      div.innerHTML = '<span class="t">' + esc(hhmmss(item.time)) + "</span>" +
+                      '<span class="m">' + esc(item.msg) + "</span>";
+      div.title = item.time + "  " + item.msg;
+      body.appendChild(div);
+    }
+    // 只保留最近 90 行，保证滚动流畅
+    while (body.children.length > 90) body.removeChild(body.firstChild);
+    countEl.textContent = String(body.children.length);
+    if (autoScroll) body.scrollTop = body.scrollHeight;
+  }
+
+  function poll() {
+    if (document.hidden) { schedule(); return; }
+    fetch("api/logs?limit=40", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && d.lines) render(d.lines); })
+      .catch(function () { /* 静默：日志窗为装饰组件，不打断主流程 */ })
+      .then(schedule);
+  }
+  function schedule() {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(poll, 4000);
+  }
+
+  poll();
+})();
+
+/* ========= 昨日评分日报（美团 + 抖音，同一渲染逻辑） ========= */
+(function () {
+  var TZ = "Asia/Shanghai";
+  var fmt = null;
+  try { fmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }); } catch (e) {}
+
+  function dateStr(offsetDays) {
+    // 按配置时区（Asia/Shanghai）计算自然日：整体平移 24h 后取时区日期，UTC+8 无夏令时
+    if (fmt) return fmt.format(new Date(Date.now() + offsetDays * 86400000));
+    var d = new Date(Date.now() + offsetDays * 86400000 + 8 * 3600 * 1000);
+    return d.toISOString().slice(0, 10);
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+  function scoreText(v, cls) {
+    if (v == null || v === "") return '<span class="na">--</span>';
+    return '<b class="' + (cls || "") + '">' + (typeof v === "number" ? v.toFixed(1) : esc(v)) + "</b>";
+  }
+
+  function init(opts) {
+    var meta = document.getElementById(opts.meta);
+    var statusEl = document.getElementById(opts.status);
+    var list = document.getElementById(opts.list);
+    if (!meta || !statusEl || !list) return;
+
+    function render(d) {
+      var yd = dateStr(-1);
+      var ok = d.status === "ok" || d.status === "skipped";
+      var stale = d.biz_date && d.biz_date !== yd;
+
+      meta.innerHTML = '业务日期 <span style="color:var(--cyan)">' + esc(d.biz_date || "—") + "</span>" +
+        " · 更新 " + esc((d.updated_at || "").replace("T", " ").slice(0, 16));
+
+      var badge = '<span class="rd-badge ' + (ok ? "ok" : "warn") + '">' + esc(d.status_label || d.status || "未知") + "</span>";
+      var html = "";
+      if (stale) {
+        html += '<div class="rd-status-line"><span class="rd-badge warn">数据非昨日</span> ' +
+          '当前展示的是 <b>' + esc(d.biz_date) + '</b> 的评分；昨日（' + esc(yd) + '）数据尚未生成或未回填。</div>';
+      }
+      html += '<div class="rd-status-line">' + badge +
+        " · 门店 " + (d.store_count || 0) + " 家 · 评分 " + (d.score_count || 0) + " 条" +
+        (d.report_name ? " · 报表 " + esc(d.report_name.slice(0, 40)) : "") +
+        (d.last_error ? '<br><span class="err">最近错误：' + esc(d.last_error) + "</span>" : "") +
+        (d.retry_hint && !ok ? "<br>" + esc(d.retry_hint) : "") +
+        "</div>";
+      statusEl.innerHTML = html;
+      statusEl.hidden = false;
+
+      var stores = d.stores || [];
+      if (!stores.length) {
+        list.hidden = true;
+        return;
+      }
+      var rows = stores.map(function (s) {
+        var cells;
+        if (opts.scores.length === 2) {
+          cells = '<span><span class="p">美团 </span>' + scoreText(s[opts.scores[0]]) + "</span>" +
+            '<span><span class="p">点评 </span>' + scoreText(s[opts.scores[1]], "dpc") + "</span>";
+        } else {
+          cells = '<span><span class="p">抖音 </span>' + scoreText(s[opts.scores[0]]) + "</span>";
+        }
+        return '<div class="rd-item">' +
+          '<span class="rd-name" title="' + esc(s.store_name) + '"><span class="city">' + esc(s.city || "") + "</span>" + esc(s.store_name) + "</span>" +
+          '<span class="rd-scores">' + cells + "</span>" +
+          '<span class="rd-up">更新 ' + esc((s.updated_at || "").replace("T", " ").slice(5, 16)) + "</span>" +
+          "</div>";
+      });
+      list.innerHTML = rows.join("");
+      list.hidden = false;
+    }
+
+    function load() {
+      fetch(opts.json + "?_t=" + Date.now(), { cache: "no-store" })
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(render)
+        .catch(function () {
+          meta.textContent = opts.unavailable;
+        });
+    }
+
+    load();
+    setInterval(load, 5 * 60 * 1000);
+  }
+
+  init({
+    json: "geo/rating_daily.json",
+    meta: "rd-meta", status: "rd-status", list: "rd-list",
+    scores: ["meituan", "dianping"],
+    unavailable: "评分日报数据暂不可用"
+  });
+  init({
+    json: "geo/douyin_rating_daily.json",
+    meta: "dyd-meta", status: "dyd-status", list: "dyd-list",
+    scores: ["douyin"],
+    unavailable: "抖音评分日报数据暂不可用"
+  });
+})();
+</script>
+</body>
+</html>

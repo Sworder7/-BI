@@ -1,0 +1,884 @@
+"""SQLite 数据层：门店、营业额记录、抓取日志、告警。
+
+每个操作独立开启连接，避免多线程共享连接；WAL 模式提升并发读写性能。
+既有数据库自动迁移补列（ALTER TABLE ADD COLUMN）。
+
+> 本文件由 PyInstaller exe 反编译恢复，并对照运行中服务校准。
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Iterable
+
+SCHEMA = "\nCREATE TABLE IF NOT EXISTS stores (\n    store_id   TEXT PRIMARY KEY,\n    store_name TEXT NOT NULL,\n    city       TEXT DEFAULT '',\n    biz_type   TEXT DEFAULT '',\n    first_seen TEXT DEFAULT '',\n    last_seen  TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS revenue_records (\n    id              INTEGER PRIMARY KEY AUTOINCREMENT,\n    store_id        TEXT NOT NULL,\n    biz_date        TEXT NOT NULL,\n    revenue         REAL NOT NULL DEFAULT 0,\n    orders          INTEGER NOT NULL DEFAULT 0,\n    avg_ticket      REAL NOT NULL DEFAULT 0,\n    revenue_gross   REAL NOT NULL DEFAULT 0,\n    dish_revenue    REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    tables          INTEGER NOT NULL DEFAULT 0,\n    guests          INTEGER NOT NULL DEFAULT 0,\n    open_rate       REAL,\n    seat_rate       REAL,\n    recharge        REAL NOT NULL DEFAULT 0,\n    recharge_count  INTEGER NOT NULL DEFAULT 0,\n    metrics_json    TEXT NOT NULL DEFAULT '{}',\n    fetched_at      TEXT NOT NULL,\n    source          TEXT NOT NULL DEFAULT '',\n    UNIQUE (store_id, biz_date)\n);\nCREATE INDEX IF NOT EXISTS idx_records_date ON revenue_records(biz_date);\nCREATE TABLE IF NOT EXISTS fetch_logs (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    started_at  TEXT,\n    finished_at TEXT,\n    status      TEXT,\n    mode        TEXT,\n    records     INTEGER DEFAULT 0,\n    message     TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS alerts (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    created_at  TEXT NOT NULL,\n    level       TEXT NOT NULL,\n    rule        TEXT NOT NULL,\n    store_id    TEXT,\n    store_name  TEXT DEFAULT '',\n    biz_date    TEXT,\n    message     TEXT NOT NULL,\n    value       REAL,\n    UNIQUE (store_id, rule, biz_date)\n);\nCREATE TABLE IF NOT EXISTS intraday_snapshots (\n    biz_date    TEXT NOT NULL,\n    ts          TEXT NOT NULL,\n    store_id    TEXT NOT NULL DEFAULT 'all',\n    revenue     REAL NOT NULL DEFAULT 0,\n    orders      INTEGER NOT NULL DEFAULT 0,\n    store_count INTEGER NOT NULL DEFAULT 0,\n    source      TEXT NOT NULL DEFAULT 'page',\n    PRIMARY KEY (biz_date, ts, store_id)\n);\nCREATE INDEX IF NOT EXISTS idx_snapshot_date ON intraday_snapshots(biz_date, store_id);\n\nCREATE TABLE IF NOT EXISTS crawl_snapshots (\n    id             INTEGER PRIMARY KEY AUTOINCREMENT,\n    batch_ts       TEXT NOT NULL,\n    biz_date       TEXT NOT NULL,\n    store_id       TEXT NOT NULL,\n    store_name     TEXT NOT NULL DEFAULT '',\n    biz_type       TEXT NOT NULL DEFAULT '',\n    revenue        REAL NOT NULL DEFAULT 0,\n    revenue_gross  REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    orders         INTEGER NOT NULL DEFAULT 0,\n    guests         INTEGER NOT NULL DEFAULT 0,\n    tables         INTEGER NOT NULL DEFAULT 0,\n    avg_ticket     REAL NOT NULL DEFAULT 0,\n    recharge       REAL NOT NULL DEFAULT 0,\n    recharge_count INTEGER NOT NULL DEFAULT 0,\n    source         TEXT NOT NULL DEFAULT 'crawl',\n    fetched_at     TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_date ON crawl_snapshots(biz_date, store_id, id);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_batch ON crawl_snapshots(batch_ts);\n\nCREATE TABLE IF NOT EXISTS city_weather (\n    city        TEXT PRIMARY KEY,\n    cond        TEXT NOT NULL DEFAULT '',\n    temp_c      TEXT NOT NULL DEFAULT '',\n    fetched_at  TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS store_ratings (\n    store_id     TEXT NOT NULL,\n    platform     TEXT NOT NULL,\n    rating       REAL,\n    review_count INTEGER,\n    fetched_at   TEXT NOT NULL,\n    source       TEXT NOT NULL DEFAULT 'import',\n    PRIMARY KEY (store_id, platform)\n);\n"
+
+MIGRATIONS = {
+    'stores': {
+        'biz_type': "TEXT DEFAULT ''",
+    },
+    'intraday_snapshots': {
+        'source': "TEXT NOT NULL DEFAULT 'page'",
+    },
+    'revenue_records': {
+        'revenue_gross': 'REAL NOT NULL DEFAULT 0',
+        'dish_revenue': 'REAL NOT NULL DEFAULT 0',
+        'discount_amount': 'REAL NOT NULL DEFAULT 0',
+        'tables': 'INTEGER NOT NULL DEFAULT 0',
+        'guests': 'INTEGER NOT NULL DEFAULT 0',
+        'open_rate': 'REAL',
+        'seat_rate': 'REAL',
+        'recharge': 'REAL NOT NULL DEFAULT 0',
+        'recharge_count': 'INTEGER NOT NULL DEFAULT 0',
+        'metrics_json': "TEXT NOT NULL DEFAULT '{}'",
+    },
+}
+
+LEVEL_ORDER = {
+    'critical': 2,
+    'warning': 1,
+    '': 0,
+}
+
+CHANNEL_GROUPS: dict[str, list[str]] = {
+    '美团': ['新美大实收', '美团外卖实收'],
+    '抖音': ['抖音券实收'],
+    '会员预存实收': ['会员预存实收'],
+    '微信': ['微信支付实收'],
+    '支付宝': ['支付宝支付实收'],
+}
+CHANNEL_OTHER = '其他'
+CHANNEL_COLORS = {
+    '美团': '#f59e0b',
+    '抖音': '#0ea5e9',
+    '会员预存实收': '#8b5cf6',
+    '微信': '#22c55e',
+    '支付宝': '#1677ff',
+    CHANNEL_OTHER: '#94a3b8',
+}
+
+
+def _channel_sums(payments):
+    """把支付明细行按渠道分组汇总。"""
+    sums = {group: 0 for group in CHANNEL_GROUPS}
+    sums[CHANNEL_OTHER] = 0
+    for name, amount in (payments or {}).items():
+        value = float(amount or 0)
+        for group, keys in CHANNEL_GROUPS.items():
+            if name in keys:
+                sums[group] += value
+                break
+        else:
+            sums[CHANNEL_OTHER] += value
+    return sums
+
+
+def _payments_of(record):
+    """从记录的 metrics_json 中取支付明细。"""
+    try:
+        metrics = json.loads(record.get('metrics_json') or '{}')
+        payments = metrics.get('payments')
+        if isinstance(payments, dict):
+            return payments
+        return {}
+    except (TypeError, ValueError):
+        return {}
+
+
+BRAND_PREFIX = '十尾鲜'
+PREFECTURE_CITIES = ('上海', '南京', '无锡', '常州', '苏州', '南通', '泰州', '盐城', '扬州', '镇江', '徐州', '淮安', '连云港', '宿迁', '杭州', '宁波', '温州', '绍兴', '金华', '台州', '嘉兴', '湖州', '衢州', '丽水', '舟山', '武汉')
+COUNTY_CITIES = ('张家港', '常熟', '昆山', '江阴', '宜兴', '启东', '如皋', '海门', '海安', '靖江', '兴化', '东台', '温岭', '临海', '乐清', '瑞安', '龙港', '平阳', '义乌', '诸暨', '余姚', '慈溪', '上虞', '海宁', '桐乡', '平湖', '萧山', '余杭', '临平', '富阳', '临安', '姑苏', '吴中', '相城', '虎丘', '吴江')
+CITY_OVERRIDES = {
+    '歌林公园': '常州',
+}
+
+
+def utc_now_str():
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def today_str():
+    return date.today().isoformat()
+
+
+def _city_of(store_name):
+    """从门店名提取城市。
+
+    命名规则为「十尾鲜」+ 城市 + 商圈/商场名，先匹配地级市，再匹配县级市/市辖区。
+    例：十尾鲜昆山中骏店 → 昆山；十尾鲜上海青浦万达茂 → 上海；
+    十尾鲜南通启东吕四 → 南通；十尾鲜歌林公园 → 常州（名称无城市，查表）。
+    """
+    name = store_name
+    if name.startswith(BRAND_PREFIX):
+        name = name[len(BRAND_PREFIX):]
+    if name in CITY_OVERRIDES:
+        return CITY_OVERRIDES[name]
+    for city in PREFECTURE_CITIES:
+        if name.startswith(city):
+            return city
+    for city in COUNTY_CITIES:
+        if name.startswith(city):
+            return city
+    for city in PREFECTURE_CITIES + COUNTY_CITIES:
+        if city in name:
+            return city
+    return ''
+
+
+def _migrate(conn):
+    """为既有数据库补齐新增列与表结构升级。"""
+    _migrate_intraday(conn)
+    for table, columns in MIGRATIONS.items():
+        existing = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
+        for column, ddl in columns.items():
+            if column not in existing:
+                conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}')
+
+
+def _migrate_intraday(conn):
+    """分时快照从「按日汇总」升级为「按日按店」，旧数据归入 store_id='all'。
+
+    旧表主键为 (biz_date, ts)，无法直接加列改主键，只能重建后回填。
+    """
+    cols = {row[1] for row in conn.execute('PRAGMA table_info(intraday_snapshots)')}
+    if not cols or 'store_id' in cols:
+        return
+    conn.executescript("""
+        ALTER TABLE intraday_snapshots RENAME TO intraday_snapshots_old;
+        CREATE TABLE intraday_snapshots (
+            biz_date    TEXT NOT NULL,
+            ts          TEXT NOT NULL,
+            store_id    TEXT NOT NULL DEFAULT 'all',
+            revenue     REAL NOT NULL DEFAULT 0,
+            orders      INTEGER NOT NULL DEFAULT 0,
+            store_count INTEGER NOT NULL DEFAULT 0,
+            source      TEXT NOT NULL DEFAULT 'page',
+            PRIMARY KEY (biz_date, ts, store_id)
+        );
+        INSERT INTO intraday_snapshots (biz_date, ts, store_id, revenue, orders, store_count, source)
+            SELECT biz_date, ts, 'all', revenue, orders, store_count, 'page' FROM intraday_snapshots_old;
+        DROP TABLE intraday_snapshots_old;
+        CREATE INDEX IF NOT EXISTS idx_snapshot_date ON intraday_snapshots(biz_date, store_id);
+        """)
+
+
+class Database:
+    """SQLite 存储；每个方法独立连接，调用方无需关心线程安全。"""
+
+    def __init__(self, db_path):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as conn:
+            conn.executescript(SCHEMA)
+            _migrate(conn)
+
+    @contextmanager
+    def connect(self):
+        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('PRAGMA busy_timeout=30000')
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def upsert_revenue(self, rows):
+        """营业额记录 upsert；同一门店同一日期重复抓取只更新不重复。"""
+        fetched_at = utc_now_str()
+        with self.connect() as conn:
+            existing = {f"{r['store_id']}|{r['biz_date']}"
+                        for r in conn.execute('SELECT store_id, biz_date FROM revenue_records')}
+            inserted = updated = 0
+            for row in rows:
+                key = f"{row.store_id}|{row.biz_date}"
+                if key in existing:
+                    updated += 1
+                else:
+                    inserted += 1
+                metrics = json.dumps({
+                    'categories': getattr(row, 'categories', {}) or {},
+                    'payments': getattr(row, 'payments', {}) or {},
+                }, ensure_ascii=False)
+                conn.execute(
+                    'INSERT INTO revenue_records\n'
+                    '                       (store_id, biz_date, revenue, orders, avg_ticket,\n'
+                    '                        revenue_gross, dish_revenue, discount_amount,\n'
+                    '                        tables, guests, open_rate, seat_rate,\n'
+                    '                        recharge, recharge_count, metrics_json,\n'
+                    '                        fetched_at, source)\n'
+                    '                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n'
+                    '                       ON CONFLICT(store_id, biz_date) DO UPDATE SET\n'
+                    '                         revenue=excluded.revenue, orders=excluded.orders,\n'
+                    '                         avg_ticket=excluded.avg_ticket,\n'
+                    '                         revenue_gross=excluded.revenue_gross,\n'
+                    '                         dish_revenue=excluded.dish_revenue,\n'
+                    '                         discount_amount=excluded.discount_amount,\n'
+                    '                         tables=excluded.tables, guests=excluded.guests,\n'
+                    '                         open_rate=excluded.open_rate, seat_rate=excluded.seat_rate,\n'
+                    '                         recharge=excluded.recharge,\n'
+                    '                         recharge_count=excluded.recharge_count,\n'
+                    '                         metrics_json=excluded.metrics_json,\n'
+                    '                         fetched_at=excluded.fetched_at, source=excluded.source',
+                    (row.store_id, row.biz_date,
+                     float(row.revenue), int(row.orders), float(row.avg_ticket),
+                     float(getattr(row, 'revenue_gross', 0) or 0),
+                     float(getattr(row, 'dish_revenue', 0) or 0),
+                     float(getattr(row, 'discount_amount', 0) or 0),
+                     int(getattr(row, 'tables', 0) or 0),
+                     int(getattr(row, 'guests', 0) or 0),
+                     getattr(row, 'open_rate', None),
+                     getattr(row, 'seat_rate', None),
+                     float(getattr(row, 'recharge', 0) or 0),
+                     int(getattr(row, 'recharge_count', 0) or 0),
+                     metrics, fetched_at, row.source))
+                conn.execute(
+                    'INSERT INTO stores (store_id, store_name, city, biz_type,\n'
+                    '                                       first_seen, last_seen)\n'
+                    '                       VALUES (?, ?, ?, ?, ?, ?)\n'
+                    '                       ON CONFLICT(store_id) DO UPDATE SET\n'
+                    '                         store_name=excluded.store_name, city=excluded.city,\n'
+                    '                         biz_type=excluded.biz_type, last_seen=excluded.last_seen',
+                    (row.store_id, row.store_name, _city_of(row.store_name),
+                     getattr(row, 'biz_type', '') or '', fetched_at, fetched_at))
+            return {'inserted': inserted, 'updated': updated}
+
+    def apply_recharge(self, biz_date, values):
+        """把某营业日的会员充值写入既有记录（未命中门店记 0），返回更新条数。"""
+        with self.connect() as conn:
+            ids = {r['store_id'] for r in conn.execute(
+                'SELECT store_id FROM revenue_records WHERE biz_date = ?', (biz_date,))}
+            updated = 0
+            for sid in ids:
+                amount, count = values.get(sid, (0, 0))
+                conn.execute(
+                    'UPDATE revenue_records SET recharge = ?, recharge_count = ?'
+                    ' WHERE store_id = ? AND biz_date = ?',
+                    (float(amount or 0), int(count or 0), sid, biz_date))
+                updated += 1
+            return updated
+
+    def insert_fetch_log(self, started_at, finished_at, status, mode, records, message):
+        with self.connect() as conn:
+            conn.execute(
+                'INSERT INTO fetch_logs\n'
+                '                   (started_at, finished_at, status, mode, records, message)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?)',
+                (started_at, finished_at, status, mode, records, message))
+
+    def insert_alert(self, level, rule, store_id=None, store_name='', message='',
+                     biz_date=None, value=None):
+        """写入告警；同店同规则同日去重，返回是否为新告警。"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                'INSERT OR IGNORE INTO alerts\n'
+                '                   (created_at, level, rule, store_id, store_name, biz_date, message, value)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (utc_now_str(), level, rule, store_id, store_name, biz_date, message, value))
+            return cur.rowcount > 0
+
+    def query_records(self, start=None, end=None, store_id='all'):
+        sql = ("SELECT r.store_id, r.biz_date, r.revenue, r.orders, r.avg_ticket,\n"
+               "                        r.revenue_gross, r.dish_revenue, r.discount_amount,\n"
+               "                        r.tables, r.guests, r.open_rate, r.seat_rate,\n"
+               "                        r.recharge, r.recharge_count,\n"
+               "                        r.metrics_json,\n"
+               "                        r.fetched_at, r.source, COALESCE(s.store_name, r.store_id) AS store_name,\n"
+               "                        COALESCE(s.biz_type, '') AS biz_type\n"
+               "                 FROM revenue_records r\n"
+               "                 LEFT JOIN stores s ON s.store_id = r.store_id\n"
+               "                 WHERE 1 = 1")
+        params = []
+        if start:
+            sql += ' AND r.biz_date >= ?'
+            params.append(start)
+        if end:
+            sql += ' AND r.biz_date <= ?'
+            params.append(end)
+        if store_id and store_id != 'all':
+            sql += ' AND r.store_id = ?'
+            params.append(store_id)
+        sql += ' ORDER BY r.biz_date, r.store_id'
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(sql, params)]
+
+    def _day_records(self, day):
+        """查询单个营业日期的全部记录（环比前一日等场景复用）。"""
+        return self.query_records(start=day, end=day)
+
+    def record_intraday(self, biz_date, ts=None, source='page'):
+        """把库内该营业日的当前累计值记一条分时快照，供今日分时曲线使用。
+
+        同时写入全门店汇总行（store_id='all'）与逐店行，切换单店视图时才能
+        取到该店自身的累计曲线。同一分钟重复调用只更新不新增（主键去重）。
+        source 记录快照来源：crawl=抓取批次落点，page=页面访问补拍，便于区分
+        「定时抓取的准确落点」与「页面轮询的插值点」。
+        返回写入行数，该日无记录时返回 0。
+        """
+        rows = self._day_records(biz_date)
+        if not rows:
+            return 0
+        stamp = ts or datetime.now().strftime('%Y-%m-%d %H:%M')
+        revenue = round(sum(r['revenue'] for r in rows), 2)
+        orders = sum(r['orders'] for r in rows)
+        store_count = len({r['store_id'] for r in rows})
+        payload = [(biz_date, stamp, 'all', revenue, orders, store_count, source)]
+        for r in rows:
+            payload.append((biz_date, stamp, r['store_id'],
+                            round(r['revenue'] or 0, 2), int(r['orders'] or 0), 1, source))
+        with self.connect() as conn:
+            conn.executemany(
+                'INSERT INTO intraday_snapshots\n'
+                '                       (biz_date, ts, store_id, revenue, orders, store_count, source)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?, ?)\n'
+                '                   ON CONFLICT(biz_date, ts, store_id) DO UPDATE SET\n'
+                '                       revenue = excluded.revenue,\n'
+                '                       orders = excluded.orders,\n'
+                '                       store_count = excluded.store_count,\n'
+                '                       source = excluded.source',
+                payload)
+        return len(payload)
+
+    def intraday(self, biz_date, store_id=None):
+        """某营业日的分时累计快照，按时间升序；store_id 缺省取全门店汇总。"""
+        sid = store_id or 'all'
+        with self.connect() as conn:
+            rows = conn.execute(
+                'SELECT ts, revenue, orders, store_count FROM intraday_snapshots\n'
+                '                   WHERE biz_date = ? AND store_id = ? ORDER BY ts',
+                (biz_date, sid)).fetchall()
+        return [dict(r) for r in rows]
+
+    def day_total(self, biz_date, store_id=None):
+        """某营业日的累计合计，作为分时图缺失时的兜底数值。"""
+        rows = self._day_records(biz_date)
+        if rows and store_id != 'all':
+            rows = [r for r in rows if r['store_id'] == store_id]
+        if not rows:
+            return {'revenue': 0, 'orders': 0, 'store_count': 0}
+        return {'revenue': round(sum(r['revenue'] for r in rows), 2),
+                'orders': sum(r['orders'] for r in rows),
+                'store_count': len({r['store_id'] for r in rows})}
+
+    def record_crawl_snapshot(self, rows, batch_ts=None, source='crawl'):
+        """把一次抓取批次内每家门店每张报表的原始数值整行落库。
+
+        与 intraday_snapshots（分时曲线用的当日累计）不同，这张表保存的是
+        「抓取那一刻每家门店每张报表的完整指标」，含已完结的历史日，可用于
+        复盘任意时刻的库内状态与数据分析。同一批次内的行以 batch_ts 关联。
+        """
+        if not rows:
+            return 0
+        stamp = batch_ts or datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        now = utc_now_str()
+        payload = []
+        for r in rows:
+            payload.append((
+                stamp, r.biz_date, r.store_id,
+                r.store_name or '', getattr(r, 'biz_type', '') or '',
+                round(r.revenue or 0, 2),
+                round(getattr(r, 'revenue_gross', 0) or 0, 2),
+                round(getattr(r, 'discount_amount', 0) or 0, 2),
+                int(r.orders or 0),
+                int(getattr(r, 'guests', 0) or 0),
+                int(getattr(r, 'tables', 0) or 0),
+                round(r.avg_ticket or 0, 2),
+                round(getattr(r, 'recharge', 0) or 0, 2),
+                int(getattr(r, 'recharge_count', 0) or 0),
+                source, now))
+        with self.connect() as conn:
+            conn.executemany(
+                'INSERT INTO crawl_snapshots\n'
+                '                       (batch_ts, biz_date, store_id, store_name, biz_type,\n'
+                '                        revenue, revenue_gross, discount_amount,\n'
+                '                        orders, guests, tables, avg_ticket,\n'
+                '                        recharge, recharge_count, source, fetched_at)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                payload)
+        return len(payload)
+
+    def crawl_snapshots(self, start=None, end=None, store_id=None, batch_ts=None, limit=5000):
+        """按营业日区间 / 门店 / 批次时间查询抓取快照明细，时间倒序。"""
+        sql = ('SELECT batch_ts, biz_date, store_id, store_name, biz_type,\n'
+               '                        revenue, revenue_gross, discount_amount,\n'
+               '                        orders, guests, tables, avg_ticket,\n'
+               '                        recharge, recharge_count, source, fetched_at\n'
+               '                 FROM crawl_snapshots WHERE 1 = 1')
+        params = []
+        if start:
+            sql += ' AND biz_date >= ?'
+            params.append(start)
+        if end:
+            sql += ' AND biz_date <= ?'
+            params.append(end)
+        if store_id and store_id != 'all':
+            sql += ' AND store_id = ?'
+            params.append(store_id)
+        if batch_ts:
+            sql += ' AND batch_ts = ?'
+            params.append(batch_ts)
+        sql += ' ORDER BY id DESC LIMIT ?'
+        params.append(int(limit))
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(sql, params)]
+
+    def distinct_cities(self):
+        """库内出现过的门店城市（去重、升序），天气抓取的输入。"""
+        with self.connect() as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT DISTINCT city FROM stores WHERE city != '' ORDER BY city")]
+
+    def upsert_weather(self, items):
+        """写回一批城市天气（city 主键去重，覆盖旧值）。"""
+        if not items:
+            return None
+        with self.connect() as conn:
+            conn.executemany(
+                'INSERT INTO city_weather (city, cond, temp_c, fetched_at)\n'
+                '                   VALUES (?, ?, ?, ?)\n'
+                '                   ON CONFLICT(city) DO UPDATE SET\n'
+                '                     cond = excluded.cond, temp_c = excluded.temp_c,\n'
+                '                     fetched_at = excluded.fetched_at',
+                [(i['city'], i['cond'], i['temp_c'], i['fetched_at']) for i in items])
+
+    def weather_all(self):
+        """全部城市最近一次天气缓存：city -> {cond, temp_c, fetched_at}。"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                'SELECT city, cond, temp_c, fetched_at FROM city_weather').fetchall()
+        return {r[0]: {'cond': r[1], 'temp_c': r[2], 'fetched_at': r[3]} for r in rows}
+
+    def upsert_ratings(self, items):
+        """写回平台评分（store_id + platform 主键去重），返回写入行数。
+
+        platform 取值：meituan（美团）/ dianping（大众点评）/ douyin（抖音）。
+        """
+        if not items:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                'INSERT INTO store_ratings\n'
+                '                       (store_id, platform, rating, review_count, fetched_at, source)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?)\n'
+                '                   ON CONFLICT(store_id, platform) DO UPDATE SET\n'
+                '                     rating = excluded.rating,\n'
+                '                     review_count = excluded.review_count,\n'
+                '                     fetched_at = excluded.fetched_at,\n'
+                '                     source = excluded.source',
+                [(i['store_id'], i['platform'], i.get('rating'), i.get('review_count'),
+                  i['fetched_at'], i.get('source', 'import')) for i in items])
+        return len(items)
+
+    def ratings_all(self):
+        """全部平台评分缓存：store_id -> platform -> {rating, review_count,
+        fetched_at, source}；无评分记录的门店不出现在结果里。"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                'SELECT store_id, platform, rating, review_count, fetched_at, source'
+                ' FROM store_ratings').fetchall()
+        out = {}
+        for store_id, platform, rating, count, fetched_at, source in rows:
+            out.setdefault(store_id, {})[platform] = {
+                'rating': rating, 'review_count': count,
+                'fetched_at': fetched_at, 'source': source}
+        return out
+
+    def store_ids_by_name(self):
+        """门店名称 -> store_id 映射（评分导入按名称匹配用）。"""
+        with self.connect() as conn:
+            return {name: sid for name, sid in conn.execute(
+                "SELECT store_name, store_id FROM stores WHERE store_name != ''")}
+
+    def crawl_snapshot_batches(self, limit=50):
+        """抓取批次列表：每批的行数、覆盖日期与门店数，供前端选择批次。"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                'SELECT batch_ts, COUNT(*) AS rows_n,\n'
+                '                          COUNT(DISTINCT store_id) AS store_n,\n'
+                '                          MIN(biz_date) AS min_date, MAX(biz_date) AS max_date,\n'
+                '                          source\n'
+                '                   FROM crawl_snapshots GROUP BY batch_ts, source\n'
+                '                   ORDER BY batch_ts DESC LIMIT ?',
+                (int(limit),)).fetchall()
+        return [dict(r) for r in rows]
+
+    WEEKDAY_CN = ('周一', '周二', '周三', '周四', '周五', '周六', '周日')
+
+    def ticker(self, base_date=None, days_back=None):
+        """按门店返回「昨日营业额 + 上周同一星期几的对比百分比」。
+
+        数据来源：revenue_records 的日营业汇总（与页面其余板块同源）。
+        base_date 缺省取昨天；若昨天整库无记录，则向前回退至最近有数据的一天，
+        并在返回结果中标注 actual_today 与 fallback 天数，供前端提示。
+        ref_date 固定为 base_date 减 7 天，即同一星期几、周对比口径。
+        """
+        today = date.today()
+        if not base_date:
+            probe = today - timedelta(days=1)
+            hit = None
+            for i in range(days_back or 7):
+                day = probe - timedelta(days=i)
+                if self._day_records(day.isoformat()):
+                    hit = day
+                    break
+            base_date = hit.isoformat() if hit else (today - timedelta(days=1)).isoformat()
+        base_day = date.fromisoformat(base_date)
+        ref_day = base_day - timedelta(days=7)
+        cur_rows = {r['store_id']: r for r in self._day_records(base_day.isoformat())}
+        ref_rows = {r['store_id']: r for r in self._day_records(ref_day.isoformat())}
+        items = []
+        for sid, cur in cur_rows.items():
+            revenue = round(cur['revenue'] or 0, 2)
+            base = ref_rows.get(sid)
+            base_rev = round(base['revenue'], 2) if base else None
+            pct = None
+            if base_rev is not None and base_rev > 0:
+                pct = round((revenue - base_rev) / base_rev * 100, 1)
+            items.append({
+                'store_id': sid,
+                'store_name': cur['store_name'],
+                'city': cur.get('city', ''),
+                'biz_type': cur.get('biz_type', ''),
+                'revenue': revenue,
+                'orders': cur['orders'],
+                'base_revenue': base_rev,
+                'pct': pct,
+            })
+        items.sort(key=lambda i: (i['pct'] is None, i['revenue']), reverse=True)
+        with_base = sum(1 for i in items if i['pct'] is not None)
+        total = round(sum(i['revenue'] for i in items), 2)
+        total_base = round(sum(i['base_revenue'] or 0 for i in items), 2)
+        total_pct = round((total - total_base) / total_base * 100, 1) if total_base > 0 else None
+        return {
+            'base_date': base_date,
+            'base_weekday': self.WEEKDAY_CN[date.fromisoformat(base_date).weekday()],
+            'ref_date': ref_day.isoformat(),
+            'ref_weekday': self.WEEKDAY_CN[ref_day.weekday()],
+            'today': today.isoformat(),
+            'fallback_days': (today - timedelta(days=1) - date.fromisoformat(base_date)).days,
+            'store_count': len(cur_rows),
+            'compare_count': with_base,
+            'total_revenue': total,
+            'total_base_revenue': total_base,
+            'total_pct': total_pct,
+            'items': items,
+        }
+
+    def stores(self):
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(
+                'SELECT store_id, store_name, city, biz_type FROM stores ORDER BY store_id')]
+
+    def last_fetch_log(self, status=None):
+        sql = 'SELECT * FROM fetch_logs'
+        params = []
+        if status:
+            sql += ' WHERE status = ?'
+            params.append(status)
+        sql += ' ORDER BY id DESC LIMIT 1'
+        with self.connect() as conn:
+            row = conn.execute(sql, params).fetchone()
+            return dict(row) if row else None
+
+    def alerts(self, limit=50, store_id='all'):
+        sql = ("SELECT a.id, a.created_at, a.level, a.rule, a.store_id,\n"
+               "                        COALESCE(s.store_name, a.store_name, '系统') AS store_name,\n"
+               "                        a.biz_date, a.message, a.value\n"
+               "                 FROM alerts a\n"
+               "                 LEFT JOIN stores s ON s.store_id = a.store_id\n"
+               "                 WHERE 1 = 1")
+        params = []
+        if store_id and store_id != 'all':
+            sql += ' AND a.store_id = ?'
+            params.append(store_id)
+        sql += ' ORDER BY a.id DESC LIMIT ?'
+        params.append(limit)
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(sql, params)]
+
+    def alert_counts(self, days=7, store_id='all'):
+        cutoff = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
+        where = 'created_at >= ?'
+        params = [cutoff]
+        if store_id and store_id != 'all':
+            where += ' AND store_id = ?'
+            params.append(store_id)
+        with self.connect() as conn:
+            by_level = conn.execute(
+                f'SELECT level, COUNT(*) AS c FROM alerts WHERE {where} GROUP BY level',
+                params).fetchall()
+            store_count = conn.execute(
+                f"SELECT COUNT(DISTINCT store_id) AS c FROM alerts\n"
+                f"                    WHERE {where} AND store_id IS NOT NULL AND store_id != '__system__'",
+                params).fetchone()['c']
+        counts = {'alert_count': 0, 'critical_count': 0,
+                  'warning_count': 0, 'alert_store_count': store_count}
+        for row in by_level:
+            counts[f"{row['level']}_count"] = row['c']
+            counts['alert_count'] += row['c']
+        return counts
+
+    def store_alert_levels(self, days=7):
+        """每门店最近 N 天的最高告警级别。"""
+        cutoff = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
+        with self.connect() as conn:
+            rows = conn.execute(
+                'SELECT store_id, level FROM alerts WHERE created_at >= ? AND store_id IS NOT NULL',
+                (cutoff,)).fetchall()
+        best = {}
+        for row in rows:
+            sid = row['store_id']
+            if sid is None:
+                continue
+            if LEVEL_ORDER.get(row['level'], 0) > LEVEL_ORDER.get(best.get(sid, ''), 0):
+                best[sid] = row['level']
+        return best
+
+    def overview(self, start, end, store_id='all'):
+        """KPI 汇总：窗口期总额、最新日总额（较前一日环比）、告警统计。
+
+        start/end 为 YYYY-MM-DD 闭区间。最新日取窗口内实际有数据的最晚日期，
+        环比取该日前一日历日（可能落在窗口外）。
+        """
+        records = self.query_records(start=start, end=end, store_id=store_id)
+        kpi = {
+            'start': start, 'end': end,
+            'is_single_day': start == end, 'store_filter': store_id,
+            'total_revenue': 0, 'total_orders': 0, 'store_count': 0, 'record_count': 0,
+            'latest_date': '', 'latest_total': 0, 'prev_total': 0, 'mom': None,
+            'avg_ticket': 0, 'total_guests': 0, 'total_tables': 0,
+            'total_recharge': 0, 'total_recharge_count': 0,
+            'recharge_store_count': 0, 'latest_recharge': 0,
+            'latest_store_count': 0, 'latest_partial': False,
+            'mom_base_date': '', 'in_progress': False,
+        }
+        if records:
+            orders = sum(r['orders'] for r in records)
+            revenue = sum(r['revenue'] for r in records)
+            by_date = {}
+            stores_on = {}
+            for r in records:
+                d = r['biz_date']
+                by_date[d] = by_date.get(d, 0) + r['revenue']
+                stores_on.setdefault(d, set()).add(r['store_id'])
+            dates = sorted(by_date)
+            latest_date = dates[-1]
+            latest_total = by_date[latest_date]
+            peak_stores = len({r['store_id'] for r in self.query_records(start=start, end=end)})
+            latest_stores = len(stores_on[latest_date])
+            prev_cal_date = (date.fromisoformat(latest_date) - timedelta(days=1)).isoformat()
+            prev_cal_day = self._day_records(prev_cal_date)
+            prev_cal_stores = len({r['store_id'] for r in prev_cal_day})
+            ref_stores = max(peak_stores, prev_cal_stores)
+            latest_partial = latest_stores < max(1, round(ref_stores * 0.6))
+            base_date = latest_date
+            if latest_partial:
+                full = [d for d in dates
+                        if len(stores_on[d]) >= max(1, round(peak_stores * 0.6))]
+                if full:
+                    base_date = full[-1]
+            prev_date = (date.fromisoformat(base_date) - timedelta(days=1)).isoformat()
+            prev_total = sum(r['revenue'] for r in
+                             self.query_records(start=prev_date, end=prev_date, store_id=store_id))
+            base_total = by_date.get(base_date, latest_total)
+            in_progress = latest_date == date.today().isoformat()
+            mom = None
+            if not latest_partial and not in_progress and prev_total > 0:
+                mom = round((latest_total - prev_total) / prev_total, 4)
+            kpi.update({
+                'total_revenue': round(revenue, 2),
+                'total_orders': orders,
+                'store_count': len({r['store_id'] for r in records}),
+                'record_count': len(records),
+                'latest_date': latest_date,
+                'latest_total': round(latest_total, 2),
+                'prev_total': round(prev_total, 2),
+                'latest_store_count': latest_stores,
+                'latest_partial': latest_partial,
+                'in_progress': in_progress,
+                'mom_base_date': base_date,
+                'base_total': round(base_total, 2),
+                'mom': mom,
+                'avg_ticket': round(revenue / orders, 1) if orders else 0,
+                'total_guests': sum(r['guests'] or 0 for r in records),
+                'total_tables': sum(r['tables'] or 0 for r in records),
+                'total_recharge': round(sum(r.get('recharge') or 0 for r in records), 2),
+                'total_recharge_count': sum(r.get('recharge_count') or 0 for r in records),
+                'recharge_store_count': len({r['store_id'] for r in records
+                                             if (r.get('recharge') or 0) != 0}),
+                'latest_recharge': round(sum(r.get('recharge') or 0 for r in records
+                                             if r['biz_date'] == latest_date), 2),
+            })
+            kpi.update(self.alert_counts(7, store_id=store_id))
+        return {'kpi': kpi}
+
+    def table(self, start, end, store_id='all'):
+        """门店明细：窗口期累计、最新日、环比（较该店前一日）、客单价、渠道拆分、告警级别。
+
+        环比取每家门店自身最新日与其前一自然日相比，避免各店最后一天不一致时
+        拿「窗口结束日 - 1」硬比导致口径错位。前一日缺数据则环比为空。
+        """
+        records = self.query_records(start=start, end=end, store_id=store_id)
+        grouped = {}
+        for rec in records:
+            grouped.setdefault(rec['store_id'], []).append(rec)
+        prev_by_store = {}
+        latest_dates = {}
+        for sid, recs in grouped.items():
+            recs.sort(key=lambda r: r['biz_date'])
+            latest_dates[sid] = recs[-1]['biz_date']
+        need_prev = {sid: (date.fromisoformat(d) - timedelta(days=1)).isoformat()
+                     for sid, d in latest_dates.items()}
+        if need_prev:
+            span = sorted(need_prev.values())
+            for rec in self.query_records(span[0], span[-1]):
+                prev_by_store[(rec.get('store_id'), rec.get('biz_date'))] = rec['revenue']
+        levels = self.store_alert_levels(7)
+        rows = []
+        for sid, recs in grouped.items():
+            latest = recs[-1]
+            total = sum(r['revenue'] for r in recs)
+            orders = sum(r['orders'] for r in recs)
+            mom = None
+            prev_rev = prev_by_store.get((sid, need_prev.get(sid)), 0)
+            if prev_rev > 0:
+                mom = round((latest['revenue'] - prev_rev) / prev_rev, 4)
+            chan = {group: 0 for group in CHANNEL_GROUPS}
+            chan[CHANNEL_OTHER] = 0
+            for rec in recs:
+                for group, value in _channel_sums(_payments_of(rec)).items():
+                    chan[group] += value
+            online = chan['美团'] + chan['抖音']
+            recharge = sum(r.get('recharge', 0) or 0 for r in recs)
+            recharge_count = sum(r.get('recharge_count', 0) or 0 for r in recs)
+            rows.append({
+                'store_id': sid,
+                'store_name': latest['store_name'],
+                'city': _city_of(latest['store_name']),
+                'biz_type': latest.get('biz_type', ''),
+                'total_revenue': round(total, 2),
+                'latest_revenue': round(latest['revenue'], 2),
+                'latest_date': latest['biz_date'],
+                'mom': mom,
+                'total_orders': orders,
+                'avg_ticket': round(total / orders, 1) if orders else 0,
+                'latest_orders': latest['orders'],
+                'latest_guests': latest.get('guests', 0) or 0,
+                'meituan_revenue': round(chan['美团'], 2),
+                'douyin_revenue': round(chan['抖音'], 2),
+                'member_revenue': round(chan['会员预存实收'], 2),
+                'recharge': round(recharge, 2),
+                'recharge_count': recharge_count,
+                'latest_recharge': round(latest.get('recharge', 0) or 0, 2),
+                'online_revenue': round(online, 2),
+                'online_pct': round(online / total, 4) if total > 0 else None,
+                'alert_level': levels.get(sid, ''),
+            })
+        rows.sort(key=lambda x: x['total_revenue'], reverse=True)
+        return rows
+
+    def channels(self, start, end, store_id='all'):
+        """渠道构成：窗口期内实收按支付渠道分组汇总，含总体占比与门店拆分。"""
+        records = self.query_records(start=start, end=end, store_id=store_id)
+        totals = {group: 0 for group in CHANNEL_GROUPS}
+        totals[CHANNEL_OTHER] = 0
+        by_store = {}
+        total_revenue = 0
+        for rec in records:
+            for group, value in _channel_sums(_payments_of(rec)).items():
+                totals[group] += value
+            total_revenue += rec['revenue']
+            item = by_store.setdefault(rec['store_id'], {
+                'store_id': rec['store_id'], 'store_name': rec['store_name'], 'revenue': 0,
+                **{group: 0 for group in list(CHANNEL_GROUPS) + [CHANNEL_OTHER]},
+            })
+            item['revenue'] += rec['revenue']
+            for group, value in _channel_sums(_payments_of(rec)).items():
+                item[group] += value
+        channel_total = sum(totals.values())
+        denom = total_revenue if total_revenue > 0 else 0
+        groups = []
+        for group, amount in sorted(totals.items(), key=lambda kv: kv[1], reverse=True):
+            groups.append({
+                'key': group, 'label': group, 'amount': round(amount, 2),
+                'pct': round(amount / denom, 4) if denom else 0,
+                'color': CHANNEL_COLORS.get(group, '#94a3b8'),
+            })
+        online_amount = totals['美团'] + totals['抖音']
+        store_rows = []
+        for item in by_store.values():
+            revenue = item['revenue']
+            online = item['美团'] + item['抖音']
+            store_rows.append({
+                'store_id': item['store_id'], 'store_name': item['store_name'],
+                'revenue': round(revenue, 2),
+                'meituan': round(item['美团'], 2), 'douyin': round(item['抖音'], 2),
+                'member': round(item['会员预存实收'], 2), 'other': round(item[CHANNEL_OTHER], 2),
+                'online_pct': round(online / revenue, 4) if revenue > 0 else None,
+            })
+        store_rows.sort(key=lambda x: x['revenue'], reverse=True)
+        online = {
+            'meituan': round(totals['美团'], 2), 'douyin': round(totals['抖音'], 2),
+            'amount': round(online_amount, 2),
+            'pct': round(online_amount / denom, 4) if denom else None,
+        }
+        member = {
+            'amount': round(totals['会员预存实收'], 2),
+            'pct': round(totals['会员预存实收'] / denom, 4) if denom else None,
+        }
+        return {'total_revenue': round(total_revenue, 2), 'channel_total': round(channel_total, 2),
+                'groups': groups, 'online': online, 'member': member, 'by_store': store_rows}
+
+    def series(self, start, end, store_id='all'):
+        """趋势序列：窗口期内每日合计、每日单店均值、选中门店明细。"""
+        records = self.query_records(start=start, end=end)
+        dates = sorted({r['biz_date'] for r in records})
+        by_date = {}
+        store_names = {}
+        for r in records:
+            by_date.setdefault(r['biz_date'], {})[r['store_id']] = r['revenue']
+            store_names[r['store_id']] = r['store_name']
+        total = []
+        average = []
+        for d in dates:
+            day = by_date.get(d, {})
+            if store_id == 'all':
+                total.append(round(sum(day.values()), 2))
+            else:
+                total.append(round(day.get(store_id) or 0, 2))
+            average.append(round(sum(day.values()) / len(day), 2) if day else None)
+        stores = []
+        for sid, name in sorted(store_names.items(), key=lambda kv: kv[1]):
+            if sid != 'all' and sid != store_id:
+                stores.append({'store_id': sid, 'store_name': name,
+                               'data': [day.get(sid) for day in by_date.values()]})
+        return {'labels': dates, 'total': total, 'average': average, 'stores': stores}
+
+    def status(self):
+        success = self.last_fetch_log(status='success')
+        latest = self.last_fetch_log()
+        if latest:
+            return {
+                'last_fetch_at': success['finished_at'] if success else None,
+                'last_status': latest['status'],
+                'last_records': latest['records'],
+                'last_message': latest['message'],
+            }
+        return {'last_fetch_at': None, 'last_status': None, 'last_records': 0, 'last_message': ''}
+
+    def demo_data(self, days=7):
+        """导出演示数据快照，供前端在接口不可达时离线降级展示。"""
+        today = date.today()
+        start = (today - timedelta(days=days - 1)).isoformat()
+        end = today.isoformat()
+        return {
+            'overview': self.overview(start, end),
+            'series': self.series(start, end, 'all'),
+            'table': self.table(start, end, 'all'),
+            'channels': self.channels(start, end, 'all'),
+            'alerts': self.alerts(20),
+        }
