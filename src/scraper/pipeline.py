@@ -10,7 +10,7 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from scraper.alerter import emit_alert
 from scraper.anomaly import detect
 from scraper.config_loader import AppConfig
@@ -20,6 +20,19 @@ from server.database import Database, today_str, utc_now_str
 
 log = get_logger('pipeline')
 SYSTEM_STORE_ID = '__system__'
+
+# 抓取完成钩子：抓取/回填成功入库后依次调用，用于把数据即时持久化到外部存储（如 MySQL）。
+# 保持 scraper 不依赖 server：具体实现由入口层（run.py）注册，钩子异常不影响抓取结果。
+post_fetch_hooks: list[Callable[[dict], None]] = []
+
+
+def _notify_hooks(result: dict) -> None:
+    '''依次触发已注册的抓取完成钩子，单个钩子失败仅告警。'''
+    for hook in list(post_fetch_hooks):
+        try:
+            hook(result)
+        except Exception as exc:
+            log.warning('抓取完成钩子执行失败：%s', exc)
 
 
 def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None) -> dict:
@@ -69,7 +82,7 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None) ->
         message += f'，失败 {len(failures)} 条（如：{failures[0][:80]}）'
     db.insert_fetch_log(started, utc_now_str(), 'success', mode, len(rows), message)
     log.info('抓取完成：%d 条记录（%s 模式），%s', len(rows), mode, message)
-    return {
+    result = {
         'records': len(rows),
         'inserted': stats['inserted'],
         'updated': stats['updated'],
@@ -77,6 +90,8 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None) ->
         'failures': len(failures),
         'latest_date': latest_date,
     }
+    _notify_hooks(result)
+    return result
 
 
 def _fetch_mock(cfg: AppConfig) -> list:
@@ -126,7 +141,7 @@ def run_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
         message += f'，失败 {len(failures)} 条'
     db.insert_fetch_log(started, utc_now_str(), 'success', cfg.site.mode, len(rows), message)
     log.info('回填完成：%s', message)
-    return {
+    result = {
         'records': len(rows),
         'inserted': stats['inserted'],
         'updated': stats['updated'],
@@ -134,6 +149,8 @@ def run_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
         'failures': len(failures),
         'latest_date': latest_date,
     }
+    _notify_hooks(result)
+    return result
 
 
 def run_recharge_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
@@ -164,12 +181,15 @@ def run_recharge_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
     message = (f'充值补抓 {len(dates)} 天：更新 {updated} 条，合计 {total:,.2f} 元'
                + (f'，失败 {len(failures)} 天' if failures else ''))
     log.info(message)
-    return {
+    result = {
         'days': len(dates),
         'updated': updated,
         'total': round(total, 2),
         'failures': failures,
     }
+    if updated:
+        _notify_hooks(result)
+    return result
 
 
 def _save_snapshot(db: Database, rows: list, biz_date: str) -> None:

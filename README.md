@@ -47,9 +47,11 @@ shixian-bi/
 
 ## MySQL 持久化（可选）
 
-本地 SQLite 为主库；启用 `[mysql]` 段后，`MysqlSyncService` 后台线程按
-`sync_interval_minutes` 周期把全部业务数据同步到 MySQL（维度表全量 UPSERT、
-追加表按 rowid 水位线增量，`ON DUPLICATE KEY UPDATE` 幂等不重复）。
+本地 SQLite 为主库；启用 `[mysql]` 段后，**每次抓取/回填成功入库后立即同步一次**
+（含 `crawl_snapshots` 数据快照，`pipeline.post_fetch_hooks` 钩子触发），同时
+`MysqlSyncService` 后台线程按 `sync_interval_minutes` 周期兜底同步（补齐天气/评分
+等非抓取写入并防漏）。同步方式：维度表全量 UPSERT、追加表按 rowid 水位线增量，
+`ON DUPLICATE KEY UPDATE` 幂等不重复；并发触发时同一时刻只跑一轮。
 首次启用步骤：
 
 1. 安装 MySQL 8 并执行 `sql/mysql_schema.sql` 建库建表（或同步服务首次连接自动建表）；

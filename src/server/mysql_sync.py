@@ -292,6 +292,8 @@ class MysqlSyncService(threading.Thread):
         self.last_result = ''
         self.last_error = ''
         self._stop = threading.Event()
+        # 同步互斥：定时线程、抓取后即时同步、手动触发可能并发，同一时刻只允许一轮同步
+        self._sync_lock = threading.Lock()
 
     # ------------------------------------------------------------ 线程主体
     def run(self) -> None:
@@ -307,11 +309,21 @@ class MysqlSyncService(threading.Thread):
         self._stop.set()
 
     def sync_once(self) -> None:
-        '''执行一次完整同步（--once 等一次性场景使用）。'''
+        '''执行一次完整同步（抓取完成后即时同步、--once 等场景使用）。'''
         self._run_cycle(quiet=True)
 
     # ------------------------------------------------------------ 同步周期
     def _run_cycle(self, quiet: bool) -> None:
+        # 已有同步在跑时直接跳过本轮（下一次抓取/定时周期会补齐，幂等不会漏）
+        if not self._sync_lock.acquire(blocking=False):
+            log.info('MySQL 同步正在进行中，本轮即时同步跳过')
+            return
+        try:
+            self._run_cycle_locked(quiet)
+        finally:
+            self._sync_lock.release()
+
+    def _run_cycle_locked(self, quiet: bool) -> None:
         started = time.monotonic()
         stats = {}
         try:

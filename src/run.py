@@ -126,14 +126,21 @@ def main() -> None:
             log.error('补抓失败：%s', exc)
             sys.exit(1)
 
-    weather = WeatherService(db, ttl_minutes=cfg.schedule.interval_minutes)
-    ratings = RatingsService(db, cfg)
-    scheduler = MonitorScheduler(cfg, lambda: run_fetch_cycle(cfg, db, weather, ratings))
-
     mysql_sync = None
     if cfg.mysql.enabled:
         from server.mysql_sync import MysqlSyncService
+        from scraper.pipeline import post_fetch_hooks
         mysql_sync = MysqlSyncService(cfg, db)
+
+        def _sync_after_fetch(_result: dict) -> None:
+            '''抓取入库后立即把新数据（含快照）同步到 MySQL；周期同步仅作兜底。'''
+            mysql_sync.sync_once()
+
+        post_fetch_hooks.append(_sync_after_fetch)
+
+    weather = WeatherService(db, ttl_minutes=cfg.schedule.interval_minutes)
+    ratings = RatingsService(db, cfg)
+    scheduler = MonitorScheduler(cfg, lambda: run_fetch_cycle(cfg, db, weather, ratings))
 
     first_ok = True
     try:
