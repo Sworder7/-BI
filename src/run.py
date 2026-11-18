@@ -130,6 +130,11 @@ def main() -> None:
     ratings = RatingsService(db, cfg)
     scheduler = MonitorScheduler(cfg, lambda: run_fetch_cycle(cfg, db, weather, ratings))
 
+    mysql_sync = None
+    if cfg.mysql.enabled:
+        from server.mysql_sync import MysqlSyncService
+        mysql_sync = MysqlSyncService(cfg, db)
+
     first_ok = True
     try:
         scheduler.run_once()
@@ -141,9 +146,13 @@ def main() -> None:
         log.error('首次抓取失败：%s（定时任务仍会按间隔重试）', exc)
 
     if args.once:
+        if mysql_sync:
+            mysql_sync.sync_once()
         sys.exit(0 if first_ok else 1)
 
     scheduler.start()
+    if mysql_sync:
+        mysql_sync.start()
 
     if args.no_web:
         log.info('未启动网页服务（--no-web），仅运行定时抓取')
@@ -152,6 +161,8 @@ def main() -> None:
                 time.sleep(3600)
         except KeyboardInterrupt:
             scheduler.stop()
+            if mysql_sync:
+                mysql_sync.stop()
             return
 
     app = create_app(cfg, db, scheduler, weather=weather, ratings=ratings)
@@ -167,9 +178,13 @@ def main() -> None:
         app.run(host=cfg.web.host, port=port, debug=False, threaded=True, use_reloader=False)
     except KeyboardInterrupt:
         scheduler.stop()
+        if mysql_sync:
+            mysql_sync.stop()
         return
     finally:
         scheduler.stop()
+        if mysql_sync:
+            mysql_sync.stop()
 
 
 if __name__ == '__main__':

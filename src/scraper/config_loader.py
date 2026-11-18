@@ -114,6 +114,18 @@ class RatingsConfig:
 
 
 @dataclass
+class MysqlConfig:
+    """MySQL 持久化同步配置：本地 SQLite 为运行主库，MySQL 为定时持久化副本。"""
+    enabled: bool = False
+    host: str = '127.0.0.1'
+    port: int = 3306
+    user: str = 'shixian_bi'
+    password: str = ''
+    database: str = 'shixian_bi'
+    sync_interval_minutes: int = 30
+
+
+@dataclass
 class AppConfig:
     site: SiteConfig
     schedule: ScheduleConfig
@@ -123,6 +135,7 @@ class AppConfig:
     map: MapConfig
     auth: AuthConfig = field(default_factory=AuthConfig)
     ratings: RatingsConfig = field(default_factory=RatingsConfig)
+    mysql: MysqlConfig = field(default_factory=MysqlConfig)
 
 
 def _json_dict(parser: configparser.ConfigParser, section: str,
@@ -263,8 +276,19 @@ def load_config(path: str | Path) -> AppConfig:
         cookies_douyin=(parser.get('ratings', 'cookies_douyin', fallback='')
                         or '').strip(),
     )
+    mysql = MysqlConfig(
+        enabled=_bool(parser, 'mysql', 'enabled', False),
+        host=(parser.get('mysql', 'host', fallback='127.0.0.1') or '127.0.0.1').strip(),
+        port=_int(parser, 'mysql', 'port', 3306),
+        user=(parser.get('mysql', 'user', fallback='shixian_bi') or 'shixian_bi').strip(),
+        password=parser.get('mysql', 'password', fallback='') or '',
+        database=(parser.get('mysql', 'database', fallback='shixian_bi')
+                  or 'shixian_bi').strip(),
+        sync_interval_minutes=max(1, _int(parser, 'mysql', 'sync_interval_minutes', 30)),
+    )
     return AppConfig(site=site, schedule=schedule, alert=alert, web=web,
-                     display=display, map=map_cfg, auth=auth, ratings=ratings)
+                     display=display, map=map_cfg, auth=auth, ratings=ratings,
+                     mysql=mysql)
 
 
 def _validate(site: SiteConfig) -> None:

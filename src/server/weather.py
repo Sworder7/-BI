@@ -78,9 +78,13 @@ def fetch_city(city: str) -> dict | None:
 
 
 def _parse_epoch(stamp: str) -> float:
-    '''把 utc_now_str 格式的时间串转为 epoch 秒；解析失败返回 0（视为过期）。'''
+    '''把 utc_now_str 格式的时间串转为 epoch 秒；解析失败返回 0（视为过期）。
+
+    注意：utc_now_str 实际写入的是本地时间，这里也按本地时区解析，
+    不能附加 UTC 时区（否则年龄会偏移 8 小时，stale 判定永远失效）。
+    '''
     try:
-        return datetime.strptime(stamp, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).timestamp()
+        return datetime.strptime(stamp, '%Y-%m-%d %H:%M:%S').timestamp()
     except (ValueError, TypeError):
         return 0
 

@@ -37,9 +37,24 @@ shixian-bi/
 │   ├── demo-data.js         # 接口不可达时的演示快照
 │   ├── vendor/              # 离线图表库
 │   └── geo/                 # 评分日报渲染 JSON（运行时生成，不入库）
+├── sql/
+│   └── mysql_schema.sql     # MySQL 持久化建表脚本（9 张规范化表 + 水位线表）
+├── docs/
+│   └── ARCHITECTURE.md      # 架构说明文档
 ├── config.example.ini       # 配置模板（含敏感凭证的 config.ini 不入库）
 └── requirements.txt
 ```
+
+## MySQL 持久化（可选）
+
+本地 SQLite 为主库；启用 `[mysql]` 段后，`MysqlSyncService` 后台线程按
+`sync_interval_minutes` 周期把全部业务数据同步到 MySQL（维度表全量 UPSERT、
+追加表按 rowid 水位线增量，`ON DUPLICATE KEY UPDATE` 幂等不重复）。
+首次启用步骤：
+
+1. 安装 MySQL 8 并执行 `sql/mysql_schema.sql` 建库建表（或同步服务首次连接自动建表）；
+2. `config.ini` 中 `[mysql] enabled = true` 并填入 host/user/password；
+3. 重启程序，日志出现「MySQL 持久化同步启动」即生效。
 
 ## 快速开始
 
