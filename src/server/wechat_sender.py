@@ -39,8 +39,14 @@ def _copy_file_to_clipboard(path: str) -> None:
     user32.SetClipboardData.argtypes = (ctypes.c_uint, ctypes.c_void_p)
 
     class DROPFILES(ctypes.Structure):
-        _fields_ = [('pFiles', ctypes.c_uint32), ('pt', ctypes.c_int64 * 2),
+        # 标准 DROPFILES 共 20 字节：pFiles(4)+POINT(2×LONG=8)+fNC(4)+fWide(4)。
+        # pt 必须用 c_int32（LONG），用 c_int64 会触发 8 字节对齐使结构体变 24
+        # 字节、fWide 错位，微信/DragQueryFile 将解析出 0 个文件导致粘贴无效。
+        _fields_ = [('pFiles', ctypes.c_uint32), ('pt', ctypes.c_int32 * 2),
                     ('fNC', ctypes.c_uint32), ('fWide', ctypes.c_uint32)]
+
+    assert ctypes.sizeof(DROPFILES) == 20, \
+        f'DROPFILES 结构体大小异常：{ctypes.sizeof(DROPFILES)}（应为 20）'
 
     # 双空终止的 UTF-16 路径
     text = path + '\x00'
@@ -65,7 +71,10 @@ def _copy_file_to_clipboard(path: str) -> None:
             ctypes.memmove(ptr + header_size, payload, len(payload))
         finally:
             kernel32.GlobalUnlock(handle)
-        user32.SetClipboardData(_CLIP_FORMAT_CF_HDROP, handle)
+        if not user32.SetClipboardData(_CLIP_FORMAT_CF_HDROP, handle):
+            # 失败时句柄仍归调用方，需释放防止泄漏
+            kernel32.GlobalFree(handle)
+            raise OSError('剪贴板写入文件数据失败')
     finally:
         user32.CloseClipboard()
 
@@ -89,6 +98,29 @@ def _connect_wechat():
 
 
 # ---------------------------------------------------------------- 对外接口
+def _grab_chat_area(win):
+    '''截取微信窗口聊天区域（右侧 2/3），用于发送前后对比验证。'''
+    from PIL import ImageGrab
+    rect = win.rectangle()
+    width = rect.right - rect.left
+    height = rect.bottom - rect.top
+    box = (rect.left + width // 3, rect.top + 60,
+           rect.right - 10, rect.bottom - 150)
+    return ImageGrab.grab(bbox=box).convert('RGB')
+
+
+def _diff_ratio(before, after) -> float:
+    '''两张截图的像素差异比例（0~1）。'''
+    if before.size != after.size:
+        return 1.0
+    import itertools
+    b, a = before.tobytes(), after.tobytes()
+    diff = sum(1 for x, y in itertools.islice(
+        zip(b, a), 0, None, 7) if abs(x - y) > 12)
+    total = len(b) // 7
+    return diff / max(total, 1)
+
+
 def send_file_to_chat(group_name: str, file_path: str) -> dict:
     '''把文件发送到指定微信会话（群聊/单聊均可，按名称搜索）。
 
@@ -110,26 +142,44 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
         win.set_focus()
         time.sleep(0.6)
 
-        # 打开搜索并键入群名
-        win.type_keys('^f', pause=0.15)
-        time.sleep(0.4)
-        win.type_keys(group_name.strip(), pause=0.08)
-        time.sleep(1.4)
-        # 回车进入搜索命中的第一个会话
-        win.type_keys('{ENTER}', pause=0.15)
-        time.sleep(0.9)
+        last_error = ''
+        for attempt in range(1, 3):  # 最多尝试 2 次
+            before = _grab_chat_area(win)
 
-        # 粘贴文件并回车发送
-        _copy_file_to_clipboard(file_path)
-        time.sleep(0.3)
-        win.type_keys('^v', pause=0.15)
-        time.sleep(1.0)
-        win.type_keys('{ENTER}', pause=0.15)
-        time.sleep(0.6)
+            # 打开搜索并键入群名
+            win.type_keys('^f', pause=0.15)
+            time.sleep(0.4)
+            win.type_keys(group_name.strip(), pause=0.08)
+            time.sleep(1.4)
+            # 回车进入搜索命中的第一个会话
+            win.type_keys('{ENTER}', pause=0.15)
+            time.sleep(0.9)
 
-        log.info('微信发送完成：群「%s」← %s', group_name, Path(file_path).name)
-        return {'ok': True,
-                'message': f'已发送到微信「{group_name.strip()}」'}
+            # 粘贴文件并回车发送
+            _copy_file_to_clipboard(file_path)
+            time.sleep(0.3)
+            win.type_keys('^v', pause=0.15)
+            time.sleep(1.2)
+            win.type_keys('{ENTER}', pause=0.15)
+            time.sleep(2.8)  # 图片消息渲染/上传需要时间，等足再验证防误判重发
+
+            # 验证：聊天区出现明显变化才算真正发出（此前为盲发，粘贴
+            # 失败也报成功；2026-11-19 修复 DROPFILES 对齐后加此校验）
+            after = _grab_chat_area(win)
+            if _diff_ratio(before, after) >= 0.003:
+                log.info('微信发送完成（第 %d 次尝试，已验证聊天区变化）：'
+                         '群「%s」← %s', attempt, group_name,
+                         Path(file_path).name)
+                return {'ok': True,
+                        'message': f'已发送到微信「{group_name.strip()}」'}
+            last_error = ('发送后聊天区无变化（粘贴可能未生效，'
+                          f'第 {attempt} 次尝试）')
+            log.warning('%s：群「%s」', last_error, group_name)
+            time.sleep(1.0)
+
+        return {'ok': False,
+                'message': last_error + '；请确认微信已登录、窗口未被最小'
+                           '化，或手动转发桌面「日报」文件夹中的图片'}
     except Exception as exc:
         message = f'微信发送异常：{exc}'
         log.error('%s（群「%s」，文件 %s）', message, group_name, file_path)
