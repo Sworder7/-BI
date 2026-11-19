@@ -1,9 +1,8 @@
 @echo off
-chcp 65001 >nul
-title åå°¾é²œBI - å®žæ—¶æ—¥å¿—
+title Ê®Î²ÏÊBI - ÊµÊ±ÈÕÖ¾
 echo ============================================
-echo  åå°¾é²œBI å®žæ—¶æ—¥å¿—ï¼ˆæœ€è¿‘ 50 è¡Œèµ·ï¼ŒæŒç»­æ»šåŠ¨ï¼‰
-echo  å…³é—­æœ¬çª—å£ä¸å½±å“æœåŠ¡è¿è¡Œ
+echo  Ê®Î²ÏÊBI ÊµÊ±ÈÕÖ¾£¨³ÖÐø¹ö¶¯£¬¹Ø±Õ±¾´°¿Ú²»Ó°Ïì·þÎñ£©
+echo  ÒÇ±í°åµØÖ·: http://127.0.0.1:5000
 echo ============================================
-powershell -NoProfile -Command "Get-Content -Path 'D:\åå°¾é²œBI\shixian-bi\src\logs\app.log' -Wait -Tail 50 -Encoding UTF8"
+powershell -NoProfile -Command "Get-Content -Path 'D:\Ê®Î²ÏÊBI\shixian-bi\src\logs\app.log' -Wait -Tail 50 -Encoding UTF8"
 pause >nul
