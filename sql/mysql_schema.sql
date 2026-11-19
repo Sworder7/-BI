@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS stores (
 --    id 沿用 SQLite rowid（保持源-目标可追溯）；自然键 UNIQUE(store_id, biz_date)。
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS revenue_records (
-  id              BIGINT UNSIGNED NOT NULL COMMENT '源库 rowid',
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '技术主键（MySQL 自增，与源库 rowid 无对应关系）',
   store_id        VARCHAR(32)   NOT NULL COMMENT '门店编号',
   biz_date        DATE          NOT NULL COMMENT '营业日期',
   revenue         DECIMAL(14,2) NOT NULL DEFAULT 0 COMMENT '实收金额',

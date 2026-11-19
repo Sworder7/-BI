@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS stores (
   KEY idx_stores_name (store_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS revenue_records (
-  id              BIGINT UNSIGNED NOT NULL,
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '技术主键（MySQL 自增，与源库 rowid 无对应关系）',
   store_id        VARCHAR(32)   NOT NULL,
   biz_date        DATE          NOT NULL,
   revenue         DECIMAL(14,2) NOT NULL DEFAULT 0,
@@ -166,15 +166,17 @@ _TABLE_SPECS = [
     {
         'name': 'revenue_records',
         'mode': 'full',
-        'select': ('SELECT id, store_id, biz_date, revenue, orders, avg_ticket, revenue_gross, '
+        # 不绑定源库 id：id 由 MySQL 自增分配，幂等性靠 UNIQUE(store_id, biz_date)。
+        # 这样源库 rowid 重建（如 SQLite 重新初始化）也不会因主键冲突吞掉新数据。
+        'select': ('SELECT store_id, biz_date, revenue, orders, avg_ticket, revenue_gross, '
                    'dish_revenue, discount_amount, `tables`, guests, open_rate, seat_rate, recharge, '
-                   'recharge_count, metrics_json, fetched_at, source FROM revenue_records ORDER BY id'),
-        'upsert': ('INSERT INTO revenue_records (id, store_id, biz_date, revenue, orders, avg_ticket, '
+                   'recharge_count, metrics_json, fetched_at, source FROM revenue_records ORDER BY rowid'),
+        'upsert': ('INSERT INTO revenue_records (store_id, biz_date, revenue, orders, avg_ticket, '
                    'revenue_gross, dish_revenue, discount_amount, `tables`, guests, open_rate, seat_rate, '
                    'recharge, recharge_count, metrics_json, fetched_at, source) '
-                   'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) '
-                   'ON DUPLICATE KEY UPDATE store_id=VALUES(store_id), biz_date=VALUES(biz_date), '
-                   'revenue=VALUES(revenue), orders=VALUES(orders), avg_ticket=VALUES(avg_ticket), '
+                   'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) '
+                   'ON DUPLICATE KEY UPDATE revenue=VALUES(revenue), orders=VALUES(orders), '
+                   'avg_ticket=VALUES(avg_ticket), '
                    'revenue_gross=VALUES(revenue_gross), dish_revenue=VALUES(dish_revenue), '
                    'discount_amount=VALUES(discount_amount), `tables`=VALUES(`tables`), guests=VALUES(guests), '
                    'open_rate=VALUES(open_rate), seat_rate=VALUES(seat_rate), recharge=VALUES(recharge), '
@@ -396,20 +398,32 @@ class MysqlSyncService(threading.Thread):
             src_cur = src.cursor()
             if spec['mode'] == 'full':
                 src_cur.execute(spec['select'])
+                rows = [dict(r) for r in src_cur.fetchall()]
             else:
-                watermark = self._get_watermark(cur, name)
-                src_cur.execute(spec['select'], (watermark,))
-            rows = [dict(r) for r in src_cur.fetchall()]
-            if spec['mode'] == 'append':
+                # 水位线倒退检测：SQLite 的 rowid 从 1 开始计数，若源库被重建或
+                # 数据被清除，新 rowid 会小于已记录的水位线。此时 MySQL 中残留
+                # 的旧行会与新数据产生主键冲突/重复，必须清空该表全量重放，
+                # 保持 MySQL 是 SQLite 的忠实镜像。
                 src_cur.execute(f'SELECT COALESCE(MAX(rowid), 0) FROM {name}')
-                max_rowid = src_cur.fetchone()[0]
+                max_rowid = int(src_cur.fetchone()[0] or 0)
+                watermark = self._get_watermark(cur, name)
+                if max_rowid < watermark:
+                    log.warning('检测到源表 %s 的 rowid 倒退（%d < 水位线 %d），'
+                                '源库可能已重建或数据被清除：清空 MySQL 对应表并全量重放',
+                                name, max_rowid, watermark)
+                    cur.execute(f'TRUNCATE TABLE {name}')
+                    watermark = 0
+                rows = []
+                if max_rowid:
+                    src_cur.execute(spec['select'], (watermark,))
+                    rows = [dict(r) for r in src_cur.fetchall()]
 
         values = [_clean(r, spec) for r in rows]
         for i in range(0, len(values), CHUNK):
             cur.executemany(spec['upsert'], values[i:i + CHUNK])
 
         if spec['mode'] == 'append':
-            self._set_watermark(cur, name, max_rowid or watermark)
+            self._set_watermark(cur, name, max_rowid or 0)
         return len(values)
 
     def _get_watermark(self, cur, name: str) -> int:
