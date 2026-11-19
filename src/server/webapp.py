@@ -59,6 +59,16 @@ _report_lock = threading.Lock()
 _report_state = {'running': False, 'ok': None, 'message': '', 'finished_at': None}
 
 
+def _report_sender_script() -> Path:
+    """定位微信发送脚本（源码仓库 scripts/ 下；找不到时报错并给出路径）。"""
+    candidates = [ROOT / 'scripts' / 'send_wechat_report.py',
+                  ROOT.parent / 'scripts' / 'send_wechat_report.py']
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f'未找到 send_wechat_report.py：{candidates}')
+
+
 def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                ratings=None) -> Flask:
     app = Flask('store_monitor')
@@ -440,10 +450,26 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         group = (cfg.report.wechat_group or '').strip()
 
         def _send_job():
+            """子进程执行微信发送：pywinauto/UIA 在主进程内退出时可能段错误，
+            隔离到独立进程后即使崩溃也不影响 BI 服务本体。"""
             send_result = None
             if group and cfg.report.auto_send:
-                from server.wechat_sender import send_file_to_chat
-                send_result = send_file_to_chat(group, str(out))
+                import subprocess
+                import sys as _sys
+                script = _report_sender_script()
+                try:
+                    proc = subprocess.run(
+                        [_sys.executable, str(script), '--group', group,
+                         '--file', str(out)],
+                        capture_output=True, text=True, timeout=180,
+                        cwd=str(script.parent),
+                        encoding='utf-8', errors='replace')
+                    ok = proc.returncode == 0
+                    msg = (proc.stdout or proc.stderr or '').strip()[-200:] \
+                        or ('发送成功' if ok else '发送脚本无输出')
+                    send_result = {'ok': ok, 'message': msg}
+                except Exception as exc:
+                    send_result = {'ok': False, 'message': f'发送子进程异常：{exc}'}
                 if send_result['ok']:
                     log.info('日报微信发送成功：%s → 群「%s」', out, group)
                 else:

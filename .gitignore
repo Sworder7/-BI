@@ -24,3 +24,5 @@ __pycache__/
 .DS_Store
 Thumbs.db
 src/web/
+src/_h5g/
+data_mock_backup_20261119/
