@@ -645,7 +645,7 @@ class PzcateringCrawler:
         import subprocess
         import sys as _sys
         from pathlib import Path as _Path
-        script = _Path(__file__).resolve().parent.parent / 'scripts' / 'fetch_recharge.py'
+        script = _Path(__file__).resolve().parent.parent.parent / 'scripts' / 'fetch_recharge.py'
         days = len(dates)
         try:
             exe = _sys.executable
