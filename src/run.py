@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -142,20 +143,27 @@ def main() -> None:
     ratings = RatingsService(db, cfg)
     scheduler = MonitorScheduler(cfg, lambda: run_fetch_cycle(cfg, db, weather, ratings))
 
-    first_ok = True
-    try:
-        scheduler.run_once()
-        if cfg.site.mode == 'mock':
-            out = write_demo_data(db, cfg.display.period_days)
-            log.info('演示数据快照已导出：%s', out)
-    except Exception as exc:
-        first_ok = False
-        log.error('首次抓取失败：%s（定时任务仍会按间隔重试）', exc)
+    def _first_fetch() -> bool:
+        '''执行启动时首轮抓取，返回是否成功。'''
+        try:
+            scheduler.run_once()
+            if cfg.site.mode == 'mock':
+                out = write_demo_data(db, cfg.display.period_days)
+                log.info('演示数据快照已导出：%s', out)
+            return True
+        except Exception as exc:
+            log.error('首次抓取失败：%s（定时任务仍会按间隔重试）', exc)
+            return False
 
     if args.once:
+        first_ok = _first_fetch()
         if mysql_sync:
             mysql_sync.sync_once()
         sys.exit(0 if first_ok else 1)
+
+    # 首轮抓取放后台线程：网页服务立即就绪，避免启动后几分钟内页面无法访问
+    threading.Thread(target=_first_fetch, daemon=True,
+                     name='first-fetch').start()
 
     scheduler.start()
     if mysql_sync:
