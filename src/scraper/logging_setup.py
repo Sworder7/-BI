@@ -25,6 +25,13 @@ def setup_logging(log_dir = None):
     file_handler = RotatingFileHandler(log_dir / 'app.log', maxBytes = 5242880, backupCount = 3, encoding = 'utf-8')
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)
+
+    # 页面访问日志（werkzeug）也写入 app.log：让实时日志窗口平时也能
+    # 看到连接信息滚动（谁在访问、哪些接口被调用、响应码）
+    werkzeug = logging.getLogger('werkzeug')
+    werkzeug.setLevel(logging.INFO)
+    werkzeug.addHandler(file_handler)
+
     return logger
 
 

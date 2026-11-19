@@ -331,6 +331,20 @@ class PzcateringCrawler:
                 f'&reservation=&timeInterval={self.cfg.time_interval}'
                 f'&statisticsMode={self.cfg.statistics_mode}&isBbill={self.cfg.is_bbill}')
 
+    def _ar_release(self, token: str) -> None:
+        '''尽力释放 AR 渲染 token。
+
+        lifeTime=600 秒内 token 在服务端持续占用渲染槽；批量抓取 160 个
+        任务不释放会把槽占满，导致后续报表（如充值大表）排队渲染超时。
+        释放接口名随服务端版本而异，逐个尝试、失败静默（不影响主流程）。
+        '''
+        for op in ('CloseReport', 'DisposeReport', 'DeleteReport', 'Close'):
+            try:
+                self._ar_post(op, {'token': token}, timeout=10)
+                return
+            except Exception:
+                continue
+
     def fetch_store_day(self, store: StoreInfo, biz_date: str) -> Optional[RevenueRow]:
         '''抓取单门店单营业日数据；报表无数据返回 None。'''
         params = [
@@ -351,37 +365,40 @@ class PzcateringCrawler:
             'culture': 'en_US',
             'reportPath': self.cfg.report_name,
             'acceptedFormats': [8],
-            'lifeTime': 600,
+            'lifeTime': 90,
         })
         token = opened.get('Token')
         if not token:
             raise CrawlerError('OpenReport 未返回 Token')
-        self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
-        self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
-                      timeout=max(self.cfg.timeout, 60))
-        for _ in range(30):
-            time.sleep(0.6)
-            status = self._ar_post('GetStatus', {'token': token})
-            load_state = status.get('LoadState')
-            pages = status.get('AvailablePages', 0)
-            if load_state == 2 and pages > 0:
-                break
-            if load_state == 2 and pages == 0:
-                return None
-            if load_state == 5:
-                log.info('门店 %s %s 无营业数据（报表无数据源），跳过', store.store_name, biz_date)
-                return None
-            if load_state == 4:
-                raise CrawlerError('报表渲染被取消')
-        else:
-            raise CrawlerError('报表渲染超时')
-        link = self._ar_post('GetRenderedReportLink', {'token': token})
-        uri = (link.get('ReportLink') or {}).get('Uri')
-        if not uri:
-            raise CrawlerError('未获取到渲染链接')
-        resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
-        resp.raise_for_status()
-        return self._parse_report(resp.content, store, biz_date)
+        try:
+            self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
+            self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
+                          timeout=max(self.cfg.timeout, 60))
+            for _ in range(30):
+                time.sleep(0.6)
+                status = self._ar_post('GetStatus', {'token': token})
+                load_state = status.get('LoadState')
+                pages = status.get('AvailablePages', 0)
+                if load_state == 2 and pages > 0:
+                    break
+                if load_state == 2 and pages == 0:
+                    return None
+                if load_state == 5:
+                    log.info('门店 %s %s 无营业数据（报表无数据源），跳过', store.store_name, biz_date)
+                    return None
+                if load_state == 4:
+                    raise CrawlerError('报表渲染被取消')
+            else:
+                raise CrawlerError('报表渲染超时')
+            link = self._ar_post('GetRenderedReportLink', {'token': token})
+            uri = (link.get('ReportLink') or {}).get('Uri')
+            if not uri:
+                raise CrawlerError('未获取到渲染链接')
+            resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
+            resp.raise_for_status()
+            return self._parse_report(resp.content, store, biz_date)
+        finally:
+            self._ar_release(token)
 
     @staticmethod
     def _parse_report(xml_bytes: bytes, store: StoreInfo, biz_date: str) -> Optional[RevenueRow]:
@@ -452,6 +469,22 @@ class PzcateringCrawler:
 
     def fetch_recharge_day(self, biz_date: str,
                            stores: Optional[list[StoreInfo]] = None) -> dict[str, dict[str, float]]:
+        '''带多次重试的充值抓取：AR 充值大表渲染时长波动极大（实测 1 秒
+        到 10 分钟以上，与服务端负载时段相关），慢时段只能靠耐心熬过。'''
+        last_exc: Optional[Exception] = None
+        for attempt in (1, 2, 3):
+            try:
+                return self._fetch_recharge_day_once(biz_date, stores)
+            except CrawlerError as exc:
+                last_exc = exc
+                if attempt < 3:
+                    log.warning('会员充值 %s 第 %d 次尝试失败（%s），90 秒后重试',
+                                biz_date, attempt, exc)
+                    time.sleep(90)
+        raise last_exc
+
+    def _fetch_recharge_day_once(self, biz_date: str,
+                                 stores: Optional[list[StoreInfo]] = None) -> dict[str, dict[str, float]]:
         '''抓取单日全部门店的会员充值，返回 {store_id: {count, amount, reward}}。
 
         报表是品牌级、多门店合并出表，一次调用即可覆盖全部门店，
@@ -486,35 +519,40 @@ class PzcateringCrawler:
             'culture': 'en_US',
             'reportPath': RECHARGE_REPORT,
             'acceptedFormats': [8],
-            'lifeTime': 600,
+            'lifeTime': 90,
         })
         token = opened.get('Token')
         if not token:
             raise CrawlerError('充值报表 OpenReport 未返回 Token')
-        self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
-        self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
-                      timeout=max(self.cfg.timeout, 90))
-        for _ in range(30):
-            time.sleep(0.6)
-            status = self._ar_post('GetStatus', {'token': token})
-            load_state = status.get('LoadState')
-            if load_state == 2 and not status.get('AvailablePages'):
-                return {}
-            if load_state == 5:
-                log.info('会员充值报表 %s 无数据源，跳过', biz_date)
-                return {}
-            if load_state == 4:
-                raise CrawlerError('会员充值报表渲染被取消')
-        else:
-            raise CrawlerError('会员充值报表渲染超时')
-        link = self._ar_post('GetRenderedReportLink', {'token': token})
-        uri = (link.get('ReportLink') or {}).get('Uri')
-        if not uri:
-            raise CrawlerError('会员充值报表未获取到渲染链接')
-        resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
-        resp.raise_for_status()
-        by_name = self._parse_recharge(resp.content)
-        return {s.store_id: by_name[s.store_name] for s in stores if s.store_name in by_name}
+        try:
+            self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
+            self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
+                          timeout=max(self.cfg.timeout, 90))
+            # 全品牌 80 门店合并大表渲染时长波动极大（服务端负载时段相关，
+            # 实测 1 秒～10 分钟以上），轮询上限 10 分钟
+            for _ in range(300):
+                time.sleep(2.0)
+                status = self._ar_post('GetStatus', {'token': token})
+                load_state = status.get('LoadState')
+                if load_state == 2 and not status.get('AvailablePages'):
+                    return {}
+                if load_state == 5:
+                    log.info('会员充值报表 %s 无数据源，跳过', biz_date)
+                    return {}
+                if load_state == 4:
+                    raise CrawlerError('会员充值报表渲染被取消')
+            else:
+                raise CrawlerError('会员充值报表渲染超时')
+            link = self._ar_post('GetRenderedReportLink', {'token': token})
+            uri = (link.get('ReportLink') or {}).get('Uri')
+            if not uri:
+                raise CrawlerError('会员充值报表未获取到渲染链接')
+            resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
+            resp.raise_for_status()
+            by_name = self._parse_recharge(resp.content)
+            return {s.store_id: by_name[s.store_name] for s in stores if s.store_name in by_name}
+        finally:
+            self._ar_release(token)
 
     @staticmethod
     def _parse_recharge(xml_bytes: bytes) -> dict[str, dict[str, float]]:
@@ -596,31 +634,34 @@ class PzcateringCrawler:
 
     def _attach_recharge(self, rows: list[RevenueRow], dates: list[str],
                          stores: list[StoreInfo], failures: list[str]) -> None:
-        '''按营业日补抓会员充值并回填到记录；单日失败不影响营业额主数据。'''
+        '''按营业日补抓会员充值并回填到记录；单日失败不影响营业额主数据。
+
+        2026-11-19 起改为独立子进程执行：同进程先批量抓营业额报表后再调
+        充值大表会长时间排队超时（AR 服务端与进程会话状态耦合），而全新
+        进程调用充值报表始终秒级完成，故剥离到 scripts/fetch_recharge.py。
+        '''
         if not rows:
             return
-        targets = sorted({r.biz_date for r in rows} & set(dates))
-        got = {}
-        for day in targets:
-            for attempt in (1, 2):
-                try:
-                    got[day] = self.fetch_recharge_day(day, stores)
-                    break
-                except Exception as exc:
-                    if attempt == 2:
-                        failures.append(f'会员充值 {day}: {exc}')
-                        log.warning('会员充值抓取失败 %s：%s', day, exc)
-                    else:
-                        time.sleep(1.5)
-        if not got:
-            return
-        filled = 0
-        for row in rows:
-            info = got.get(row.biz_date, {}).get(row.store_id)
-            if not info:
-                continue
-            row.recharge = float(info.get('amount') or 0)
-            row.recharge_count = int(info.get('count') or 0)
-            filled += 1
-        log.info('会员充值回填：%d 天，命中 %d 条记录，合计 %.2f 元',
-                 len(got), filled, sum(r.recharge for r in rows))
+        import subprocess
+        import sys as _sys
+        from pathlib import Path as _Path
+        script = _Path(__file__).resolve().parent.parent / 'scripts' / 'fetch_recharge.py'
+        days = len(dates)
+        try:
+            exe = _sys.executable
+            if exe.endswith('pythonw.exe'):
+                exe = exe[:-12] + 'python.exe'
+            proc = subprocess.run(
+                [exe, str(script), '--days', str(days)],
+                capture_output=True, text=True, timeout=2700,
+                cwd=str(script.parent.parent),
+                encoding='utf-8', errors='replace')
+            tail = (proc.stdout or proc.stderr or '').strip()[-200:]
+            if proc.returncode == 0:
+                log.info('会员充值子进程成功：%s', tail)
+            else:
+                failures.append(f'会员充值子进程失败: {tail[-120:]}')
+                log.warning('会员充值子进程失败（%d 天）：%s', days, tail)
+        except Exception as exc:
+            failures.append(f'会员充值子进程异常: {exc}')
+            log.warning('会员充值子进程异常：%s', exc)

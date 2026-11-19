@@ -165,6 +165,27 @@ def main() -> None:
     threading.Thread(target=_first_fetch, daemon=True,
                      name='first-fetch').start()
 
+    # 心跳线程：每分钟写一条运行状态，让实时日志窗口平时也有信息滚动
+    def _heartbeat() -> None:
+        started = time.time()
+        while True:
+            time.sleep(60)
+            try:
+                with db.connect() as conn:
+                    stores = conn.execute(
+                        'select count(*) c from stores').fetchone()['c']
+                    records = conn.execute(
+                        'select count(*) c from revenue_records').fetchone()['c']
+                minutes = int((time.time() - started) // 60)
+                log.info('心跳：服务运行 %d 分钟 | 门店 %s 家 | 营收记录 %s 条 | '
+                         '下次抓取 %s', minutes, stores, records,
+                         scheduler.status().get('next_run_at') or '待首抓')
+            except Exception:
+                pass  # 心跳失败不影响服务
+
+    threading.Thread(target=_heartbeat, daemon=True,
+                     name='heartbeat').start()
+
     scheduler.start()
     if mysql_sync:
         mysql_sync.start()
