@@ -126,6 +126,17 @@ class MysqlConfig:
 
 
 @dataclass
+class ReportConfig:
+    """日报快报配置：生成门店营收/储值 TOP10 快报图并发送到微信群。"""
+    # 目标微信群名称（按微信搜索匹配，为空则只生成不发送）
+    wechat_group: str = ''
+    # 日报保存目录；留空则使用桌面「日报」文件夹
+    save_dir: str = ''
+    # 生成后是否自动尝试微信发送
+    auto_send: bool = True
+
+
+@dataclass
 class AppConfig:
     site: SiteConfig
     schedule: ScheduleConfig
@@ -136,6 +147,7 @@ class AppConfig:
     auth: AuthConfig = field(default_factory=AuthConfig)
     ratings: RatingsConfig = field(default_factory=RatingsConfig)
     mysql: MysqlConfig = field(default_factory=MysqlConfig)
+    report: ReportConfig = field(default_factory=ReportConfig)
 
 
 def _json_dict(parser: configparser.ConfigParser, section: str,
@@ -286,9 +298,14 @@ def load_config(path: str | Path) -> AppConfig:
                   or 'shixian_bi').strip(),
         sync_interval_minutes=max(1, _int(parser, 'mysql', 'sync_interval_minutes', 30)),
     )
+    report = ReportConfig(
+        wechat_group=(parser.get('report', 'wechat_group', fallback='') or '').strip(),
+        save_dir=(parser.get('report', 'save_dir', fallback='') or '').strip(),
+        auto_send=_bool(parser, 'report', 'auto_send', True),
+    )
     return AppConfig(site=site, schedule=schedule, alert=alert, web=web,
                      display=display, map=map_cfg, auth=auth, ratings=ratings,
-                     mysql=mysql)
+                     mysql=mysql, report=report)
 
 
 def _validate(site: SiteConfig) -> None:

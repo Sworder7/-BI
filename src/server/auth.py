@@ -133,6 +133,7 @@ class UserStore:
                 ' role, created_at) VALUES (?, ?, ?, ?, ?, ?)',
                 (username, display_name, salt, _hash(password, salt), role, _now()))
             uid = int(cur.lastrowid)
+            conn.commit()
         except sqlite3.IntegrityError:
             raise AuthError('USERNAME_TAKEN', '该账号已被注册')
         finally:
@@ -169,6 +170,7 @@ class UserStore:
         try:
             conn.execute('UPDATE app_users SET last_login_at = ? WHERE id = ?',
                          (_now(), row['id']))
+            conn.commit()
         finally:
             conn.close()
         return _public(row)
@@ -182,6 +184,7 @@ class UserStore:
         try:
             conn.execute('UPDATE app_users SET pwd_salt = ?, pwd_hash = ? WHERE id = ?',
                          (salt, _hash(password, salt), user_id))
+            conn.commit()
         finally:
             conn.close()
 
@@ -190,6 +193,7 @@ class UserStore:
         try:
             conn.execute('UPDATE app_users SET active = ? WHERE id = ?',
                          (1 if active else 0, user_id))
+            conn.commit()
         finally:
             conn.close()
 

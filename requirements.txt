@@ -6,3 +6,4 @@ numpy>=1.26
 openpyxl>=3.1
 typing_extensions>=4.9
 pymysql>=1.1
+pywinauto>=0.6.9  # 日报微信本地发送（UI 自动化）

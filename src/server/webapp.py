@@ -14,6 +14,7 @@
 - GET  /api/weather     门店城市实时天气（缓存，与抓取周期同频）
 - GET  /api/ratings     平台评分（美团/大众点评/抖音，来自导入或商家后台）
 - POST /api/crawl       手动触发一次抓取
+- POST /api/report/daily 生成门店快报日报图（保存到桌面「日报」），可自动发微信群
 - POST /api/shutdown    关闭服务（停调度并退出进程，供页面「关闭服务」按钮调用）
 
 > 本文件由 PyInstaller exe 反编译恢复，并对照运行中服务校准。
@@ -53,6 +54,9 @@ _crawl_state = {
     'ok': None,
     'message': '',
 }
+
+_report_lock = threading.Lock()
+_report_state = {'running': False, 'ok': None, 'message': '', 'finished_at': None}
 
 
 def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
@@ -408,6 +412,61 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         return jsonify(ok=True, message='抓取已触发，完成后自动更新（约 1 分钟）',
                        **{'async': True})
 
+    # ---------------- 日报快报：生成门店营收/储值 TOP10 图片并发微信群 ----------------
+    # 状态对象为模块级 _report_lock/_report_state（_status 与 /api/status 共享）
+
+    @app.post('/api/report/daily')
+    def api_report_daily():
+        denied = _require_admin()
+        if denied:
+            return denied
+        from server.daily_report import generate_daily_report
+        with _report_lock:
+            if _report_state['running']:
+                return jsonify(ok=False,
+                               message='上一份日报还在处理中，请稍候再试')
+            _report_state.update(running=True, ok=None, message='',
+                                 finished_at=None)
+        try:
+            out = generate_daily_report(db, cfg.report.save_dir)
+        except Exception as exc:
+            log.error('日报生成失败：%s', exc)
+            with _report_lock:
+                _report_state.update(running=False, ok=False,
+                                     message=f'日报生成失败：{exc}',
+                                     finished_at=utc_now_str())
+            return jsonify(ok=False, message=f'日报生成失败：{exc}',
+                           path='')
+        group = (cfg.report.wechat_group or '').strip()
+
+        def _send_job():
+            send_result = None
+            if group and cfg.report.auto_send:
+                from server.wechat_sender import send_file_to_chat
+                send_result = send_file_to_chat(group, str(out))
+                if send_result['ok']:
+                    log.info('日报微信发送成功：%s → 群「%s」', out, group)
+                else:
+                    log.error('日报微信发送失败：%s（群「%s」，图片 %s）',
+                              send_result['message'], group, out)
+            elif not group:
+                send_result = {'ok': False,
+                               'message': '未配置 [report] wechat_group，跳过微信发送'
+                                          '（可手动转发图片）'}
+            with _report_lock:
+                _report_state.update(running=False, ok=send_result['ok'],
+                                     message=send_result['message'],
+                                     finished_at=utc_now_str())
+
+        threading.Thread(target=_send_job, daemon=True,
+                         name='report-send').start()
+        if group and cfg.report.auto_send:
+            message = f'日报已生成：{out.name}，微信发送进行中（结果见日志）'
+        else:
+            message = f'日报已生成：{out.name}（未配置微信群，跳过发送）'
+        return jsonify(ok=True, path=str(out), message=message,
+                       **{'async': True})
+
     @app.post('/api/shutdown')
     def api_shutdown():
         """关闭服务：先返回响应，再由后台线程停调度并退出进程。"""
@@ -472,6 +531,8 @@ def _status(cfg: AppConfig, db: Database, scheduler) -> dict:
     db_status = db.status()
     with _crawl_lock:
         crawl = dict(_crawl_state)
+    with _report_lock:
+        report = dict(_report_state)
     payload = {
         'mode': cfg.site.mode,
         'interval_minutes': cfg.schedule.interval_minutes,
@@ -485,6 +546,8 @@ def _status(cfg: AppConfig, db: Database, scheduler) -> dict:
         'running': False,
         'crawling': crawl['running'],
         'crawl_message': crawl['message'],
+        'report': {'running': report['running'], 'ok': report['ok'],
+                   'message': report['message']},
     }
     if scheduler is not None:
         snap = scheduler.status()
