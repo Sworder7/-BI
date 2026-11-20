@@ -450,7 +450,9 @@
   thead th:nth-child(-n+3), tbody td:nth-child(-n+3) { text-align: left; }
   thead th.sortable { cursor: pointer; user-select: none; transition: color .16s ease; }
   thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
-  thead th .arrow { font-size: 10px; margin-left: 3px; color: var(--cyan); }
+  /* 列头排序箭头脱离文档流钉在右上角，保证表头文字右边缘与数值严格对齐 */
+  thead th .arrow { position: absolute; top: 1px; right: 1px; font-size: 7px;
+    line-height: 1; margin: 0; color: var(--cyan); }
   tbody td { padding: 9px 14px; border-bottom: 1px solid rgba(86, 190, 255, .08); text-align: right; white-space: nowrap; color: #c8e2f7; }
   tbody tr { transition: background .16s ease; }
   tbody tr:hover { background: rgba(56, 225, 255, .07); }
@@ -465,8 +467,11 @@
   /* 天气列配色：阴天/雾霾黄色警示，雨雪红色警示 */
   td.wx.wx-warn { color: var(--amber); font-weight: 600; }
   td.wx.wx-bad { color: var(--up); font-weight: 600; }
-  /* 评分涨跌小箭头：小字号内联，不影响列宽与布局 */
-  td .rt-arrow { display: inline-block; font-size: 10px; font-weight: 600; margin-left: 3px; font-family: var(--mono); white-space: nowrap; }
+  /* 数值容器：右侧预留 22px 箭头位，数字因此与列头文字共用同一条右对齐线；
+     箭头绝对定位钉在容器右下角，不占宽度、不压相邻列 */
+  td .rt-val { position: relative; display: inline-block; padding-right: 22px; }
+  td .rt-arrow { position: absolute; right: 1px; bottom: -1px;
+    font-size: 8.5px; line-height: 1; font-weight: 600; font-family: var(--mono); white-space: nowrap; }
   td .tag { font-size: 11.5px; color: #9dc0dd; background: rgba(86, 190, 255, .1); border: 1px solid rgba(86, 190, 255, .16); border-radius: 5px; padding: 1px 7px; }
   td .muted { color: var(--text-3); }
   .rank-badge {
@@ -479,9 +484,11 @@
     background: linear-gradient(135deg, var(--cyan), var(--violet));
     color: #04121d; box-shadow: 0 0 12px rgba(56, 225, 255, .45);
   }
+  tfoot td:first-child { text-align: left; }
   tfoot td {
     position: sticky; bottom: 0; background: linear-gradient(180deg, #0b1a2c, #0a1626);
-    font-weight: 700; padding: 8px 8px;
+    font-weight: 700; padding: 8px 8px; text-align: right;
+    white-space: nowrap;
     border-top: 1px solid rgba(86, 225, 255, .28);
     color: #eaf9ff;
   }
@@ -490,13 +497,27 @@
   /* 紧凑排版：18 列在 1920 屏宽（卡片 1392px）内完整展示，不出横向滚动 */
   #store-table { font-size: 12.5px; }
   #store-table thead th { padding: 7px 7px; font-size: 11.5px; letter-spacing: .1px; }
-  #store-table thead th .arrow { font-size: 9px; margin-left: 1px; }
+  #store-table thead th .arrow { font-size: 7px; margin: 0; }
   /* 列头第二行的日期标注（昨日营业额 / 环比基准日），不额外占列宽 */
   #store-table thead th .th-date {
     display: block; font-size: 9.5px; font-weight: 500; line-height: 1.4;
     color: var(--text-3); letter-spacing: 0;
   }
   #store-table tbody td { padding: 5px 7px; }
+  /* 带涨跌箭头的列：右侧预留箭头位（单元格 7px 内边距 + 22px 箭头位 = 29px），
+     表头/合计行同步留 29px，保证数字与字段名严格共用同一条右对齐线 */
+  #store-table thead th[data-key="rating_meituan"],
+  #store-table thead th[data-key="rating_dianping"],
+  #store-table thead th[data-key="rating_douyin"],
+  #store-table thead th[data-key="mid_bad_count"],
+  #store-table thead th[data-key="douyin_mid_bad"] { padding-right: 29px; }
+  /* 合计行同样预留：与上方同列数字保持同一右对齐线
+     （tfoot 首列 colspan=3，故带箭头的 5 列落在第 6/7/8/10/11 个单元格） */
+  #store-table tfoot td:nth-child(6),
+  #store-table tfoot td:nth-child(7),
+  #store-table tfoot td:nth-child(8),
+  #store-table tfoot td:nth-child(10),
+  #store-table tfoot td:nth-child(11) { padding-right: 29px; }
   #store-table thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   #store-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56, 225, 255, .55); }
   #store-table tfoot td { padding: 8px 7px; }
@@ -3052,7 +3073,20 @@
     updateReplyCells();
   }
 
-  /* 评分涨跌小箭头：与评分同行，小字号不撑宽布局；分值精度与评分展示一致 */
+  /* 数值单元格统一包一层 .rt-val 容器：右侧预留箭头位，数字与列头文字共用右对齐线 */
+  function rtText(td, text) {
+    var wrap = td.querySelector(".rt-val");
+    if (!wrap) {
+      wrap = document.createElement("span");
+      wrap.className = "rt-val";
+      td.textContent = "";
+      td.appendChild(wrap);
+    }
+    wrap.textContent = text;   // 同时清掉上一次渲染留下的箭头
+    return wrap;
+  }
+
+  /* 涨跌小箭头：挂在 .rt-val 容器内，绝对定位钉在数值右下角，不占宽度 */
   function appendRtArrow(td, sym, diff) {
     var txt;
     if (Number.isInteger(diff)) txt = String(Math.abs(diff));   // 中差评等整数增量
@@ -3060,10 +3094,13 @@
       txt = Math.abs(diff).toFixed(1);
       if (txt === "0.0") txt = Math.abs(diff).toFixed(2);   // 极小变化避免显示 0.0
     }
+    var wrap = td.querySelector(".rt-val");
+    var cur = wrap ? wrap.textContent : td.textContent;
+    wrap = rtText(td, cur);
     var span = document.createElement("span");
     span.className = "rt-arrow";
     span.textContent = sym + txt;
-    td.appendChild(span);
+    wrap.appendChild(span);   // 钉在数值右下角的预留位，不挤动数字
   }
 
   /* 新中差评数列：美团/点评合并口径（meituan 行，缺则回退 dianping 行）；
@@ -3085,7 +3122,7 @@
       }
       td.classList.remove("rt-up", "rt-down");
       if (v !== null && v !== undefined) {
-        td.textContent = String(v);
+        rtText(td, String(v));
         var delta = (state.ydayMidChg || {})[String(storeId)];
         delta = delta ? delta[platform === "douyin" ? "douyin" : "meituan"] : null;
         if (delta) {
@@ -3104,7 +3141,7 @@
           td.title = title + " · 更新 " + ((platform === "douyin" ? r.douyin : r.meituan) || {}).fetched_at || "";
         }
       } else {
-        td.textContent = "--";
+        rtText(td, "--");
         td.title = title;
         td.classList.add("muted");
       }
@@ -3177,7 +3214,7 @@
       r = r ? r[platform] : null;
       if (r && r.rating !== null && r.rating !== undefined) {
         var cur = Number(r.rating);
-        td.textContent = cur.toFixed(1);
+        rtText(td, cur.toFixed(1));
         td.title = (r.review_count ? "评价 " + r.review_count + " 条 · " : "") +
           "来源 " + (r.source === "import" ? "导入" : "商家后台") +
           " · 更新 " + (r.fetched_at || "--");
@@ -3202,7 +3239,7 @@
         }
         td.classList.remove("muted");
       } else {
-        td.textContent = "--";
+        rtText(td, "--");
         td.title = "该平台暂无评分数据";
         td.classList.add("muted");
         missing++;
