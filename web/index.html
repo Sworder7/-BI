@@ -970,7 +970,7 @@
     <div class="status-cluster">
       <span class="pill" id="source-pill"><span class="dot idle" id="crawl-dot"></span><span id="source-text">加载中</span></span>
       <span class="pill" id="time-pill">最近抓取 <b id="fetch-time" style="font-weight:600">--</b></span>
-      <span class="pill countdown" id="countdown-pill">下次抓取 <b id="countdown" style="font-weight:600">--</b></span>
+      <span class="pill countdown" id="countdown-pill"><span id="countdown-label">下次抓取</span> <b id="countdown" style="font-weight:600">--</b></span>
       <span class="pill user-pill" id="user-pill">
         <span class="u-name" id="user-name">--</span>
         <span class="u-role" id="user-role"></span>
@@ -2651,10 +2651,14 @@
   }
 
   function updateCountdownLabel() {
+    var label = document.getElementById("countdown-label");
     if (state.crawlingNow) {
-      document.getElementById("countdown").textContent = "抓取中…";
+      // 抓取中：整个状态位切换，而不是把「抓取中…」塞进倒计时数值
+      label.textContent = "抓取中";
+      document.getElementById("countdown").textContent = "更新中…";
       return;
     }
+    label.textContent = "下次抓取";
     var s = Math.max(0, state.countdown);
     var m = Math.floor(s / 60);
     var r = s % 60;
