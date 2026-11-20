@@ -1,13 +1,13 @@
 '''日报生成模块：读取当前门店数据，渲染营收/储值 TOP10 快报图片。
 
-- 数据口径：最新营业日为「昨日」；「当前」= 窗口期累计（近 period_days 天，
-  截至最新营业日，与工作台窗口期口径一致）
+- 数据口径：「当日」= 最新营业日（当日累计实收/储值，榜单按当日值降序排名）；
+  「昨日」= 最新营业日的前一营业日
 - 版式：表头带生成时间戳；不展示整体门店汇总；
-  营收 TOP10 列为 排名/门店/当前营收/昨日营收/当日完成率
-  （按窗口期营收降序；当日完成率 = 当日营收 ÷ 当日计划值，
+  营收 TOP10 列为 排名/门店/当日营收/昨日营收/当日完成率
+  （按当日累计营收降序；当日完成率 = 当日营收 ÷ 当日计划值，
    与工作台明细表「当日完成率」同源，取 revenue_targets.day_completion 快照）
-  储值 TOP10 列为 排名/门店/当前储值/昨日储值/储值完成率
-  （按窗口期储值降序；储值完成率 = 本月累计储值 ÷ 当月目标，
+  储值 TOP10 列为 排名/门店/当日储值/昨日储值/储值完成率
+  （按当日累计储值降序；储值完成率 = 本月累计储值 ÷ 当月目标，
    与工作台明细表同源，取 recharge_targets.completion 快照）
 - 保存位置：默认桌面「日报」文件夹（不存在自动创建；桌面路径经注册表解析，
   兼容 OneDrive 重定向），也可用配置 [report] save_dir 覆盖
@@ -63,12 +63,12 @@ def report_dir(save_dir: str = '') -> Path:
 
 # ---------------------------------------------------------------- 数据读取
 def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
-    '''读取窗口期/最新营业日的营收、储值 TOP10（含目标完成率），供绘图使用。
+    '''读取当日/昨日的营收、储值 TOP10（含目标完成率），供绘图使用。
 
-    窗口期 = 近 period_days 天截至最新营业日（与工作台窗口期口径一致）。
-    营收榜按窗口期营收降序，储值榜按窗口期储值降序，各取前 10 名。
+    当日 = 最新营业日（当日累计值），昨日 = 其前一营业日；
+    营收榜按当日累计营收降序，储值榜按当日累计储值降序，各取前 10 名。
     完成率与工作台明细表同源：营收榜取当日完成率（day_completion 快照）、
-    储值榜取储值完成率（completion 快照）。
+    储值榜取储值完成率（completion 快照）。period_days 参数保留兼容，不再使用。
     '''
     conn = sqlite3.connect(db.db_path)
     conn.row_factory = sqlite3.Row
@@ -77,8 +77,7 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
             'SELECT MAX(biz_date) FROM revenue_records').fetchone()[0]
         if not latest:
             raise RuntimeError('数据库中没有营业数据，无法生成日报')
-        window_start = (date.fromisoformat(latest)
-                        - timedelta(days=max(1, period_days) - 1)).isoformat()
+        prev = (date.fromisoformat(latest) - timedelta(days=1)).isoformat()
         # 目标完成率快照（每次抓取后 refresh_target_completions 重算持久化）
         rev_tg, chg_tg = {}, {}
         tables = {r[0] for r in conn.execute(
@@ -89,46 +88,39 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
         if 'recharge_targets' in tables:
             chg_tg = {r['store_id']: r['completion'] for r in conn.execute(
                 'SELECT store_id, completion FROM recharge_targets')}
-        # 各店最新营业日（昨日口径按各店自身最新数据，避免部分门店缺数时错位）
-        latest_by_store = {
-            r['store_id']: r['biz_date']
-            for r in conn.execute(
-                'SELECT store_id, MAX(biz_date) AS biz_date '
-                'FROM revenue_records GROUP BY store_id')}
         q = ('''SELECT r.store_id, s.store_name, r.biz_date, r.revenue,
                        r.orders, r.avg_ticket, r.recharge, r.recharge_count,
                        r.metrics_json
                 FROM revenue_records r JOIN stores s ON s.store_id=r.store_id
-                WHERE r.biz_date BETWEEN ? AND ?''')
-        rows = [dict(r) for r in conn.execute(q, (window_start, latest))]
+                WHERE r.biz_date IN (?, ?)''')
         grouped = {}
-        for row in rows:
-            grouped.setdefault(row['store_id'], []).append(row)
+        for row in conn.execute(q, (latest, prev)):
+            grouped.setdefault(row['store_id'], []).append(dict(row))
 
         def build(store_rows, key):
-            latest_day = latest_by_store.get(store_rows[0]['store_id'])
             rec_day = next((r for r in store_rows
-                            if r['biz_date'] == latest_day), None)
+                            if r['biz_date'] == latest), None)
+            rec_prev = next((r for r in store_rows
+                             if r['biz_date'] == prev), None)
             item = {
                 'store_id': store_rows[0]['store_id'],
                 'store_name': store_rows[0]['store_name'],
-                'window': round(sum(r[key] or 0 for r in store_rows), 2),
                 'day': round(rec_day[key], 2) if rec_day else 0,
+                'prev': round(rec_prev[key], 2) if rec_prev else 0,
             }
             if key == 'recharge':
-                item['chg_pct'] = chg_tg.get(store_rows[0]['store_id'])
+                item['chg_pct'] = chg_tg.get(item['store_id'])
             else:
-                item['day_pct'] = rev_tg.get(store_rows[0]['store_id'])
+                item['day_pct'] = rev_tg.get(item['store_id'])
             return item
 
-        by_window = lambda item: item['window']  # noqa: E731
         revenue_top = sorted((build(recs, 'revenue')
                               for recs in grouped.values()),
-                             key=by_window, reverse=True)[:10]
+                             key=lambda it: it['day'], reverse=True)[:10]
         recharge_top = sorted((build(recs, 'recharge')
                                for recs in grouped.values()),
-                              key=by_window, reverse=True)[:10]
-        return {'latest': latest, 'window_start': window_start,
+                              key=lambda it: it['day'], reverse=True)[:10]
+        return {'latest': latest, 'prev': prev,
                 'revenue_top': revenue_top, 'recharge_top': recharge_top}
     finally:
         conn.close()
@@ -139,7 +131,7 @@ def generate_daily_report(db, save_dir: str = '',
                           period_days: int = 30) -> Path:
     '''生成日报图片并保存到 save_dir（默认桌面「日报」），返回图片路径。
 
-    period_days：窗口期天数（「当前营收/储值」的累计口径），与工作台一致。'''
+    period_days：保留兼容参数，不再使用（榜单已改为当日累计口径）。'''
     from PIL import Image, ImageDraw, ImageFont
 
     def font(size, bold=False):
@@ -204,15 +196,15 @@ def generate_daily_report(db, save_dir: str = '',
         d.text((X_TAIL, y2 + 10), tail_label, font=f_head, fill='#FFFFFF')
         return y2 + 50
 
-    # 营收表：排名 / 门店 / 当前营收 / 昨日营收 / 当日完成率（按当前营收降序）
-    cur_label, day_label, tail_label = '当前营收', '昨日营收', '当日完成率'
+    # 营收表：排名 / 门店 / 当日营收 / 昨日营收 / 当日完成率（按当日营收降序）
+    cur_label, day_label, tail_label = '当日营收', '昨日营收', '当日完成率'
     y = TITLE_H
     yy = head_cells('营收 TOP10', '#0E5DA8')
     for i, r in enumerate(rev_top):
         row_common(yy, i, r['store_name'])
-        d.text((X_CUR, yy + 12), f"¥{r['window']:,.2f}",
+        d.text((X_CUR, yy + 12), f"¥{r['day']:,.2f}",
                font=f_num, fill='#0E5DA8')
-        d.text((X_DAY, yy + 12), f"¥{r['day']:,.2f}",
+        d.text((X_DAY, yy + 12), f"¥{r['prev']:,.2f}",
                font=f_num, fill='#1A2233')
         dp = r.get('day_pct')
         d.text((X_TAIL, yy + 12),
@@ -220,15 +212,15 @@ def generate_daily_report(db, save_dir: str = '',
                font=f_num, fill='#475266')
         yy += ROW_H
 
-    # 储值表：排名 / 门店 / 当前储值 / 昨日储值 / 储值完成率（按当前储值降序）
-    cur_label, day_label, tail_label = '当前储值', '昨日储值', '储值完成率'
+    # 储值表：排名 / 门店 / 当日储值 / 昨日储值 / 储值完成率（按当日储值降序）
+    cur_label, day_label, tail_label = '当日储值', '昨日储值', '储值完成率'
     y = yy + GAP - 10
     yy = head_cells('储值 TOP10', '#C2410C')
     for i, r in enumerate(chg_top):
         row_common(yy, i, r['store_name'])
-        d.text((X_CUR, yy + 12), f"¥{r['window']:,.2f}",
+        d.text((X_CUR, yy + 12), f"¥{r['day']:,.2f}",
                font=f_num, fill='#C2410C')
-        d.text((X_DAY, yy + 12), f"¥{r['day']:,.2f}",
+        d.text((X_DAY, yy + 12), f"¥{r['prev']:,.2f}",
                font=f_num, fill='#1A2233')
         cp = r.get('chg_pct')
         d.text((X_TAIL, yy + 12),
@@ -236,10 +228,10 @@ def generate_daily_report(db, save_dir: str = '',
                font=f_num, fill='#475266')
         yy += ROW_H
 
-    d.text((MARGIN, H - 62), '数据来源：十尾鲜 BI 工作台 · 营业日报',
+    d.text((MARGIN, H - 62),
+           '数据来源：十尾鲜 BI 工作台 · 营业日报 · 当日营收/储值 = 当日累计实收，昨日 = 前一营业日',
            font=f_footer, fill='#8A93A3')
     d.text((MARGIN, H - 34),
-           f'当前营收/储值 = 近{period_days}天累计；'
            '当日完成率 = 当日营收 ÷ 当日目标；储值完成率 = 本月累计储值 ÷ 当月目标',
            font=f_footer, fill='#8A93A3')
 
