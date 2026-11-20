@@ -447,7 +447,7 @@
     border-bottom: 1px solid rgba(86, 225, 255, .28);
     letter-spacing: .5px;
   }
-  thead th:nth-child(-n+3), tbody td:nth-child(-n+3) { text-align: left; }
+  thead th:nth-child(-n+4), tbody td:nth-child(-n+4) { text-align: left; }
   thead th.sortable { cursor: pointer; user-select: none; transition: color .16s ease; }
   thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   /* 列头排序箭头脱离文档流钉在右上角，保证表头文字右边缘与数值严格对齐 */
@@ -533,14 +533,14 @@
   #store-table thead th[data-key="mid_bad_count"],
   #store-table thead th[data-key="douyin_mid_bad"] { padding-right: 25px; }
   /* 合计行同样预留：与上方同列数字保持同一右对齐线
-     （tfoot 首列 colspan=3，昨日营业额占第 5 列、环比占第 6 列后，
-      第 10~15 列为带箭头列 → 对应第 8/9/10/11/13 个单元格；
+     （tfoot：colspan=2 合计 + 环比 + 天气占位后，
+      第 10~15 列带箭头列 → 对应第 9/10/11/12/14 个单元格；
       第 14 列美团回复率、第 16 列抖音回复率无箭头，按普通单元格处理） */
-  #store-table tfoot td:nth-child(8),
   #store-table tfoot td:nth-child(9),
   #store-table tfoot td:nth-child(10),
   #store-table tfoot td:nth-child(11),
-  #store-table tfoot td:nth-child(13) { padding-left: 3px; padding-right: 25px; }
+  #store-table tfoot td:nth-child(12),
+  #store-table tfoot td:nth-child(14) { padding-left: 3px; padding-right: 25px; }
   #store-table thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   #store-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56, 225, 255, .55); }
   #store-table tfoot td { padding: 8px 5px; }
@@ -1157,10 +1157,10 @@
             <tr>
               <th>排名</th>
               <th class="sortable" data-key="store_name">门店<span class="arrow" id="arrow-store_name"></span></th>
+              <th class="sortable" data-key="mom" title="基准日与上周同一天对比，如周三对比上周三">环比<span class="th-date" id="th-yday-ref">--</span><span class="arrow" id="arrow-mom"></span></th>
               <th id="th-weather" title="门店所在城市实时天气，随抓取周期更新">天气</th>
               <th class="sortable" data-key="total_revenue">窗口期营业额<span class="arrow" id="arrow-total_revenue"></span></th>
               <th class="sortable" data-key="latest_revenue" title="统计所选日期窗口结束日的前一天（Asia/Shanghai 时区）营业额：窗口为今日则展示昨日，窗口为昨日则展示前天；点击排序"><span class="th-label">昨日营业额</span><span class="th-date" id="th-yday-date">--</span><span class="arrow" id="arrow-latest_revenue"></span></th>
-              <th class="sortable" data-key="mom" title="基准日与上周同一天对比，如周三对比上周三">环比<span class="th-date" id="th-yday-ref">--</span><span class="arrow" id="arrow-mom"></span></th>
               <th class="sortable" data-key="meituan_revenue">美团实收<span class="arrow" id="arrow-meituan_revenue"></span></th>
               <th class="sortable" data-key="douyin_revenue">抖音实收<span class="arrow" id="arrow-douyin_revenue"></span></th>
               <th class="sortable" data-key="online_pct">线上占比<span class="arrow" id="arrow-online_pct"></span></th>
@@ -3031,10 +3031,10 @@
       return "<tr>" +
         '<td><span class="rank-badge' + (idx < 3 ? " top" : "") + '">' + (idx + 1) + "</span></td>" +
         '<td class="store-name" title="' + escapeHtml(s.store_name) + '">' + escapeHtml(s.store_name) + "</td>" +
+        "<td>" + ratioChip(ydayMom(s), "无上周同日") + "</td>" +
         '<td class="wx" data-wx-city="' + escapeHtml(state.cityMap[s.store_id] || "") + '">--</td>' +
         "<td>" + fmtMoney(s.total_revenue) + "</td>" +
         "<td" + (yTip ? ' title="' + escapeHtml(yTip) + '"' : "") + ">" + yCell + "</td>" +
-        "<td>" + ratioChip(ydayMom(s), "无上周同日") + "</td>" +
         "<td>" + fmtMoney(s.meituan_revenue) + "</td>" +
         "<td>" + fmtMoney(s.douyin_revenue) + "</td>" +
         "<td>" + onlinePct + "</td>" +
@@ -3058,12 +3058,13 @@
       " · 订单 " + fmtInt(totalOrd);
 
     document.getElementById("tfoot").innerHTML =
-      "<tr><td colspan='3'>合计（当前筛选范围）</td>" +
+      "<tr><td colspan='2'>合计（当前筛选范围）</td>" +
+      '<td title="按两日均有数据的可比门店 ' + yPairCount + "/" + yCount + ' 家计算">' +
+        ratioChip(yTotalMom, "无上周同日") + "</td>" +
+      "<td></td>" +
       "<td>" + fmtMoney(totalRev) + "</td>" +
       '<td title="按当前门店筛选的全部门店统计 ' + (state.yday.date || "") + ' 营业额；与窗口期内当日抓取进度无关">' +
         (yCount ? fmtMoney(ySum) : "--") + "</td>" +
-      '<td title="按两日均有数据的可比门店 ' + yPairCount + "/" + yCount + ' 家计算">' +
-        ratioChip(yTotalMom, "无上周同日") + "</td>" +
       "<td>" + fmtMoney(totalMeituan) + "</td>" +
       "<td>" + fmtMoney(totalDouyin) + "</td>" +
       "<td>" + onlineTotalPct + "</td>" +
