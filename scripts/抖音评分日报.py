@@ -150,7 +150,8 @@ SCHEMA = [
     '''CREATE TABLE IF NOT EXISTS rating_daily_scores (
          biz_date TEXT NOT NULL, store_id TEXT NOT NULL, store_name TEXT, city TEXT,
          platform TEXT NOT NULL, rating REAL NOT NULL, review_count INTEGER DEFAULT 0,
-         mid_bad_count INTEGER, updated_at TEXT NOT NULL, source TEXT NOT NULL,
+         mid_bad_count INTEGER, mid_reply_rate REAL, updated_at TEXT NOT NULL,
+         source TEXT NOT NULL,
          PRIMARY KEY (biz_date, store_id, platform))''',
     '''CREATE TABLE IF NOT EXISTS rating_daily_archives_douyin (
          biz_date TEXT PRIMARY KEY, as_of TEXT NOT NULL, report_name TEXT NOT NULL,
@@ -178,8 +179,12 @@ def db(cfg):
     if 'mid_bad_count' not in cols:
         con.execute('ALTER TABLE rating_daily_scores ADD COLUMN mid_bad_count INTEGER')
     sr_cols = {r[1] for r in con.execute('PRAGMA table_info(store_ratings)')}
+    if 'mid_reply_rate' not in cols:
+        con.execute('ALTER TABLE rating_daily_scores ADD COLUMN mid_reply_rate REAL')
     if 'mid_bad_count' not in sr_cols:
         con.execute('ALTER TABLE store_ratings ADD COLUMN mid_bad_count INTEGER')
+    if 'mid_reply_rate' not in sr_cols:
+        con.execute('ALTER TABLE store_ratings ADD COLUMN mid_reply_rate REAL')
     con.commit()
     return con
 
@@ -190,6 +195,20 @@ def parse_count(v):
         return None
     try:
         return int(float(str(v).strip()))
+    except ValueError:
+        return None
+
+
+def parse_rate(v):
+    """评价回复率解析：'85.7%'/'100%'/0.857 -> 百分比数值；空/非法返回 None。"""
+    if v is None or str(v).strip() in ('', '--', '-'):
+        return None
+    s = str(v).strip()
+    try:
+        if s.endswith('%'):
+            return round(float(s[:-1].strip()), 1)
+        x = float(s)
+        return round(x * 100 if x <= 1 else x, 1)
     except ValueError:
         return None
 
@@ -592,13 +611,13 @@ class _UI:
         got = set()
         for nm, c, r, d in self.texts(None, ('Text',)):
             if nm in ('门店ID', '门店名称', '门店评分', '累计中差评数',
-                      '新增中差评数', '新中差评数') and \
+                      '新增中差评数', '新中差评数', '评价回复率') and \
                     py + 2 <= r.top <= py + 90 and 240 <= r.left <= 1100:
                 got.add(nm)
         return got
 
     def _ensure_indicators(self):
-        """确保 门店ID / 门店名称 / 门店评分 / 新增中差评数 四个指标被勾选（读预览表头校验）。
+        """确保 门店ID / 门店名称 / 门店评分 / 新增中差评数 / 评价回复率 五个指标被勾选（读预览表头校验）。
 
         「新增中差评数」在指标面板「履约」分组右半区（x≈1317，2026-11-20 实测），
         查找区域需放宽到 x<=1700。若模板只有「累计中差评数」列，入库时用
@@ -608,7 +627,7 @@ class _UI:
         py = self._preview_top()
         have = self._preview_header(py)
         scrolled = 0
-        for need in ('门店ID', '门店名称', '门店评分', '新增中差评数'):
+        for need in ('门店ID', '门店名称', '门店评分', '新增中差评数', '评价回复率'):
             if need in have:
                 continue
             ok = False
@@ -952,6 +971,7 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
     # 实际模板只有「累计中差评数」指标，用 当日累计-前日累计 推导新增
     mid_col = col.get('新增中差评数') or col.get('新中差评数')
     cum_col = col.get('累计中差评数')
+    reply_col = col.get('评价回复率')
     cum_prev = {}
     if cum_col and not mid_col:
         dcol = col['天']
@@ -985,17 +1005,21 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
                                        and cur >= prev) else None
         else:
             mid_bad = None
+        reply_rate = parse_rate(r.get(reply_col)) if reply_col else None
         rec = stores.setdefault(sid, {'store_id': sid, 'store_name': sname,
                                       'city': city, 'douyin': None,
-                                      'mid_bad': None, 'updated_at': now})
+                                      'mid_bad': None, 'reply_rate': None,
+                                      'updated_at': now})
         if mid_bad is not None:
             rec['mid_bad'] = mid_bad
+        if reply_rate is not None:
+            rec['reply_rate'] = reply_rate
         rating = parse_rating(r.get(col['门店评分']), cfg)
         if rating is None:
             continue
         daily.append((biz_date, sid, sname, city, 'douyin', rating, 0,
-                      mid_bad, now, 'douyin_rating_daily'))
-        live.append((sid, 'douyin', rating, 0, mid_bad, now, 'import'))
+                      mid_bad, reply_rate, now, 'douyin_rating_daily'))
+        live.append((sid, 'douyin', rating, 0, mid_bad, reply_rate, now, 'import'))
         rec['douyin'] = rating
     if not daily:
         raise RuntimeError('没有可写入的评分记录（门店匹配失败或评分字段全为空）')
@@ -1011,15 +1035,17 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
         con.executemany(
             'INSERT INTO rating_daily_scores '
             '(biz_date,store_id,store_name,city,platform,rating,review_count,'
-            'mid_bad_count,updated_at,source) '
-            'VALUES (?,?,?,?,?,?,?,?,?,?)', daily)
+            'mid_bad_count,mid_reply_rate,updated_at,source) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?)', daily)
         if live_ok:
             con.executemany(
                 'INSERT INTO store_ratings '
-                '(store_id,platform,rating,review_count,mid_bad_count,fetched_at,source) '
-                'VALUES (?,?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
+                '(store_id,platform,rating,review_count,mid_bad_count,'
+                ' mid_reply_rate,fetched_at,source) '
+                'VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
                 'rating=excluded.rating, review_count=excluded.review_count, '
                 'mid_bad_count=coalesce(excluded.mid_bad_count, mid_bad_count), '
+                'mid_reply_rate=coalesce(excluded.mid_reply_rate, mid_reply_rate), '
                 'fetched_at=excluded.fetched_at, source=excluded.source', live)
         con.execute(
             'INSERT INTO rating_daily_archives_douyin '
@@ -1094,6 +1120,19 @@ def attach_deltas(con, biz_date, stores, platforms):
         delta = int(cur) - int(old)
         if delta:
             s['mid_chg'] = {'douyin': delta}
+    # 抖音回复率涨跌（「评价回复率」口径）：s['reply_chg'] = {'douyin': 百分点差}
+    prev_reply = {sid: rate for sid, rate in con.execute(
+        'SELECT store_id, mid_reply_rate FROM rating_daily_scores '
+        'WHERE biz_date=? AND platform=? AND mid_reply_rate IS NOT NULL',
+        (prev_date, 'douyin'))}
+    for s in stores:
+        cur = s.get('reply_rate')
+        old = prev_reply.get(s.get('store_id'))
+        if cur is None or old is None:
+            continue
+        delta = round(float(cur) - float(old), 1)
+        if delta:
+            s['reply_chg'] = {'douyin': delta}
     return prev_date
 
 
@@ -1137,17 +1176,21 @@ def rebuild_from_archive(cfg, con, biz_date):
         return write_json(cfg, con, biz_date, 'no_data',
                           error='该业务日期尚无存档')
     cur = con.execute(
-        'SELECT store_id,store_name,city,platform,rating,mid_bad_count,updated_at '
+        'SELECT store_id,store_name,city,platform,rating,mid_bad_count,'
+        'mid_reply_rate,updated_at '
         'FROM rating_daily_scores WHERE biz_date=? AND platform=?',
         (biz_date, 'douyin'))
     stores = {}
-    for sid, name, city, platform, rating, mid_bad, at in cur.fetchall():
+    for sid, name, city, platform, rating, mid_bad, reply_rate, at in cur.fetchall():
         rec = stores.setdefault(sid, {'store_id': sid, 'store_name': name,
                                       'city': city or '', 'douyin': None,
-                                      'mid_bad': None, 'updated_at': at})
+                                      'mid_bad': None, 'reply_rate': None,
+                                      'updated_at': at})
         rec[platform] = rating
         if mid_bad is not None:
             rec['mid_bad'] = mid_bad
+        if reply_rate is not None:
+            rec['reply_rate'] = reply_rate
     score_count = con.execute(
         'SELECT COUNT(*) FROM rating_daily_scores WHERE biz_date=? AND platform=?',
         (biz_date, 'douyin')).fetchone()[0]

@@ -25,6 +25,7 @@ MIGRATIONS = {
     },
     'store_ratings': {
         'mid_bad_count': 'INTEGER',
+        'mid_reply_rate': 'REAL',
     },
     'crawl_snapshots': {
         'rating_meituan': 'REAL',
@@ -32,6 +33,7 @@ MIGRATIONS = {
         'rating_douyin': 'REAL',
         'mid_bad_count': 'INTEGER',
         'douyin_mid_bad': 'INTEGER',
+        'mid_reply_rate': 'REAL',
     },
     'revenue_records': {
         'revenue_gross': 'REAL NOT NULL DEFAULT 0',
@@ -406,6 +408,9 @@ class Database:
             mid_bad = mt.get('mid_bad_count')
             if mid_bad is None:
                 mid_bad = dp.get('mid_bad_count')
+            reply_rate = mt.get('mid_reply_rate')
+            if reply_rate is None:
+                reply_rate = dp.get('mid_reply_rate')
             payload.append((
                 stamp, r.biz_date, r.store_id,
                 r.store_name or '', getattr(r, 'biz_type', '') or '',
@@ -419,7 +424,7 @@ class Database:
                 round(getattr(r, 'recharge', 0) or 0, 2),
                 int(getattr(r, 'recharge_count', 0) or 0),
                 mt.get('rating'), dp.get('rating'), dy.get('rating'),
-                mid_bad, dy.get('mid_bad_count'),
+                mid_bad, dy.get('mid_bad_count'), reply_rate,
                 source, now))
         with self.connect() as conn:
             conn.executemany(
@@ -429,8 +434,9 @@ class Database:
                 '                        orders, guests, tables, avg_ticket,\n'
                 '                        recharge, recharge_count,\n'
                 '                        rating_meituan, rating_dianping, rating_douyin,\n'
-                '                        mid_bad_count, douyin_mid_bad, source, fetched_at)\n'
-                '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                '                        mid_bad_count, douyin_mid_bad, mid_reply_rate,\n'
+                '                        source, fetched_at)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 payload)
         return len(payload)
 
@@ -489,39 +495,42 @@ class Database:
         """写回平台评分（store_id + platform 主键去重），返回写入行数。
 
         platform 取值：meituan（美团）/ dianping（大众点评）/ douyin（抖音）。
-        mid_bad_count：新中差评数；None 表示本轮没有该数据，保留库中旧值。
+        mid_bad_count：新中差评数；mid_reply_rate：新中差评回复率（百分比数值，如 85.7）。
+        两者为 None 表示本轮没有该数据，保留库中旧值。
         """
         if not items:
             return 0
         with self.connect() as conn:
             conn.executemany(
                 'INSERT INTO store_ratings\n'
-                '                       (store_id, platform, rating, review_count, mid_bad_count, fetched_at, source)\n'
-                '                   VALUES (?, ?, ?, ?, ?, ?, ?)\n'
+                '                       (store_id, platform, rating, review_count, mid_bad_count, mid_reply_rate, fetched_at, source)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)\n'
                 '                   ON CONFLICT(store_id, platform) DO UPDATE SET\n'
                 '                     rating = excluded.rating,\n'
                 '                     review_count = excluded.review_count,\n'
                 '                     mid_bad_count = coalesce(excluded.mid_bad_count, mid_bad_count),\n'
+                '                     mid_reply_rate = coalesce(excluded.mid_reply_rate, mid_reply_rate),\n'
                 '                     fetched_at = excluded.fetched_at,\n'
                 '                     source = excluded.source',
                 [(i['store_id'], i['platform'], i.get('rating'), i.get('review_count'),
-                  i.get('mid_bad_count'), i['fetched_at'],
+                  i.get('mid_bad_count'), i.get('mid_reply_rate'), i['fetched_at'],
                   i.get('source', 'import')) for i in items])
         return len(items)
 
     def ratings_all(self):
         """全部平台评分缓存：store_id -> platform -> {rating, review_count,
-        mid_bad_count, fetched_at, source}；无评分记录的门店不出现在结果里。"""
+        mid_bad_count, mid_reply_rate, fetched_at, source}；无评分记录的门店不出现在结果里。"""
         with self.connect() as conn:
             rows = conn.execute(
                 'SELECT store_id, platform, rating, review_count, mid_bad_count,'
-                ' fetched_at, source'
+                ' mid_reply_rate, fetched_at, source'
                 ' FROM store_ratings').fetchall()
         out = {}
-        for store_id, platform, rating, count, mid_bad, fetched_at, source in rows:
+        for store_id, platform, rating, count, mid_bad, reply_rate, fetched_at, source in rows:
             out.setdefault(store_id, {})[platform] = {
                 'rating': rating, 'review_count': count,
                 'mid_bad_count': mid_bad,
+                'mid_reply_rate': reply_rate,
                 'fetched_at': fetched_at, 'source': source}
         return out
 
