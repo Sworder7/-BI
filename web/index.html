@@ -1117,10 +1117,10 @@
               <th class="sortable" data-key="rating_meituan" title="美团平台门店评分，5 分制；与昨日评分对比：升红降绿">美团评分<span class="arrow" id="arrow-rating_meituan"></span></th>
               <th class="sortable" data-key="rating_dianping" title="大众点评门店评分，5 分制；与昨日评分对比：升红降绿">大众点评评分<span class="arrow" id="arrow-rating_dianping"></span></th>
               <th class="sortable" data-key="mid_bad_count" title="新中差评数：美团+点评合并口径，随评分日报每日自动回填，并随抓取周期存入数据快照">新中差评数<span class="arrow" id="arrow-mid_bad_count"></span></th>
-              <th class="sortable" data-key="mid_reply_rate" title="美团回复率：报表「新中差评回复率」，美团+点评合并口径，随评分日报每日自动回填；低于 100% 显示绿色（未回复完）">美团回复率<span class="arrow" id="arrow-mid_reply_rate"></span></th>
+              <th class="sortable" data-key="mid_reply_rate" title="美团回复率：报表「新中差评回复率」，美团+点评合并口径，随评分日报每日自动回填；新增中差评 0 条时显示横线，低于 100% 显示绿色（未回复完）">美团回复率<span class="arrow" id="arrow-mid_reply_rate"></span></th>
               <th class="sortable" data-key="rating_douyin" title="抖音平台门店评分，5 分制；与昨日评分对比：升红降绿">抖音评分<span class="arrow" id="arrow-rating_douyin"></span></th>
               <th class="sortable" data-key="douyin_mid_bad" title="新增中差评数：抖音来客报表集市，随抖音评分每日自动回填，并随抓取周期存入数据快照">新增中差评数<span class="arrow" id="arrow-douyin_mid_bad"></span></th>
-              <th class="sortable" data-key="douyin_reply_rate" title="抖音回复率：抖音报表「评价回复率」，随抖音评分日报每日自动回填；低于 100% 显示绿色（未回复完）">抖音回复率<span class="arrow" id="arrow-douyin_reply_rate"></span></th>
+              <th class="sortable" data-key="douyin_reply_rate" title="抖音回复率：抖音报表「评价回复率」，随抖音评分日报每日自动回填；新增中差评 0 条时显示横线，低于 100% 显示绿色（未回复完）">抖音回复率<span class="arrow" id="arrow-douyin_reply_rate"></span></th>
               <th class="sortable" data-key="recharge" title="点击按会员储值排序，再次点击切换升序/降序">会员储值<span class="arrow" id="arrow-recharge"></span></th>
               <th class="sortable" data-key="latest_revenue" title="统计所选日期窗口结束日的前一天（Asia/Shanghai 时区）营业额：窗口为今日则展示昨日，窗口为昨日则展示前天；点击排序"><span class="th-label">昨日营业额</span><span class="th-date" id="th-yday-date">--</span><span class="arrow" id="arrow-latest_revenue"></span></th>
               <th class="sortable" data-key="mom" title="基准日与上周同一天对比，如周三对比上周三">环比<span class="th-date" id="th-yday-ref">--</span><span class="arrow" id="arrow-mom"></span></th>
@@ -2910,16 +2910,22 @@
       var dv = dy.mid_bad_count;
       return (dv === null || dv === undefined) ? null : Number(dv);
     }
-    // 回复率：美团/点评合并口径取 meituan 行（缺则回退 dianping），抖音独立取 douyin 行
+    // 回复率：美团/点评合并口径取 meituan 行（缺则回退 dianping），抖音独立取 douyin 行；
+    // 当天新增中差评为 0 时该格显示「--」，排序也按空值处理
     if (key === "mid_reply_rate" || key === "douyin_reply_rate") {
       var r3 = (state.ratings || {})[s.store_id] || {};
       if (key === "mid_reply_rate") {
         var m3 = r3.meituan || {}, d3 = r3.dianping || {};
+        var b3 = (m3.mid_bad_count !== null && m3.mid_bad_count !== undefined)
+          ? m3.mid_bad_count : d3.mid_bad_count;
+        if (b3 === null || b3 === undefined || Number(b3) <= 0) return null;
         var v3 = (m3.mid_reply_rate !== null && m3.mid_reply_rate !== undefined)
           ? m3.mid_reply_rate : d3.mid_reply_rate;
         return (v3 === null || v3 === undefined) ? null : Number(v3);
       }
       var y3 = r3.douyin || {};
+      var b4 = y3.mid_bad_count;
+      if (b4 === null || b4 === undefined || Number(b4) <= 0) return null;
       var w3 = y3.mid_reply_rate;
       return (w3 === null || w3 === undefined) ? null : Number(w3);
     }
@@ -3107,15 +3113,26 @@
 
   /* 回复率列：美团回复率（报表「新中差评回复率」，美团+点评合并口径取 meituan 行，
      缺则回退 dianping）与抖音回复率（抖音报表「评价回复率」）。
-     展示百分比一位小数；未满 100% 时整格字体变绿（达标提醒），满 100% 保持默认色。 */
+     展示百分比一位小数；未满 100% 时整格字体变绿（达标提醒），满 100% 保持默认色。
+     当天「新增中差评数」为 0（无差评可回复）时显示「--」横线占位，不参与配色。 */
   function updateReplyCells() {
-    function fill(selector, platformKey, getRec, title) {
+    function fill(selector, platformKey, getRec, getBad, title) {
       document.querySelectorAll(selector).forEach(function (td) {
         var storeId = td.getAttribute(platformKey);
         var r = (state.ratings || {})[storeId] || {};
         var rec = getRec(r) || {};
         var v = rec.mid_reply_rate;
+        var bad = getBad(r);
         td.classList.remove("reply-low", "muted");
+        // 无新增中差评（0 条或未知）→ 横线占位：没有可回复的评价，回复率不适用
+        if (bad === null || bad === undefined || Number(bad) <= 0) {
+          td.textContent = "--";
+          td.title = (bad === null || bad === undefined)
+            ? title + "（暂无数据）"
+            : title + "（当天新增中差评 0 条，无需回复）";
+          td.classList.add("muted");
+          return;
+        }
         if (v === null || v === undefined) {
           td.textContent = "--";
           td.title = title + "（暂无数据）";
@@ -3126,9 +3143,9 @@
         td.textContent = num.toFixed(1) + "%";
         if (num < 100) {
           td.classList.add("reply-low");
-          td.title = title + " · 未回复完（低于 100%） · 更新 " + (rec.fetched_at || "--");
+          td.title = title + " · 新增中差评 " + bad + " 条 · 未回复完（低于 100%） · 更新 " + (rec.fetched_at || "--");
         } else {
-          td.title = title + " · 已全部回复 · 更新 " + (rec.fetched_at || "--");
+          td.title = title + " · 新增中差评 " + bad + " 条 · 已全部回复 · 更新 " + (rec.fetched_at || "--");
         }
       });
     }
@@ -3137,9 +3154,15 @@
         var mt = r.meituan || {}, dp = r.dianping || {};
         return (mt.mid_reply_rate !== null && mt.mid_reply_rate !== undefined) ? mt : dp;
       },
+      function (r) {
+        var mt = r.meituan || {}, dp = r.dianping || {};
+        if (mt.mid_bad_count !== null && mt.mid_bad_count !== undefined) return mt.mid_bad_count;
+        return dp.mid_bad_count;
+      },
       "美团回复率（新中差评回复率 · 美团+点评合并口径）");
     fill("td[data-douyin-reply-store]", "data-douyin-reply-store",
       function (r) { return r.douyin || {}; },
+      function (r) { return (r.douyin || {}).mid_bad_count; },
       "抖音回复率（评价回复率）");
   }
 
