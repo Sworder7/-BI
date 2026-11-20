@@ -278,6 +278,41 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
             row['rev_target'] = (float(t['target'])
                                  if t and t.get('target') else None)
             row['rev_target_pct'] = t.get('completion') if t else None
+            # 当日完成率：各店最新营业日累计营收 ÷ 该日计划值（快照由
+            # 抓取后 refresh_target_completions 重算持久化，此处只读）
+            row['rev_day_pct'] = (t.get('day_completion') if t else None)
+            row['rev_day_target'] = None
+            row['rev_day_date'] = row.get('latest_date')
+            if t and row.get('latest_date'):
+                try:
+                    day_map = json.loads(t.get('day_targets') or '{}')
+                except (TypeError, ValueError):
+                    day_map = {}
+                day = date.fromisoformat(row['latest_date']).day
+                val = day_map.get(str(day))
+                if val and float(val) > 0:
+                    row['rev_day_target'] = float(val)
+            # 应完成占比：1日至今日累计日目标 ÷ 月目标（随当天日期实时计算，
+            # 日期变化自动更新），供「营收完成率」颜色判断使用
+            row['rev_expected_pct'] = None
+            row['rev_expected_amount'] = None
+            if t and t.get('target') and t.get('day_targets'):
+                try:
+                    day_map = json.loads(t['day_targets'] or '{}')
+                except (TypeError, ValueError):
+                    day_map = {}
+                expected = 0.0
+                for d in range(1, date.today().day + 1):
+                    v = day_map.get(str(d))
+                    if v:
+                        try:
+                            expected += float(v)
+                        except (TypeError, ValueError):
+                            pass
+                target_v = float(t['target'])
+                if expected > 0 and target_v > 0:
+                    row['rev_expected_amount'] = round(expected, 2)
+                    row['rev_expected_pct'] = round(expected / target_v, 4)
 
     @app.get('/api/channels')
     def api_channels():

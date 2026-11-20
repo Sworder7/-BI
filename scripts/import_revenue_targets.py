@@ -44,6 +44,15 @@ def main() -> int:
         name = ws.cell_value(r, 1)
         month = ws.cell_value(r, 2)
         target = ws.cell_value(r, 3)
+        # 第 5 列起为「1日~31日」逐日计划值（列 4~34），供「当日完成率」使用
+        day_targets = {}
+        for c in range(4, min(ws.ncols, 35)):
+            try:
+                v = float(ws.cell_value(r, c) or 0)
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                day_targets[str(c - 3)] = round(v, 2)
         name = str(name).strip() if name else ''
         if not name:
             continue
@@ -56,11 +65,11 @@ def main() -> int:
         except (TypeError, ValueError):
             print(f'目标值非法，跳过：{name} → {target!r}')
             continue
-        entries.append((name, month, target))
+        entries.append((name, month, target, day_targets))
     if not entries:
-        print('没有读到任何目标数据（应从第 3 行起含「门店名称/月份/月计划值」）')
+        print('没有读到任何目标数据（应从第 3 行起含「门店名称/月份/月计划值/1日~31日」）')
         return 1
-    months = sorted({m for _, m, _ in entries})
+    months = sorted({m for _, m, _, _ in entries})
     print(f'读到 {len(entries)} 行目标，月份：{months}')
 
     db = Database(app_root() / 'data' / 'monitor.db')
@@ -86,7 +95,7 @@ def main() -> int:
         return None, ''
 
     matched, unmatched = 0, []
-    for name, month, target in entries:
+    for name, month, target, day_targets in entries:
         alias = ALIASES.get(name)
         if alias:
             store_id = name_to_id.get(alias) or name_to_id.get(name)
@@ -97,7 +106,7 @@ def main() -> int:
         if not store_id:
             store_id, note = fuzzy_match(name)
         if store_id:
-            db.set_revenue_target(store_id, target)
+            db.set_revenue_target(store_id, target, day_targets)
             matched += 1
             if note != '名称精确匹配':
                 print(f'近似匹配：{name} → {note}')
