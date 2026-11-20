@@ -1008,6 +1008,7 @@
       <label>统计日期</label>
       <div class="seg" id="range-presets">
         <button type="button" data-preset="today" class="active">今日</button>
+        <button type="button" data-preset="yesterday">昨日</button>
         <button type="button" data-preset="7">近 7 天</button>
         <button type="button" data-preset="30">近 30 天</button>
         <button type="button" data-preset="90">近 90 天</button>
@@ -3514,7 +3515,11 @@
         var t = new Date();
         var e = isoDate(t);
         var s = e;
-        if (preset !== "today") {
+        if (preset === "yesterday") {
+          // 昨日单日
+          e = isoDate(addDays(t, -1));
+          s = e;
+        } else if (preset !== "today") {
           s = isoDate(addDays(t, -(parseInt(preset, 10) - 1)));
         }
         state.start = s; state.end = e;
@@ -3525,7 +3530,7 @@
       });
     });
 
-    // 支持 ?preset=7|30|90 深链，便于分享固定视图与截图核对
+    // 支持 ?preset=yesterday|7|30|90 深链，便于分享固定视图与截图核对
     try {
       var want = new URLSearchParams(window.location.search).get("preset");
       if (want) {
