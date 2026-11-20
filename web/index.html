@@ -496,32 +496,32 @@
 
   /* 紧凑排版：18 列在 1920 屏宽（卡片 1392px）内完整展示，不出横向滚动 */
   #store-table { font-size: 12.5px; }
-  #store-table thead th { padding: 7px 7px; font-size: 11.5px; letter-spacing: .1px; }
+  #store-table thead th { padding: 7px 5px; font-size: 11.5px; letter-spacing: .1px; }
   #store-table thead th .arrow { font-size: 7px; margin: 0; }
   /* 列头第二行的日期标注（昨日营业额 / 环比基准日），不额外占列宽 */
   #store-table thead th .th-date {
     display: block; font-size: 9.5px; font-weight: 500; line-height: 1.4;
     color: var(--text-3); letter-spacing: 0;
   }
-  #store-table tbody td { padding: 5px 7px; }
-  /* 带涨跌箭头的列：右侧预留箭头位（单元格 7px 内边距 + 22px 箭头位 = 29px），
-     表头/合计行同步留 29px，保证数字与字段名严格共用同一条右对齐线 */
+  #store-table tbody td { padding: 5px 5px; }
+  /* 带涨跌箭头的列：右侧预留箭头位（单元格 5px 内边距 + 22px 箭头位 = 27px），
+     表头/合计行同步留 27px，保证数字与字段名严格共用同一条右对齐线 */
   #store-table thead th[data-key="rating_meituan"],
   #store-table thead th[data-key="rating_dianping"],
   #store-table thead th[data-key="rating_douyin"],
   #store-table thead th[data-key="mid_bad_count"],
-  #store-table thead th[data-key="douyin_mid_bad"] { padding-right: 29px; }
+  #store-table thead th[data-key="douyin_mid_bad"] { padding-right: 27px; }
   /* 合计行同样预留：与上方同列数字保持同一右对齐线
      （tfoot 首列 colspan=3，故带箭头的 5 列落在第 6/7/8/10/11 个单元格） */
   #store-table tfoot td:nth-child(6),
   #store-table tfoot td:nth-child(7),
   #store-table tfoot td:nth-child(8),
   #store-table tfoot td:nth-child(10),
-  #store-table tfoot td:nth-child(11) { padding-right: 29px; }
+  #store-table tfoot td:nth-child(11) { padding-right: 27px; }
   #store-table thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   #store-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56, 225, 255, .55); }
-  #store-table tfoot td { padding: 8px 7px; }
-  #store-table td.store-name { max-width: 170px; }
+  #store-table tfoot td { padding: 8px 5px; }
+  #store-table td.store-name { max-width: 178px; }
   #store-table .rank-badge { width: 19px; height: 19px; font-size: 11px; border-radius: 5px; }
   #store-table td .tag { font-size: 11px; padding: 0 5px; }
 
