@@ -524,16 +524,20 @@ class PzcateringCrawler:
         token = opened.get('Token')
         if not token:
             raise CrawlerError('充值报表 OpenReport 未返回 Token')
+        log.info('会员充值 %s：报表已打开，提交渲染参数', biz_date)
         try:
             self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
             self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
                           timeout=max(self.cfg.timeout, 90))
             # 全品牌 80 门店合并大表渲染时长波动极大（服务端负载时段相关，
             # 实测 1 秒～10 分钟以上），轮询上限 10 分钟
-            for _ in range(300):
+            for i in range(300):
                 time.sleep(2.0)
                 status = self._ar_post('GetStatus', {'token': token})
                 load_state = status.get('LoadState')
+                if i in (0, 4, 14, 29, 59, 149, 299):
+                    log.info('会员充值 %s 渲染中：%ds LoadState=%s Pages=%s',
+                             biz_date, (i + 1) * 2, load_state, status.get('AvailablePages'))
                 if load_state == 2 and not status.get('AvailablePages'):
                     return {}
                 if load_state == 5:
@@ -550,6 +554,7 @@ class PzcateringCrawler:
             resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
             resp.raise_for_status()
             by_name = self._parse_recharge(resp.content)
+            log.info('会员充值 %s：渲染完成，解析到 %d 家门店', biz_date, len(by_name))
             return {s.store_id: by_name[s.store_name] for s in stores if s.store_name in by_name}
         finally:
             self._ar_release(token)
