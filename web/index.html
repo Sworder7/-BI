@@ -1050,7 +1050,7 @@
       </div>
       <div class="cluster-group btn-group">
         <button class="btn primary" id="btn-crawl" type="button">立即抓取</button>
-        <button class="btn" id="btn-report" type="button" title="生成门店营收/储值 TOP10 快报图，保存到桌面「日报」并自动发送微信群">生成日报</button>
+        <button class="btn" id="btn-report" type="button" title="任意设备点此按钮：本机立即重新抓取→生成门店快报图（保存到桌面「日报」）→自动发送微信群">生成日报</button>
         <button class="btn" id="btn-refresh" type="button">刷新数据</button>
         <button class="btn danger" id="btn-shutdown" type="button">关闭服务</button>
       </div>
@@ -3794,7 +3794,7 @@
     var btn = this;
     if (btn.disabled) return;
     btn.disabled = true;
-    btn.textContent = "生成中…";
+    btn.textContent = "抓取生成中…";
     fetch("api/report/daily", { method: "POST" })
       .then(function (resp) { return resp.json(); })
       .then(function (data) {
@@ -3804,8 +3804,8 @@
           window.alert("日报失败：" + (data.message || "未知错误"));
           return;
         }
-        btn.textContent = "发送中…";
-        // 微信发送为后台异步：轮询状态直到给出结论
+        btn.textContent = "抓取生成中…";
+        // 后台全流程：立即抓取→渲染日报→微信发送；轮询状态直到给出结论（抓取约 1 分钟，放宽到 6 分钟）
         var tries = 0;
         var timer = setInterval(function () {
           tries += 1;
@@ -3818,11 +3818,11 @@
               setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
               window.alert((ok ? "✅ " : "⚠️ ") + (rep.message || data.message));
               loadAll();
-            } else if (tries > 30) {  // 兜底：约 60 秒仍在进行则提示手动查看
+            } else if (tries > 180) {  // 兜底：约 6 分钟仍在进行则提示手动查看
               clearInterval(timer);
-              btn.textContent = "发送超时";
+              btn.textContent = "处理超时";
               setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
-              window.alert("微信发送超过 60 秒未返回，请查看服务日志确认结果。图片路径：" + data.path);
+              window.alert("抓取+生成+发送超过 6 分钟未返回，请查看服务日志确认结果。");
             }
           }).catch(function () { clearInterval(timer); });
         }, 2000);

@@ -14,7 +14,7 @@
 - GET  /api/weather     门店城市实时天气（缓存，与抓取周期同频）
 - GET  /api/ratings     平台评分（美团/大众点评/抖音，来自导入或商家后台）
 - POST /api/crawl       手动触发一次抓取
-- POST /api/report/daily 生成门店快报日报图（保存到桌面「日报」），可自动发微信群
+- POST /api/report/daily 立即抓取→生成门店快报日报图（保存到桌面「日报」）→可自动发微信群
 - POST /api/shutdown    关闭服务（停调度并退出进程，供页面「关闭服务」按钮调用）
 
 > 本文件由 PyInstaller exe 反编译恢复，并对照运行中服务校准。
@@ -453,9 +453,8 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
     @app.post('/api/report/daily')
     def api_report_daily():
-        denied = _require_admin()
-        if denied:
-            return denied
+        # 任意已登录设备均可触发（/api/* 守卫保证已登录；trust_ips 免登录也放行）：
+        # 生成与微信发送始终在 BI 服务所在的本机执行，远端设备只负责点按钮
         from server.daily_report import generate_daily_report
         with _report_lock:
             if _report_state['running']:
@@ -463,21 +462,54 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                                message='上一份日报还在处理中，请稍候再试')
             _report_state.update(running=True, ok=None, message='',
                                  finished_at=None)
-        try:
-            out = generate_daily_report(db, cfg.report.save_dir)
-        except Exception as exc:
-            log.error('日报生成失败：%s', exc)
-            with _report_lock:
-                _report_state.update(running=False, ok=False,
-                                     message=f'日报生成失败：{exc}',
-                                     finished_at=utc_now_str())
-            return jsonify(ok=False, message=f'日报生成失败：{exc}',
-                           path='')
-        group = (cfg.report.wechat_group or '').strip()
 
-        def _send_job():
-            """子进程执行微信发送：pywinauto/UIA 在主进程内退出时可能段错误，
-            隔离到独立进程后即使崩溃也不影响 BI 服务本体。"""
+        def _run_crawl_now():
+            """生成日报前立即重新抓取，保证用最新数据渲染。
+            与手动抓取共用 _crawl_lock/_crawl_state；已有抓取在跑则等它结束后补一次。"""
+            deadline = time.time() + 300
+            while True:
+                with _crawl_lock:
+                    if not _crawl_state['running']:
+                        _crawl_state.update(running=True,
+                                            started_at=utc_now_str(),
+                                            finished_at=None, ok=None,
+                                            message='')
+                        break
+                if time.time() > deadline:
+                    return '已有抓取运行超时未结束，日报改用现有数据'
+                time.sleep(2)
+            try:
+                result = run_fetch_cycle(cfg, db, weather, ratings,
+                                         trigger='日报')
+                message = (f"抓取完成，共 {result['records']} 条记录，"
+                           f"触发告警 {result['alerts']} 条")
+                with _crawl_lock:
+                    _crawl_state.update(running=False,
+                                        finished_at=utc_now_str(),
+                                        ok=True, message=message)
+                if (cfg.site.mode or '').lower() == 'mock':
+                    write_demo_data(db, cfg.display.period_days)
+                return message
+            except Exception as exc:
+                with _crawl_lock:
+                    _crawl_state.update(running=False,
+                                        finished_at=utc_now_str(),
+                                        ok=False, message=str(exc))
+                return f'抓取失败：{exc}（日报改用现有数据）'
+
+        def _report_job():
+            """全流程后台执行：立即抓取 → 渲染日报 → 微信发送。"""
+            crawl_msg = _run_crawl_now()
+            try:
+                out = generate_daily_report(db, cfg.report.save_dir)
+            except Exception as exc:
+                log.error('日报生成失败：%s', exc)
+                with _report_lock:
+                    _report_state.update(running=False, ok=False,
+                                         message=f'日报生成失败：{exc}',
+                                         finished_at=utc_now_str())
+                return
+            group = (cfg.report.wechat_group or '').strip()
             send_result = None
             if group and cfg.report.auto_send:
                 import subprocess
@@ -506,17 +538,18 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                                'message': '未配置 [report] wechat_group，跳过微信发送'
                                           '（可手动转发图片）'}
             with _report_lock:
-                _report_state.update(running=False, ok=send_result['ok'],
-                                     message=send_result['message'],
+                _report_state.update(running=False,
+                                     ok=send_result['ok'] if send_result else None,
+                                     message=f'{crawl_msg}；'
+                                             f'{send_result["message"] if send_result else ""}'
+                                             f'（图片：{out.name}）',
                                      finished_at=utc_now_str())
 
-        threading.Thread(target=_send_job, daemon=True,
-                         name='report-send').start()
-        if group and cfg.report.auto_send:
-            message = f'日报已生成：{out.name}，微信发送进行中（结果见日志）'
-        else:
-            message = f'日报已生成：{out.name}（未配置微信群，跳过发送）'
-        return jsonify(ok=True, path=str(out), message=message,
+        threading.Thread(target=_report_job, daemon=True,
+                         name='report-daily').start()
+        return jsonify(ok=True, path='',
+                       message='已触发：立即抓取最新数据 → 生成日报 → 微信发送'
+                               '（全程约 1~3 分钟，结果见后续提示）',
                        **{'async': True})
 
     @app.post('/api/shutdown')
