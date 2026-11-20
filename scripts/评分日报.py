@@ -137,7 +137,7 @@ SCHEMA = [
     '''CREATE TABLE IF NOT EXISTS rating_daily_scores (
          biz_date TEXT NOT NULL, store_id TEXT NOT NULL, store_name TEXT, city TEXT,
          platform TEXT NOT NULL, rating REAL NOT NULL, review_count INTEGER DEFAULT 0,
-         updated_at TEXT NOT NULL, source TEXT NOT NULL,
+         mid_bad_count INTEGER, updated_at TEXT NOT NULL, source TEXT NOT NULL,
          PRIMARY KEY (biz_date, store_id, platform))''',
     '''CREATE TABLE IF NOT EXISTS rating_daily_archives (
          biz_date TEXT PRIMARY KEY, as_of TEXT NOT NULL, report_name TEXT NOT NULL,
@@ -159,6 +159,13 @@ def db(cfg):
     con = sqlite3.connect(cfg['db_path'], timeout=30)
     for sql in SCHEMA:
         con.execute(sql)
+    # 旧库迁移：rating_daily_scores 增加新中差评数列（报表 2026-11 起提供）
+    cols = {r[1] for r in con.execute('PRAGMA table_info(rating_daily_scores)')}
+    if 'mid_bad_count' not in cols:
+        con.execute('ALTER TABLE rating_daily_scores ADD COLUMN mid_bad_count INTEGER')
+    sr_cols = {r[1] for r in con.execute('PRAGMA table_info(store_ratings)')}
+    if 'mid_bad_count' not in sr_cols:
+        con.execute('ALTER TABLE store_ratings ADD COLUMN mid_bad_count INTEGER')
     con.commit()
     return con
 
@@ -668,10 +675,22 @@ def archive_file(cfg, biz_date, path):
     return dst
 
 
+def parse_count(v):
+    """中差评数解析：'0.0'/'51.0'/整数 -> int；空/非法返回 None。"""
+    if v is None or str(v).strip() in ('', '--', '-'):
+        return None
+    try:
+        return int(float(str(v).strip()))
+    except ValueError:
+        return None
+
+
 def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
     hdr, rows, col = val['hdr'], val['rows'], val['col']
     name_map = build_name_map(con)
     now = fmt(local_now(cfg))
+    # 报表的「新中差评数」为门店级合并口径（美团+点评），随评分一同入库
+    mid_col = col.get('新中差评数')
     daily, live, stores = [], [], {}
     for r in rows:
         poi = r.get(col['门店名称']) or ''
@@ -679,16 +698,20 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
         if not m:
             continue
         sid, sname, city = m
+        mid_bad = parse_count(r.get(mid_col)) if mid_col else None
         rec = stores.setdefault(sid, {'store_id': sid, 'store_name': sname,
                                       'city': city, 'meituan': None,
-                                      'dianping': None, 'updated_at': now})
+                                      'dianping': None, 'mid_bad': None,
+                                      'updated_at': now})
+        if mid_bad is not None:
+            rec['mid_bad'] = mid_bad
         for platform, label in (('meituan', '美团星级'), ('dianping', '点评星级')):
             rating = parse_rating(r.get(col[label]), cfg)
             if rating is None:
                 continue
             daily.append((biz_date, sid, sname, city, platform, rating, 0,
-                          now, 'rating_daily'))
-            live.append((sid, platform, rating, 0, now, 'import'))
+                          mid_bad, now, 'rating_daily'))
+            live.append((sid, platform, rating, 0, mid_bad, now, 'import'))
             rec[platform] = rating
     if not daily:
         raise RuntimeError('没有可写入的评分记录（门店匹配失败或评分字段全为空）')
@@ -698,13 +721,15 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
         con.execute('DELETE FROM rating_daily_scores WHERE biz_date=?', (biz_date,))
         con.executemany(
             'INSERT INTO rating_daily_scores '
-            '(biz_date,store_id,store_name,city,platform,rating,review_count,updated_at,source) '
-            'VALUES (?,?,?,?,?,?,?,?,?)', daily)
+            '(biz_date,store_id,store_name,city,platform,rating,review_count,'
+            'mid_bad_count,updated_at,source) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?)', daily)
         con.executemany(
             'INSERT INTO store_ratings '
-            '(store_id,platform,rating,review_count,fetched_at,source) '
-            'VALUES (?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
+            '(store_id,platform,rating,review_count,mid_bad_count,fetched_at,source) '
+            'VALUES (?,?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
             'rating=excluded.rating, review_count=excluded.review_count, '
+            'mid_bad_count=coalesce(excluded.mid_bad_count, mid_bad_count), '
             'fetched_at=excluded.fetched_at, source=excluded.source', live)
         con.execute(
             'INSERT INTO rating_daily_archives '
@@ -807,14 +832,17 @@ def rebuild_from_archive(cfg, con, biz_date):
         return write_json(cfg, con, biz_date, 'no_data',
                           error='该业务日期尚无存档')
     cur = con.execute(
-        'SELECT store_id,store_name,city,platform,rating,updated_at '
+        'SELECT store_id,store_name,city,platform,rating,mid_bad_count,updated_at '
         'FROM rating_daily_scores WHERE biz_date=?', (biz_date,))
     stores = {}
-    for sid, name, city, platform, rating, at in cur.fetchall():
+    for sid, name, city, platform, rating, mid_bad, at in cur.fetchall():
         rec = stores.setdefault(sid, {'store_id': sid, 'store_name': name,
                                       'city': city or '', 'meituan': None,
-                                      'dianping': None, 'updated_at': at})
+                                      'dianping': None, 'mid_bad': None,
+                                      'updated_at': at})
         rec[platform] = rating
+        if mid_bad is not None:
+            rec['mid_bad'] = mid_bad
     score_count = con.execute(
         'SELECT COUNT(*) FROM rating_daily_scores WHERE biz_date=?',
         (biz_date,)).fetchone()[0]

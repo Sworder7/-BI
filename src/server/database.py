@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA = "\nCREATE TABLE IF NOT EXISTS stores (\n    store_id   TEXT PRIMARY KEY,\n    store_name TEXT NOT NULL,\n    city       TEXT DEFAULT '',\n    biz_type   TEXT DEFAULT '',\n    first_seen TEXT DEFAULT '',\n    last_seen  TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS revenue_records (\n    id              INTEGER PRIMARY KEY AUTOINCREMENT,\n    store_id        TEXT NOT NULL,\n    biz_date        TEXT NOT NULL,\n    revenue         REAL NOT NULL DEFAULT 0,\n    orders          INTEGER NOT NULL DEFAULT 0,\n    avg_ticket      REAL NOT NULL DEFAULT 0,\n    revenue_gross   REAL NOT NULL DEFAULT 0,\n    dish_revenue    REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    tables          INTEGER NOT NULL DEFAULT 0,\n    guests          INTEGER NOT NULL DEFAULT 0,\n    open_rate       REAL,\n    seat_rate       REAL,\n    recharge        REAL NOT NULL DEFAULT 0,\n    recharge_count  INTEGER NOT NULL DEFAULT 0,\n    metrics_json    TEXT NOT NULL DEFAULT '{}',\n    fetched_at      TEXT NOT NULL,\n    source          TEXT NOT NULL DEFAULT '',\n    UNIQUE (store_id, biz_date)\n);\nCREATE INDEX IF NOT EXISTS idx_records_date ON revenue_records(biz_date);\nCREATE TABLE IF NOT EXISTS fetch_logs (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    started_at  TEXT,\n    finished_at TEXT,\n    status      TEXT,\n    mode        TEXT,\n    records     INTEGER DEFAULT 0,\n    message     TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS alerts (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    created_at  TEXT NOT NULL,\n    level       TEXT NOT NULL,\n    rule        TEXT NOT NULL,\n    store_id    TEXT,\n    store_name  TEXT DEFAULT '',\n    biz_date    TEXT,\n    message     TEXT NOT NULL,\n    value       REAL,\n    UNIQUE (store_id, rule, biz_date)\n);\nCREATE TABLE IF NOT EXISTS intraday_snapshots (\n    biz_date    TEXT NOT NULL,\n    ts          TEXT NOT NULL,\n    store_id    TEXT NOT NULL DEFAULT 'all',\n    revenue     REAL NOT NULL DEFAULT 0,\n    orders      INTEGER NOT NULL DEFAULT 0,\n    store_count INTEGER NOT NULL DEFAULT 0,\n    source      TEXT NOT NULL DEFAULT 'page',\n    PRIMARY KEY (biz_date, ts, store_id)\n);\nCREATE INDEX IF NOT EXISTS idx_snapshot_date ON intraday_snapshots(biz_date, store_id);\n\nCREATE TABLE IF NOT EXISTS crawl_snapshots (\n    id             INTEGER PRIMARY KEY AUTOINCREMENT,\n    batch_ts       TEXT NOT NULL,\n    biz_date       TEXT NOT NULL,\n    store_id       TEXT NOT NULL,\n    store_name     TEXT NOT NULL DEFAULT '',\n    biz_type       TEXT NOT NULL DEFAULT '',\n    revenue        REAL NOT NULL DEFAULT 0,\n    revenue_gross  REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    orders         INTEGER NOT NULL DEFAULT 0,\n    guests         INTEGER NOT NULL DEFAULT 0,\n    tables         INTEGER NOT NULL DEFAULT 0,\n    avg_ticket     REAL NOT NULL DEFAULT 0,\n    recharge       REAL NOT NULL DEFAULT 0,\n    recharge_count INTEGER NOT NULL DEFAULT 0,\n    source         TEXT NOT NULL DEFAULT 'crawl',\n    fetched_at     TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_date ON crawl_snapshots(biz_date, store_id, id);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_batch ON crawl_snapshots(batch_ts);\n\nCREATE TABLE IF NOT EXISTS city_weather (\n    city        TEXT PRIMARY KEY,\n    cond        TEXT NOT NULL DEFAULT '',\n    temp_c      TEXT NOT NULL DEFAULT '',\n    fetched_at  TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS store_ratings (\n    store_id     TEXT NOT NULL,\n    platform     TEXT NOT NULL,\n    rating       REAL,\n    review_count INTEGER,\n    fetched_at   TEXT NOT NULL,\n    source       TEXT NOT NULL DEFAULT 'import',\n    PRIMARY KEY (store_id, platform)\n);\n"
+SCHEMA = "\nCREATE TABLE IF NOT EXISTS stores (\n    store_id   TEXT PRIMARY KEY,\n    store_name TEXT NOT NULL,\n    city       TEXT DEFAULT '',\n    biz_type   TEXT DEFAULT '',\n    first_seen TEXT DEFAULT '',\n    last_seen  TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS revenue_records (\n    id              INTEGER PRIMARY KEY AUTOINCREMENT,\n    store_id        TEXT NOT NULL,\n    biz_date        TEXT NOT NULL,\n    revenue         REAL NOT NULL DEFAULT 0,\n    orders          INTEGER NOT NULL DEFAULT 0,\n    avg_ticket      REAL NOT NULL DEFAULT 0,\n    revenue_gross   REAL NOT NULL DEFAULT 0,\n    dish_revenue    REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    tables          INTEGER NOT NULL DEFAULT 0,\n    guests          INTEGER NOT NULL DEFAULT 0,\n    open_rate       REAL,\n    seat_rate       REAL,\n    recharge        REAL NOT NULL DEFAULT 0,\n    recharge_count  INTEGER NOT NULL DEFAULT 0,\n    metrics_json    TEXT NOT NULL DEFAULT '{}',\n    fetched_at      TEXT NOT NULL,\n    source          TEXT NOT NULL DEFAULT '',\n    UNIQUE (store_id, biz_date)\n);\nCREATE INDEX IF NOT EXISTS idx_records_date ON revenue_records(biz_date);\nCREATE TABLE IF NOT EXISTS fetch_logs (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    started_at  TEXT,\n    finished_at TEXT,\n    status      TEXT,\n    mode        TEXT,\n    records     INTEGER DEFAULT 0,\n    message     TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS alerts (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    created_at  TEXT NOT NULL,\n    level       TEXT NOT NULL,\n    rule        TEXT NOT NULL,\n    store_id    TEXT,\n    store_name  TEXT DEFAULT '',\n    biz_date    TEXT,\n    message     TEXT NOT NULL,\n    value       REAL,\n    UNIQUE (store_id, rule, biz_date)\n);\nCREATE TABLE IF NOT EXISTS intraday_snapshots (\n    biz_date    TEXT NOT NULL,\n    ts          TEXT NOT NULL,\n    store_id    TEXT NOT NULL DEFAULT 'all',\n    revenue     REAL NOT NULL DEFAULT 0,\n    orders      INTEGER NOT NULL DEFAULT 0,\n    store_count INTEGER NOT NULL DEFAULT 0,\n    source      TEXT NOT NULL DEFAULT 'page',\n    PRIMARY KEY (biz_date, ts, store_id)\n);\nCREATE INDEX IF NOT EXISTS idx_snapshot_date ON intraday_snapshots(biz_date, store_id);\n\nCREATE TABLE IF NOT EXISTS crawl_snapshots (\n    id             INTEGER PRIMARY KEY AUTOINCREMENT,\n    batch_ts       TEXT NOT NULL,\n    biz_date       TEXT NOT NULL,\n    store_id       TEXT NOT NULL,\n    store_name     TEXT NOT NULL DEFAULT '',\n    biz_type       TEXT NOT NULL DEFAULT '',\n    revenue        REAL NOT NULL DEFAULT 0,\n    revenue_gross  REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    orders         INTEGER NOT NULL DEFAULT 0,\n    guests         INTEGER NOT NULL DEFAULT 0,\n    tables         INTEGER NOT NULL DEFAULT 0,\n    avg_ticket     REAL NOT NULL DEFAULT 0,\n    recharge       REAL NOT NULL DEFAULT 0,\n    recharge_count INTEGER NOT NULL DEFAULT 0,\n    rating_meituan  REAL,\n    rating_dianping REAL,\n    rating_douyin   REAL,\n    mid_bad_count   INTEGER,\n    douyin_mid_bad  INTEGER,\n    source         TEXT NOT NULL DEFAULT 'crawl',\n    fetched_at     TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_date ON crawl_snapshots(biz_date, store_id, id);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_batch ON crawl_snapshots(batch_ts);\n\nCREATE TABLE IF NOT EXISTS city_weather (\n    city        TEXT PRIMARY KEY,\n    cond        TEXT NOT NULL DEFAULT '',\n    temp_c      TEXT NOT NULL DEFAULT '',\n    fetched_at  TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS store_ratings (\n    store_id      TEXT NOT NULL,\n    platform      TEXT NOT NULL,\n    rating        REAL,\n    review_count  INTEGER,\n    mid_bad_count INTEGER,\n    fetched_at    TEXT NOT NULL,\n    source        TEXT NOT NULL DEFAULT 'import',\n    PRIMARY KEY (store_id, platform)\n);\n"
 
 MIGRATIONS = {
     'stores': {
@@ -22,6 +22,16 @@ MIGRATIONS = {
     },
     'intraday_snapshots': {
         'source': "TEXT NOT NULL DEFAULT 'page'",
+    },
+    'store_ratings': {
+        'mid_bad_count': 'INTEGER',
+    },
+    'crawl_snapshots': {
+        'rating_meituan': 'REAL',
+        'rating_dianping': 'REAL',
+        'rating_douyin': 'REAL',
+        'mid_bad_count': 'INTEGER',
+        'douyin_mid_bad': 'INTEGER',
     },
     'revenue_records': {
         'revenue_gross': 'REAL NOT NULL DEFAULT 0',
@@ -380,8 +390,22 @@ class Database:
             return 0
         stamp = batch_ts or datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         now = utc_now_str()
+        # 快照同时固化抓取那一刻的平台评分与中差评数（美团/点评合并口径
+        # mid_bad_count；抖音独立 douyin_mid_bad），随 30 分钟抓取一起存档
+        ratings_map = {}
+        try:
+            ratings_map = self.ratings_all()
+        except Exception:
+            pass
         payload = []
         for r in rows:
+            rt = ratings_map.get(r.store_id) or {}
+            mt = rt.get('meituan') or {}
+            dp = rt.get('dianping') or {}
+            dy = rt.get('douyin') or {}
+            mid_bad = mt.get('mid_bad_count')
+            if mid_bad is None:
+                mid_bad = dp.get('mid_bad_count')
             payload.append((
                 stamp, r.biz_date, r.store_id,
                 r.store_name or '', getattr(r, 'biz_type', '') or '',
@@ -394,6 +418,8 @@ class Database:
                 round(r.avg_ticket or 0, 2),
                 round(getattr(r, 'recharge', 0) or 0, 2),
                 int(getattr(r, 'recharge_count', 0) or 0),
+                mt.get('rating'), dp.get('rating'), dy.get('rating'),
+                mid_bad, dy.get('mid_bad_count'),
                 source, now))
         with self.connect() as conn:
             conn.executemany(
@@ -401,8 +427,10 @@ class Database:
                 '                       (batch_ts, biz_date, store_id, store_name, biz_type,\n'
                 '                        revenue, revenue_gross, discount_amount,\n'
                 '                        orders, guests, tables, avg_ticket,\n'
-                '                        recharge, recharge_count, source, fetched_at)\n'
-                '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                '                        recharge, recharge_count,\n'
+                '                        rating_meituan, rating_dianping, rating_douyin,\n'
+                '                        mid_bad_count, douyin_mid_bad, source, fetched_at)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 payload)
         return len(payload)
 
@@ -461,34 +489,39 @@ class Database:
         """写回平台评分（store_id + platform 主键去重），返回写入行数。
 
         platform 取值：meituan（美团）/ dianping（大众点评）/ douyin（抖音）。
+        mid_bad_count：新中差评数；None 表示本轮没有该数据，保留库中旧值。
         """
         if not items:
             return 0
         with self.connect() as conn:
             conn.executemany(
                 'INSERT INTO store_ratings\n'
-                '                       (store_id, platform, rating, review_count, fetched_at, source)\n'
-                '                   VALUES (?, ?, ?, ?, ?, ?)\n'
+                '                       (store_id, platform, rating, review_count, mid_bad_count, fetched_at, source)\n'
+                '                   VALUES (?, ?, ?, ?, ?, ?, ?)\n'
                 '                   ON CONFLICT(store_id, platform) DO UPDATE SET\n'
                 '                     rating = excluded.rating,\n'
                 '                     review_count = excluded.review_count,\n'
+                '                     mid_bad_count = coalesce(excluded.mid_bad_count, mid_bad_count),\n'
                 '                     fetched_at = excluded.fetched_at,\n'
                 '                     source = excluded.source',
                 [(i['store_id'], i['platform'], i.get('rating'), i.get('review_count'),
-                  i['fetched_at'], i.get('source', 'import')) for i in items])
+                  i.get('mid_bad_count'), i['fetched_at'],
+                  i.get('source', 'import')) for i in items])
         return len(items)
 
     def ratings_all(self):
         """全部平台评分缓存：store_id -> platform -> {rating, review_count,
-        fetched_at, source}；无评分记录的门店不出现在结果里。"""
+        mid_bad_count, fetched_at, source}；无评分记录的门店不出现在结果里。"""
         with self.connect() as conn:
             rows = conn.execute(
-                'SELECT store_id, platform, rating, review_count, fetched_at, source'
+                'SELECT store_id, platform, rating, review_count, mid_bad_count,'
+                ' fetched_at, source'
                 ' FROM store_ratings').fetchall()
         out = {}
-        for store_id, platform, rating, count, fetched_at, source in rows:
+        for store_id, platform, rating, count, mid_bad, fetched_at, source in rows:
             out.setdefault(store_id, {})[platform] = {
                 'rating': rating, 'review_count': count,
+                'mid_bad_count': mid_bad,
                 'fetched_at': fetched_at, 'source': source}
         return out
 

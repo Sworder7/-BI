@@ -151,9 +151,11 @@ def _match_store_id(poi_name: str, name_map: dict[str, str]) -> str | None:
 
 
 def _extract_summary(payload: dict) -> dict:
-    '''queryPoiSummaryPCNew 响应 -> {score, review_count}；无数据返回空 dict。
+    '''queryPoiSummaryPCNew 响应 -> {score, review_count, mid_bad_count}；
+    无数据返回空 dict。
 
     响应可能是 {"data": {...}} 或 {"data": {"data": {...}}} 双层嵌套，逐层剥开。
+    midBadCount 为中差评数（美团/点评评价统计），缺失时返回 None。
     '''
     obj = payload
     for _ in range(2):
@@ -169,7 +171,13 @@ def _extract_summary(payload: dict) -> dict:
             review_count = int(str(obj.get('totalCount', '')).strip() or 0)
         except (TypeError, ValueError):
             review_count = None
-        return {'score': round(score, 2), 'review_count': review_count}
+        try:
+            mid_bad = obj.get('midBadCount')
+            mid_bad = int(mid_bad) if mid_bad is not None else None
+        except (TypeError, ValueError):
+            mid_bad = None
+        return {'score': round(score, 2), 'review_count': review_count,
+                'mid_bad_count': mid_bad}
     except (TypeError, ValueError):
         return {}
 
@@ -286,6 +294,7 @@ class RatingsService:
                 items.append({'store_id': store_id, 'platform': platform,
                               'rating': summary['score'],
                               'review_count': summary['review_count'],
+                              'mid_bad_count': summary.get('mid_bad_count'),
                               'fetched_at': now, 'source': 'backend'})
                 matched_stores.add(store_id)
         updated = db_upsert(self.db, items)

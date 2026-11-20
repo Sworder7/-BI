@@ -1104,7 +1104,6 @@
             <tr>
               <th>排名</th>
               <th class="sortable" data-key="store_name">门店<span class="arrow" id="arrow-store_name"></span></th>
-              <th>城市</th>
               <th id="th-weather" title="门店所在城市实时天气，随抓取周期更新">天气</th>
               <th class="sortable" data-key="total_revenue">窗口期营业额<span class="arrow" id="arrow-total_revenue"></span></th>
               <th class="sortable" data-key="meituan_revenue">美团实收<span class="arrow" id="arrow-meituan_revenue"></span></th>
@@ -1112,13 +1111,12 @@
               <th class="sortable" data-key="online_pct">线上占比<span class="arrow" id="arrow-online_pct"></span></th>
               <th class="sortable" data-key="rating_meituan" title="美团平台门店评分，5 分制；与昨日评分对比：升红降绿">美团评分<span class="arrow" id="arrow-rating_meituan"></span></th>
               <th class="sortable" data-key="rating_dianping" title="大众点评门店评分，5 分制；与昨日评分对比：升红降绿">大众点评评分<span class="arrow" id="arrow-rating_dianping"></span></th>
+              <th class="sortable" data-key="mid_bad_count" title="新中差评数：美团+点评合并口径，随评分日报每日自动回填，并随抓取周期存入数据快照">新中差评数<span class="arrow" id="arrow-mid_bad_count"></span></th>
               <th class="sortable" data-key="rating_douyin" title="抖音平台门店评分，5 分制；与昨日评分对比：升红降绿">抖音评分<span class="arrow" id="arrow-rating_douyin"></span></th>
-              <th class="sortable" data-key="member_revenue">会员预存实收<span class="arrow" id="arrow-member_revenue"></span></th>
+              <th class="sortable" data-key="douyin_mid_bad" title="新增中差评数：抖音来客报表集市，随抖音评分每日自动回填，并随抓取周期存入数据快照">新增中差评数<span class="arrow" id="arrow-douyin_mid_bad"></span></th>
               <th class="sortable" data-key="recharge" title="点击按会员储值排序，再次点击切换升序/降序">会员储值<span class="arrow" id="arrow-recharge"></span></th>
               <th class="sortable" data-key="latest_revenue" title="统计所选日期窗口结束日的前一天（Asia/Shanghai 时区）营业额：窗口为今日则展示昨日，窗口为昨日则展示前天；点击排序"><span class="th-label">昨日营业额</span><span class="th-date" id="th-yday-date">--</span><span class="arrow" id="arrow-latest_revenue"></span></th>
               <th class="sortable" data-key="mom" title="基准日与上周同一天对比，如周三对比上周三">环比<span class="th-date" id="th-yday-ref">--</span><span class="arrow" id="arrow-mom"></span></th>
-              <th class="sortable" data-key="total_orders">订单数<span class="arrow" id="arrow-total_orders"></span></th>
-              <th class="sortable" data-key="avg_ticket">客单价<span class="arrow" id="arrow-avg_ticket"></span></th>
               <th>告警</th>
             </tr>
           </thead>
@@ -1365,8 +1363,8 @@
 
   var SORT_KEYS = ["store_name", "total_revenue", "meituan_revenue",
                    "douyin_revenue", "online_pct", "rating_meituan", "rating_dianping",
-                   "rating_douyin", "member_revenue", "recharge", "latest_revenue",
-                   "mom", "total_orders", "avg_ticket"];
+                   "mid_bad_count", "rating_douyin", "douyin_mid_bad",
+                   "recharge", "latest_revenue", "mom"];
 
   var state = {
     start: "",
@@ -2892,6 +2890,19 @@
       var v = rec ? rec.rating : null;
       return (v === null || v === undefined || v === "") ? null : Number(v);
     }
+    // 中差评数：美团/点评合并口径取 meituan 行（缺则回退 dianping），抖音独立取 douyin 行
+    if (key === "mid_bad_count" || key === "douyin_mid_bad") {
+      var r2 = (state.ratings || {})[s.store_id] || {};
+      if (key === "mid_bad_count") {
+        var mt = r2.meituan || {}, dp = r2.dianping || {};
+        var mv = (mt.mid_bad_count !== null && mt.mid_bad_count !== undefined)
+          ? mt.mid_bad_count : dp.mid_bad_count;
+        return (mv === null || mv === undefined) ? null : Number(mv);
+      }
+      var dy = r2.douyin || {};
+      var dv = dy.mid_bad_count;
+      return (dv === null || dv === undefined) ? null : Number(dv);
+    }
     // 昨日营业额与其环比不在行数据里，按业务日期单独取数
     if (key === "latest_revenue") return ydayRev(s);
     if (key === "mom") return ydayMom(s);
@@ -2945,7 +2956,6 @@
       return "<tr>" +
         '<td><span class="rank-badge' + (idx < 3 ? " top" : "") + '">' + (idx + 1) + "</span></td>" +
         '<td class="store-name" title="' + escapeHtml(s.store_name) + '">' + escapeHtml(s.store_name) + "</td>" +
-        "<td>" + (state.cityMap[s.store_id] ? '<span class="tag">' + escapeHtml(state.cityMap[s.store_id]) + "</span>" : "--") + "</td>" +
         '<td class="wx" data-wx-city="' + escapeHtml(state.cityMap[s.store_id] || "") + '">--</td>' +
         "<td>" + fmtMoney(s.total_revenue) + "</td>" +
         "<td>" + fmtMoney(s.meituan_revenue) + "</td>" +
@@ -2953,13 +2963,12 @@
         "<td>" + onlinePct + "</td>" +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
+        '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="mt">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="douyin">--</td>' +
-        "<td>" + fmtMoney(s.member_revenue) + "</td>" +
+        '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="douyin">--</td>' +
         "<td>" + (s.recharge ? fmtMoney(s.recharge) : '<span class="muted">0</span>') + "</td>" +
         "<td" + (yTip ? ' title="' + escapeHtml(yTip) + '"' : "") + ">" + yCell + "</td>" +
         "<td>" + ratioChip(ydayMom(s), "无上周同日") + "</td>" +
-        "<td>" + fmtInt(s.total_orders) + "</td>" +
-        "<td>" + (s.avg_ticket ? fmtMoney(s.avg_ticket, 1) : "--") + "</td>" +
         "<td>" + alertChip(s.alert_level) + "</td>" +
         "</tr>";
     }).join("");
@@ -2972,20 +2981,17 @@
       " · 订单 " + fmtInt(totalOrd);
 
     document.getElementById("tfoot").innerHTML =
-      "<tr><td colspan='4'>合计（当前筛选范围）</td>" +
+      "<tr><td colspan='3'>合计（当前筛选范围）</td>" +
       "<td>" + fmtMoney(totalRev) + "</td>" +
       "<td>" + fmtMoney(totalMeituan) + "</td>" +
       "<td>" + fmtMoney(totalDouyin) + "</td>" +
       "<td>" + onlineTotalPct + "</td>" +
-      "<td>--</td><td>--</td><td>--</td>" +
-      "<td>" + fmtMoney(totalMember) + "</td>" +
+      "<td>--</td><td>--</td><td>--</td><td>--</td><td>--</td>" +
       "<td>" + fmtMoney(totalRecharge) + "</td>" +
       '<td title="按当前门店筛选的全部门店统计 ' + (state.yday.date || "") + ' 营业额；与窗口期内当日抓取进度无关">' +
         (yCount ? fmtMoney(ySum) : "--") + "</td>" +
       '<td title="按两日均有数据的可比门店 ' + yPairCount + "/" + yCount + ' 家计算">' +
-        ratioChip(yTotalMom, "无上周同日") + "</td>" +
-      "<td>" + fmtInt(totalOrd) + "</td>" +
-      "<td>" + (totalOrd ? fmtMoney(totalRev / totalOrd, 1) : "--") + "</td><td>--</td></tr>";
+        ratioChip(yTotalMom, "无上周同日") + "</td><td>--</td></tr>";
 
     var arrows = {};
     SORT_KEYS.forEach(function (k) { arrows[k] = ""; });
@@ -3014,6 +3020,7 @@
     }
     updateWeatherCells();
     updateRatingCells();
+    updateMidBadCells();
   }
 
   /* 评分涨跌小箭头：与评分同行，小字号不撑宽布局；分值精度与评分展示一致 */
@@ -3024,6 +3031,34 @@
     span.className = "rt-arrow";
     span.textContent = sym + txt;
     td.appendChild(span);
+  }
+
+  /* 新中差评数列：美团/点评合并口径（meituan 行，缺则回退 dianping 行）；
+     抖音独立 douyin 行。无数据显示「--」。 */
+  function updateMidBadCells() {
+    var cells = document.querySelectorAll("td[data-mid-store]");
+    cells.forEach(function (td) {
+      var storeId = td.getAttribute("data-mid-store");
+      var platform = td.getAttribute("data-mid-platform");
+      var r = (state.ratings || {})[storeId] || {};
+      var v, title = "";
+      if (platform === "douyin") {
+        v = (r.douyin || {}).mid_bad_count;
+        title = "抖音新增中差评数" + (v === null || v === undefined ? "（数据源待接入）" : "");
+      } else {
+        v = (r.meituan || {}).mid_bad_count;
+        if (v === null || v === undefined) v = (r.dianping || {}).mid_bad_count;
+        title = "新中差评数（美团+点评合并口径）";
+      }
+      if (v !== null && v !== undefined) {
+        td.textContent = String(v);
+        td.title = title + " · 更新 " + ((platform === "douyin" ? r.douyin : r.meituan) || {}).fetched_at || "";
+      } else {
+        td.textContent = "--";
+        td.title = title;
+        td.classList.add("muted");
+      }
+    });
   }
 
   /* 平台评分列：美团/大众点评/抖音；未接入或无数据显示「--」并在表下提示 */
