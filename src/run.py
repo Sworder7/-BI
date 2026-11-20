@@ -24,7 +24,7 @@ from app_paths import app_root, ensure_runtime_dirs
 from scraper.config_loader import load_config
 from scraper.logging_setup import get_logger, setup_logging
 from scraper.pipeline import run_backfill, run_fetch_cycle, run_recharge_backfill
-from server.database import Database
+from server.database import Database, utc_now_str
 from server.ratings import RatingsService
 from server.scheduler import MonitorScheduler
 from server.weather import WeatherService
@@ -141,7 +141,20 @@ def main() -> None:
 
     weather = WeatherService(db, ttl_minutes=cfg.schedule.interval_minutes)
     ratings = RatingsService(db, cfg)
-    scheduler = MonitorScheduler(cfg, lambda: run_fetch_cycle(cfg, db, weather, ratings))
+
+    def _scheduled_cycle() -> dict:
+        '''定时抓取包装：同步维护 webapp 的抓取状态，让页面在定时抓取
+        期间也能看到「抓取中…」（此前只有手动「立即抓取」按钮会置位，
+        定时抓取时页面不知道服务在忙，倒计时只能退化为 20 秒兜底）。'''
+        import server.webapp as _webapp
+        _webapp._crawl_state.update(running=True, started_at=utc_now_str(),
+                                    ok=None, message='定时抓取进行中')
+        try:
+            return run_fetch_cycle(cfg, db, weather, ratings)
+        finally:
+            _webapp._crawl_state.update(running=False, finished_at=utc_now_str())
+
+    scheduler = MonitorScheduler(cfg, _scheduled_cycle)
 
     def _first_fetch() -> bool:
         '''执行启动时首轮抓取，返回是否成功。'''
