@@ -716,6 +716,10 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
     if not daily:
         raise RuntimeError('没有可写入的评分记录（门店匹配失败或评分字段全为空）')
 
+    # 实时评分缓存（store_ratings）只跟最新业务日；历史日期回填不覆盖实时数据
+    expected = (local_now(cfg).date() - timedelta(days=1)).isoformat()
+    live_ok = (biz_date == expected)
+
     con.execute('BEGIN')
     try:
         con.execute('DELETE FROM rating_daily_scores WHERE biz_date=?', (biz_date,))
@@ -724,7 +728,8 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
             '(biz_date,store_id,store_name,city,platform,rating,review_count,'
             'mid_bad_count,updated_at,source) '
             'VALUES (?,?,?,?,?,?,?,?,?,?)', daily)
-        con.executemany(
+        if live_ok:
+            con.executemany(
             'INSERT INTO store_ratings '
             '(store_id,platform,rating,review_count,mid_bad_count,fetched_at,source) '
             'VALUES (?,?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
@@ -789,6 +794,26 @@ def attach_deltas(con, biz_date, stores, platforms):
                 chg[p] = delta
         if chg:
             s['chg'] = chg
+    # 中差评涨跌（与明细表「新中差评数」同口径：meituan 行优先，缺则 dianping），
+    # 写入 s['mid_chg'] = {'meituan': 增量}；缺基准或增量为 0 不写入
+    prev_mid = {}
+    for sid, platform, mid in con.execute(
+            'SELECT store_id, platform, mid_bad_count FROM rating_daily_scores '
+            'WHERE biz_date=? AND platform IN (%s)' % ','.join('?' * len(platforms)),
+            (prev_date, *platforms)):
+        if mid is None:
+            continue
+        if sid not in prev_mid or (platform == 'meituan'
+                                   and prev_mid[sid][1] != 'meituan'):
+            prev_mid[sid] = (mid, platform)
+    for s in stores:
+        pm = prev_mid.get(s.get('store_id'))
+        cur = s.get('mid_bad')
+        if pm is None or cur is None:
+            continue
+        delta = int(cur) - int(pm[0])
+        if delta:
+            s['mid_chg'] = {'meituan': delta}
     return prev_date
 
 

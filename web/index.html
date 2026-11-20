@@ -3025,8 +3025,12 @@
 
   /* 评分涨跌小箭头：与评分同行，小字号不撑宽布局；分值精度与评分展示一致 */
   function appendRtArrow(td, sym, diff) {
-    var txt = Math.abs(diff).toFixed(1);
-    if (txt === "0.0") txt = Math.abs(diff).toFixed(2);   // 极小变化避免显示 0.0
+    var txt;
+    if (Number.isInteger(diff)) txt = String(Math.abs(diff));   // 中差评等整数增量
+    else {
+      txt = Math.abs(diff).toFixed(1);
+      if (txt === "0.0") txt = Math.abs(diff).toFixed(2);   // 极小变化避免显示 0.0
+    }
     var span = document.createElement("span");
     span.className = "rt-arrow";
     span.textContent = sym + txt;
@@ -3034,7 +3038,7 @@
   }
 
   /* 新中差评数列：美团/点评合并口径（meituan 行，缺则回退 dianping 行）；
-     抖音独立 douyin 行。无数据显示「--」。 */
+     抖音独立 douyin 行。无数据显示「--」；带较上一统计日涨跌小箭头（涨红跌绿）。 */
   function updateMidBadCells() {
     var cells = document.querySelectorAll("td[data-mid-store]");
     cells.forEach(function (td) {
@@ -3050,9 +3054,26 @@
         if (v === null || v === undefined) v = (r.dianping || {}).mid_bad_count;
         title = "新中差评数（美团+点评合并口径）";
       }
+      td.classList.remove("rt-up", "rt-down");
       if (v !== null && v !== undefined) {
         td.textContent = String(v);
-        td.title = title + " · 更新 " + ((platform === "douyin" ? r.douyin : r.meituan) || {}).fetched_at || "";
+        var delta = (state.ydayMidChg || {})[String(storeId)];
+        delta = delta ? delta[platform === "douyin" ? "douyin" : "meituan"] : null;
+        if (delta) {
+          var dayTag = state.ydayRatingsPrevDate
+            ? "较上一统计日 " + state.ydayRatingsPrevDate.slice(5) + "：" : "较上一统计日：";
+          if (delta > 0) {
+            td.classList.add("rt-up");
+            td.title = title + " · " + dayTag + "增加 " + Math.abs(delta);
+            appendRtArrow(td, "▲", delta);
+          } else {
+            td.classList.add("rt-down");
+            td.title = title + " · " + dayTag + "减少 " + Math.abs(delta);
+            appendRtArrow(td, "▼", delta);
+          }
+        } else {
+          td.title = title + " · 更新 " + ((platform === "douyin" ? r.douyin : r.meituan) || {}).fetched_at || "";
+        }
       } else {
         td.textContent = "--";
         td.title = title;
@@ -3306,6 +3327,21 @@
         var sid = String(s.store_id);
         if (state.ydayRatings[sid]) state.ydayRatings[sid].douyin = s.douyin;
         else state.ydayRatings[sid] = { meituan: null, dianping: null, douyin: s.douyin };
+      });
+      // 中差评涨跌（明细表两列的箭头）：美团/点评合并口径 + 抖音独立
+      state.ydayMidChg = {};
+      ((yb && yb.stores) || []).forEach(function (s) {
+        if (!s.mid_chg) return;
+        var sid = String(s.store_id);
+        if (!state.ydayMidChg[sid]) state.ydayMidChg[sid] = {};
+        if (s.mid_chg.meituan) state.ydayMidChg[sid].meituan = s.mid_chg.meituan;
+        if (s.mid_chg.douyin) state.ydayMidChg[sid].douyin = s.mid_chg.douyin;
+      });
+      ((ybd && ybd.stores) || []).forEach(function (s) {
+        if (!s.mid_chg || !s.mid_chg.douyin) return;
+        var sid = String(s.store_id);
+        if (!state.ydayMidChg[sid]) state.ydayMidChg[sid] = {};
+        state.ydayMidChg[sid].douyin = s.mid_chg.douyin;
       });
       state.demo = false;
       state.hasReal = true;
