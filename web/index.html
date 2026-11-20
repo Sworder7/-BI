@@ -2630,18 +2630,21 @@
       if (retryBtn) retryBtn.classList.add("hidden");
     }
 
+    // 抓取状态无条件记录：next_run_at 为空的分支（如启动首轮抓取）也要能显示「抓取中」
+    state.crawlingNow = !!st.crawling;
     if (st.next_run_at) {
       var target = new Date(String(st.next_run_at).replace(" ", "T")).getTime();
       var diff = Math.max(0, Math.round((target - Date.now()) / 1000));
       // 抓取进行中时 next_run_at 已成过去时：若取 0，秒级定时器会每秒
       // 全量 loadAll（实测每分钟 200+ 次请求），页面数据持续跳动。
-      // 改为：无论抓取与否，diff==0 时至少 20 秒后再刷，抓取期间显示「抓取中」
-      state.crawlingNow = !!st.crawling;
+      // 改为：无论抓取与否，diff==0 时至少 20 秒后再刷
       state.countdown = diff > 0 ? diff : 20;
     } else if (state.countdown <= 0) {
       // 无下次抓取时间（抓取失败或调度尚未启动）时按间隔刷新，避免每秒重复请求
       state.countdown = Math.max(30, (st.interval_minutes || 30) * 60);
     }
+    // 抓取进行中：把过长的倒计时压到 20 秒，抓取结束后数据尽快落地刷新
+    if (state.crawlingNow && state.countdown > 20) state.countdown = 20;
     // 处于断连状态时缩短重试间隔，便于服务恢复后自动回正
     if (state.linkError && state.countdown > 12) state.countdown = 12;
     updateCountdownLabel();
