@@ -76,7 +76,8 @@ def main() -> int:
         from server.database import Database
         log.info('重新生成日报…')
         generate_daily_report(Database(BASE / 'data' / 'monitor.db'),
-                              cfg.report.save_dir)
+                              cfg.report.save_dir,
+                              period_days=cfg.display.period_days)
     image = Path(args.file) if args.file else latest_image(save_dir)
     if not image or not image.exists():
         log.error('日报目录 %s 中没有找到图片（门店快报_*.png），'

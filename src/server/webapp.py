@@ -501,7 +501,9 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
             """全流程后台执行：立即抓取 → 渲染日报 → 微信发送。"""
             crawl_msg = _run_crawl_now()
             try:
-                out = generate_daily_report(db, cfg.report.save_dir)
+                out = generate_daily_report(
+                    db, cfg.report.save_dir,
+                    period_days=cfg.display.period_days)
             except Exception as exc:
                 log.error('日报生成失败：%s', exc)
                 with _report_lock:
