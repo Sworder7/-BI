@@ -127,6 +127,13 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
         emit_alert(db, item['level'], item['rule'], item['store_id'],
                    item['store_name'], item['message'], item['biz_date'],
                    item['value'], webhook_url=cfg.alert.webhook_url)
+    # 目标完成率快照：每次抓取/同步入库后重算（储值/营收完成率 = 本月1日
+    # 至今累计 ÷ 当月目标），结果持久化到 *_targets.completion 供明细表读取。
+    # 失败仅记日志，不影响抓取结果。
+    try:
+        db.refresh_target_completions()
+    except Exception as exc:
+        log.warning('目标完成率快照刷新失败：%s', exc)
     recharge_dates_ok = sorted({r.biz_date for r in rows
                                 if r.recharge is not None})
     message = (f'新增 {stats["inserted"]} 条，更新 {stats["updated"]} 条，'

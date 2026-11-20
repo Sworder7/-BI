@@ -148,6 +148,21 @@ def _migrate(conn):
         for column, ddl in columns.items():
             if column not in existing:
                 conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}')
+    # 门店储值月度目标与完成率（目标由「11月门店会员储值目标.xlsx」导入脚本写入，
+    # completion 由每次抓取后 refresh_target_completions 计算快照并持久化）
+    conn.execute('''CREATE TABLE IF NOT EXISTS recharge_targets (
+        store_id   TEXT PRIMARY KEY,
+        target     REAL NOT NULL DEFAULT 0,
+        completion REAL,
+        updated_at TEXT DEFAULT ''
+    )''')
+    # 门店营收月度目标与完成率（目标由「11月销售计划导入模板新(1).xls」导入脚本写入）
+    conn.execute('''CREATE TABLE IF NOT EXISTS revenue_targets (
+        store_id   TEXT PRIMARY KEY,
+        target     REAL NOT NULL DEFAULT 0,
+        completion REAL,
+        updated_at TEXT DEFAULT ''
+    )''')
 
 
 def _migrate_intraday(conn):
@@ -886,6 +901,77 @@ class Database:
             })
         rows.sort(key=lambda x: x['total_revenue'], reverse=True)
         return rows
+
+    # ---------------- 储值/营收目标与完成率快照 ----------------
+    _TARGET_TABLES = ('recharge_targets', 'revenue_targets')
+
+    def _targets(self, table):
+        """门店月度目标：store_id → {'target': .., 'completion': ..}。"""
+        with self.connect() as conn:
+            recs = conn.execute(
+                f'SELECT store_id, target, completion FROM {table}'
+            ).fetchall()
+        return {r['store_id']: dict(r) for r in recs}
+
+    def recharge_targets(self):
+        return self._targets('recharge_targets')
+
+    def revenue_targets(self):
+        return self._targets('revenue_targets')
+
+    def _set_target(self, table, store_id, target):
+        """写入/更新门店月度目标（导入脚本调用），完成率快照保持不变。"""
+        with self.connect() as conn:
+            conn.execute(
+                f'''INSERT INTO {table} (store_id, target, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(store_id) DO UPDATE SET
+                        target=excluded.target, updated_at=excluded.updated_at''',
+                (store_id, round(float(target), 2), utc_now_str()))
+
+    def set_recharge_target(self, store_id, target):
+        self._set_target('recharge_targets', store_id, target)
+
+    def set_revenue_target(self, store_id, target):
+        self._set_target('revenue_targets', store_id, target)
+
+    def _month_sum_by_store(self, column, start_day, end_day):
+        """各门店区间累计值（revenue / recharge），供完成率快照计算。"""
+        with self.connect() as conn:
+            recs = conn.execute(
+                f'''SELECT store_id, SUM({column}) AS total
+                    FROM revenue_records
+                    WHERE biz_date BETWEEN ? AND ?
+                    GROUP BY store_id''', (start_day, end_day)).fetchall()
+        return {r['store_id']: round(r['total'] or 0, 2) for r in recs}
+
+    def refresh_target_completions(self):
+        """重算并持久化储值/营收完成率快照（每次抓取/同步后调用）。
+
+        口径：本月 1 日至今天累计 ÷ 当月目标；目标缺失或 ≤ 0 时完成率为
+        NULL（前端显示「--」），避免除零异常。"""
+        month_start = date.today().replace(day=1).isoformat()
+        today = date.today().isoformat()
+        sums = {
+            'recharge_targets': self._month_sum_by_store(
+                'recharge', month_start, today),
+            'revenue_targets': self._month_sum_by_store(
+                'revenue', month_start, today),
+        }
+        with self.connect() as conn:
+            for table, by_store in sums.items():
+                for row in conn.execute(
+                        f'SELECT store_id, target, completion FROM {table}'):
+                    target = float(row['target'] or 0)
+                    if target <= 0:
+                        continue
+                    pct = round(by_store.get(row['store_id'], 0) / target, 4)
+                    if row['completion'] == pct:
+                        continue
+                    conn.execute(
+                        f'UPDATE {table} SET completion=?, updated_at=? '
+                        'WHERE store_id=?',
+                        (pct, utc_now_str(), row['store_id']))
 
     def channels(self, start, end, store_id='all'):
         """渠道构成：窗口期内实收按支付渠道分组汇总，含总体占比与门店拆分。"""

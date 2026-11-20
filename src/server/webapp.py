@@ -252,10 +252,32 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
     def api_table():
         try:
             start, end = _parse_window(request.args, cfg.display.period_days)
-            return jsonify(db.table(start, end,
-                                    request.args.get('store_id', 'all')))
+            rows = db.table(start, end, request.args.get('store_id', 'all'))
+            _attach_target_completions(rows)
+            return jsonify(rows)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
+
+    def _attach_target_completions(rows):
+        """为明细行附加储值/营收完成率快照。
+
+        快照由每次抓取/同步入库后 db.refresh_target_completions 重算
+        （本月1日至今累计 ÷ 当月目标）并持久化到 *_targets.completion，
+        此处只读快照。目标缺失或为 0 时完成率为 None（前端显示「--」）。"""
+        if not rows:
+            return
+        chg = db.recharge_targets()
+        rev = db.revenue_targets()
+        for row in rows:
+            sid = row.get('store_id')
+            t = chg.get(sid)
+            row['chg_target'] = (float(t['target'])
+                                 if t and t.get('target') else None)
+            row['chg_target_pct'] = t.get('completion') if t else None
+            t = rev.get(sid)
+            row['rev_target'] = (float(t['target'])
+                                 if t and t.get('target') else None)
+            row['rev_target_pct'] = t.get('completion') if t else None
 
     @app.get('/api/channels')
     def api_channels():
