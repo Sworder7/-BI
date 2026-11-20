@@ -3041,24 +3041,24 @@
         td.title = (r.review_count ? "评价 " + r.review_count + " 条 · " : "") +
           "来源 " + (r.source === "import" ? "导入" : "商家后台") +
           " · 更新 " + (r.fetched_at || "--");
-        // 涨跌配色：与昨日评分日报对比，升红降绿（与昨日无数据时保持原样）
+        // 涨跌配色：使用评分日报预计算的分差（日报日 vs 上一统计日），升红降绿
         td.classList.remove("rt-up", "rt-down");
-        var base = (state.ydayRatings || {})[String(storeId)];
-        var yv = base ? base[platform] : null;
-        if (yv !== null && yv !== undefined && yv !== "" && !isNaN(Number(yv))) {
-          var diff = cur - Number(yv);
-          var dayTag = state.ydayRatingsDate ? "较昨日 " + state.ydayRatingsDate.slice(5) + " " : "较上一统计日 ";
-          if (diff > 0.001) {
+        var chgMap = state.ydayRatingsChg || {};
+        var delta = (chgMap[String(storeId)] || {})[platform];
+        if (delta) {
+          var dayTag = state.ydayRatingsPrevDate
+            ? "较上一统计日 " + state.ydayRatingsPrevDate.slice(5) + "：" : "较上一统计日：";
+          if (delta > 0) {
             td.classList.add("rt-up");
-            td.title += " · " + dayTag + "+" + diff.toFixed(1);
-            appendRtArrow(td, "▲", diff);
-          } else if (diff < -0.001) {
-            td.classList.add("rt-down");
-            td.title += " · " + dayTag + diff.toFixed(1);
-            appendRtArrow(td, "▼", diff);
+            td.title += " · " + dayTag + "+" + Math.abs(delta).toFixed(1);
+            appendRtArrow(td, "▲", delta);
           } else {
-            td.title += " · " + dayTag + "持平";
+            td.classList.add("rt-down");
+            td.title += " · " + dayTag + "-" + Math.abs(delta).toFixed(1);
+            appendRtArrow(td, "▼", delta);
           }
+        } else if (chgMap[String(storeId)] && platform in chgMap[String(storeId)]) {
+          td.title += " · 较上一统计日持平";
         }
         td.classList.remove("muted");
       } else {
@@ -3242,6 +3242,13 @@
       // 昨日评分基准：store_id → {meituan, dianping, douyin}（评分日报 biz_date 口径）
       var yb = results[14] || null;
       state.ydayRatingsDate = yb ? (yb.biz_date || "") : "";
+      state.ydayRatingsPrevDate = yb ? (yb.prev_biz_date || "") : "";
+      // 涨跌直接用日报 JSON 预计算的分差（日报日 vs 上一统计日）：
+      // 实时评分与日报同日更新时互减恒为 0，不能用互减
+      state.ydayRatingsChg = {};
+      ((yb && yb.stores) || []).forEach(function (s) {
+        if (s.chg) state.ydayRatingsChg[String(s.store_id)] = s.chg;
+      });
       state.ydayRatings = {};
       ((yb && yb.stores) || []).forEach(function (s) {
         state.ydayRatings[String(s.store_id)] = {
