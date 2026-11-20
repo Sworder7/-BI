@@ -19,6 +19,10 @@ log = get_logger('wechat')
 
 # 微信主窗口标题/类名候选（3.x: WeChatMainWndForPC；4.x: Qt*QWindowIcon）
 _WINDOW_TITLE = '微信'
+# 微信 4.x 进程内可能存在标题为「Weixin」的辅助/瞬时窗口，真正的主窗口
+# 标题通常为「微信」；按类名定位最稳（4.x=mmui::MainWindow，3.x=WeChatMainWndForPC）
+_WINDOW_TITLES = ('微信', 'Weixin', 'WeChat')
+_MAIN_CLASSES = ('mmui::MainWindow', 'WeChatMainWndForPC')
 _CLIP_FORMAT_CF_HDROP = 15
 _GMEM_MOVEABLE = 0x0002
 
@@ -81,17 +85,29 @@ def _copy_file_to_clipboard(path: str) -> None:
 
 # ---------------------------------------------------------------- 微信窗口
 def _connect_wechat():
-    '''定位本机微信主窗口，返回 (window, backend 描述)。找不到抛 RuntimeError。'''
+    '''定位本机微信主窗口并返回 wrapper。找不到抛 RuntimeError。
+
+    流程：先按标题候选枚举出微信进程，再在进程内按类名精确定位主窗口
+    （避免「Weixin」辅助窗口导致连错窗口后操作失败）。'''
     from pywinauto import Application, Desktop
     desktop = Desktop(backend='uia')
-    # 优先按标题精确匹配（3.x/4.x 主窗口标题均为「微信」）
+    pids = []
     for win in desktop.windows():
-        title = win.window_text()
-        if title == _WINDOW_TITLE:
+        if win.window_text() in _WINDOW_TITLES:
             try:
-                app = Application(backend='uia').connect(
-                    process=win.process_id())
-                return app.window(title=_WINDOW_TITLE)
+                pids.append(win.process_id())
+            except Exception:
+                continue
+    for pid in pids:
+        try:
+            app = Application(backend='uia').connect(process=pid)
+        except Exception:
+            continue
+        for cls in _MAIN_CLASSES:
+            try:
+                main = app.window(class_name=cls)
+                if main.exists(timeout=1):
+                    return main
             except Exception:
                 continue
     raise RuntimeError('未找到微信主窗口：请确认本机微信 PC 版已登录，'
