@@ -145,7 +145,17 @@
   }
   .brand h1 { font-size: 19px; font-weight: 600; letter-spacing: 1.2px; text-shadow: 0 0 14px rgba(56, 225, 255, .35); }
   .brand p { font-size: 12px; color: var(--text-2); margin-top: 2px; letter-spacing: .6px; }
-  .status-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; position: relative; z-index: 1; }
+  .status-cluster { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; position: relative; z-index: 1; }
+  /* 顶栏元素聚拢：状态簇 / 操作簇 / 用户，三块整体排列不再散开 */
+  .cluster-group {
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+    padding: 5px 9px;
+    background: rgba(10, 22, 34, .38);
+    border: 1px solid rgba(56, 225, 255, .13);
+    border-radius: 13px;
+  }
+  .btn-group .btn { padding: 6px 12px; }
+  .btn-group .btn:not(:last-child) { margin-right: 2px; }
   .pill {
     display: inline-flex; align-items: center; gap: 7px;
     background: rgba(56, 225, 255, .07);
@@ -968,17 +978,21 @@
       </div>
     </div>
     <div class="status-cluster">
-      <span class="pill" id="source-pill"><span class="dot idle" id="crawl-dot"></span><span id="source-text">加载中</span></span>
-      <span class="pill" id="time-pill">最近抓取 <b id="fetch-time" style="font-weight:600">--</b></span>
-      <span class="pill countdown" id="countdown-pill"><span id="countdown-label">下次抓取</span> <b id="countdown" style="font-weight:600">--</b></span>
+      <div class="cluster-group" id="status-group">
+        <span class="pill" id="source-pill"><span class="dot idle" id="crawl-dot"></span><span id="source-text">加载中</span></span>
+        <span class="pill" id="time-pill">最近抓取 <b id="fetch-time" style="font-weight:600">--</b></span>
+        <span class="pill countdown" id="countdown-pill"><span id="countdown-label">下次抓取</span> <b id="countdown" style="font-weight:600">--</b></span>
+      </div>
+      <div class="cluster-group btn-group">
+        <button class="btn primary" id="btn-crawl" type="button">立即抓取</button>
+        <button class="btn" id="btn-report" type="button" title="生成门店营收/储值 TOP10 快报图，保存到桌面「日报」并自动发送微信群">生成日报</button>
+        <button class="btn" id="btn-refresh" type="button">刷新数据</button>
+        <button class="btn danger" id="btn-shutdown" type="button">关闭服务</button>
+      </div>
       <span class="pill user-pill" id="user-pill">
         <span class="u-name" id="user-name">--</span>
         <span class="u-role" id="user-role"></span>
       </span>
-      <button class="btn" id="btn-refresh" type="button">刷新页面数据</button>
-      <button class="btn danger" id="btn-shutdown" type="button">关闭服务</button>
-      <button class="btn primary" id="btn-crawl" type="button">立即抓取</button>
-      <button class="btn" id="btn-report" type="button" title="生成门店营收/储值 TOP10 快报图，保存到桌面「日报」并自动发送微信群">生成日报</button>
     </div>
   </header>
 

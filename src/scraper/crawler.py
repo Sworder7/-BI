@@ -470,20 +470,13 @@ class PzcateringCrawler:
 
     def fetch_recharge_day(self, biz_date: str,
                            stores: Optional[list[StoreInfo]] = None) -> dict[str, dict[str, float]]:
-        '''带重试的充值抓取：AR 充值大表渲染时长波动极大（实测 1 秒
-        到 10 分钟以上，与服务端负载时段相关）。仅重试 2 次；仍失败则
-        本轮该日记 None（入库时保留旧值），由下一个 30 分钟周期自动补齐。'''
-        last_exc: Optional[Exception] = None
-        for attempt in (1, 2):
-            try:
-                return self._fetch_recharge_day_once(biz_date, stores)
-            except CrawlerError as exc:
-                last_exc = exc
-                if attempt < 2:
-                    log.warning('会员充值 %s 第 %d 次尝试失败（%s），90 秒后重试',
-                                biz_date, attempt, exc)
-                    time.sleep(90)
-        raise last_exc
+        '''单次抓取指定营业日的会员充值。
+
+        渲染轮询上限 4 分钟：AR 充值大表（全品牌 80 门店合并）渲染时长
+        随服务端负载波动（实测 1 秒～10 分钟以上）。不循环重试——失败
+        时本轮该日记 None（入库保留旧值），由下一个 30 分钟周期自动补齐；
+        避免单轮抓取被慢渲染拖到半小时以上。'''
+        return self._fetch_recharge_day_once(biz_date, stores)
 
     def _fetch_recharge_day_once(self, biz_date: str,
                                  stores: Optional[list[StoreInfo]] = None) -> dict[str, dict[str, float]]:
@@ -531,15 +524,19 @@ class PzcateringCrawler:
             self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
             self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
                           timeout=max(self.cfg.timeout, 90))
-            # 全品牌 80 门店合并大表渲染时长波动极大（服务端负载时段相关，
-            # 实测 1 秒～10 分钟以上），轮询上限 10 分钟
-            for i in range(300):
+            # 全品牌 80 门店合并大表渲染时长波动大（服务端负载时段相关），
+            # 轮询上限 4 分钟；超时失败不拖累整体抓取，下一周期自动补齐
+            for i in range(120):
                 time.sleep(2.0)
                 status = self._ar_post('GetStatus', {'token': token})
                 load_state = status.get('LoadState')
-                if i in (0, 4, 14, 29, 59, 149, 299):
+                if i in (0, 4, 14, 29, 59, 119):
                     log.info('会员充值 %s 渲染中：%ds LoadState=%s Pages=%s',
                              biz_date, (i + 1) * 2, load_state, status.get('AvailablePages'))
+                # 渲染完成：LoadState=2 且已有页（实测秒级即完成，此前缺失
+                # 该分支导致渲染早就结束却空轮询到超时，是充值慢的根因）
+                if load_state == 2 and status.get('AvailablePages'):
+                    break
                 if load_state == 2 and not status.get('AvailablePages'):
                     return {}
                 if load_state == 5:
@@ -611,6 +608,11 @@ class PzcateringCrawler:
         done = 0
         lock = threading.Lock()
         pool_workers = max(1, min(workers or self.workers, 12))
+        started = time.time()
+
+        # 充值与营业额并行开抓（与老服务一致）：充值大表渲染与营业额
+        # 批量抓取重叠执行，总时长取两者最大而非串行相加
+        recharge_jobs = self._start_recharge_jobs(dates, stores)
 
         def _work(store: StoreInfo, biz_date: str) -> tuple[Optional[RevenueRow], str]:
             for attempt in (1, 2):
@@ -636,42 +638,75 @@ class PzcateringCrawler:
                     if on_progress:
                         on_progress(done, len(tasks))
         rows.sort(key=lambda r: (r.biz_date, r.store_id))
-        self._attach_recharge(rows, dates, stores, failures, on_stage=on_stage)
+        self._collect_recharge(rows, dates, failures,
+                               recharge_jobs, started, on_stage=on_stage)
         log.info('批量抓取完成：成功 %d 条，失败 %d 条（%d 门店 × %d 天）',
                  len(rows), len(failures), len(stores), len(dates))
         return rows, failures
 
-    def _attach_recharge(self, rows: list[RevenueRow], dates: list[str],
-                         stores: list[StoreInfo], failures: list[str],
-                         on_stage: Optional[Callable[[str, int], None]] = None) -> None:
-        '''按营业日抓取会员充值并直接回填到记录（同进程，与其他数据统一参与
-        抓取与快照）。
+    def _start_recharge_jobs(self, dates: list[str],
+                             stores: list[StoreInfo]) -> dict[str, threading.Thread]:
+        '''与营业额并行启动充值抓取线程（老服务即为并行抓取）：
+        充值大表渲染与营业额批量抓取重叠执行，总时长取两者最大值，
+        而不是串行相加。结果与异常写入实例级 holder，由 _collect_recharge 收割。'''
+        self._recharge_results: dict[str, dict] = {}
+        self._recharge_errors: dict[str, Exception] = {}
 
-        2026-11-20 修正：此前为规避 AR 渲染排队把充值剥离到独立子进程
-        （scripts/fetch_recharge.py），但 A/B 验证证明排队波动源于服务端
-        负载而非进程耦合；且子进程方案存在两个结构性缺陷：
-        1. apply_recharge 只更新已存在记录，当营业日记录尚未入库时更新 0
-           条，充值数据直接丢失；
-        2. 子进程写入后，pipeline 的 upsert_revenue 会用 rows 里默认 0
-           再次覆盖 recharge 字段，把已写入的充值清零。
+        def _job(day: str) -> None:
+            try:
+                self._recharge_results[day] = self.fetch_recharge_day(day, stores)
+            except Exception as exc:
+                self._recharge_errors[day] = exc
 
-        现改为：充值结果直接填入 RevenueRow，随营业额同批入库、同批快照。
-        单日抓取失败时该日记 None，入库时保留库中旧值，下个周期自动补齐。
-        on_stage(stage, progress) 用于向页面推送抓取阶段与进度。
-        '''
+        jobs = {}
+        for day in dates:
+            t = threading.Thread(target=_job, args=(day,), name=f'recharge-{day}',
+                                 daemon=True)
+            t.start()
+            jobs[day] = t
+        return jobs
+
+    def _collect_recharge(self, rows: list[RevenueRow], dates: list[str],
+                          failures: list[str],
+                          recharge_jobs: dict[str, threading.Thread],
+                          started: float,
+                          on_stage: Optional[Callable[[str, int], None]] = None) -> None:
+        '''等待充值线程结束并把结果直接回填到记录（同进程，与其他数据
+        统一参与抓取与快照）。
+
+        2026-11-20 修正历史：
+        1. 此前剥离到独立子进程（scripts/fetch_recharge.py）存在时序缺陷
+           ——apply_recharge 只能更新已存在记录、且随后 upsert_revenue 用
+           默认 0 覆盖充值字段，导致充值反复丢失；
+        2. 渲染轮询缺失「LoadState=2 且有页」完成分支，渲染秒级完成却
+           空转到超时，是充值慢的根因；
+        3. 串行抓取使总时长 = 营业额 + 充值相加，现改为并行取最大值。
+
+        等待预算：自充值线程启动起 360 秒封顶；单日失败记 None，入库时
+        保留库中旧值，下个周期自动补齐。'''
         if not rows:
             return
+        deadline = started + 360
         for i, day in enumerate(dates):
-            base = 80 + int(i * 12 / max(1, len(dates)))
+            t = recharge_jobs.get(day)
+            if t is None:
+                continue
             if on_stage:
-                on_stage(f'会员充值 {day}', base)
-            try:
-                got = self.fetch_recharge_day(day, stores)
-            except Exception as exc:
+                on_stage(f'会员充值 {day}', 80 + int(i * 12 / max(1, len(dates))))
+            t.join(timeout=max(1.0, deadline - time.time()))
+            if t.is_alive():
+                failures.append(f'会员充值 {day}: 渲染等待超时（本轮保留库中旧值）')
+                log.warning('会员充值 %s 等待超时（超过预算 %d 秒），本轮该日充值'
+                            '保留库中旧值，下个抓取周期自动重试',
+                            day, int(time.time() - started))
+                continue
+            exc = self._recharge_errors.get(day)
+            if exc is not None:
                 failures.append(f'会员充值 {day}: {exc}')
                 log.warning('会员充值抓取失败 %s：%s（本轮该日充值保留库中旧值，'
                             '下个抓取周期自动重试）', day, exc)
                 continue
+            got = self._recharge_results.get(day) or {}
             filled = 0
             for r in rows:
                 if r.biz_date != day:
