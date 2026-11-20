@@ -922,6 +922,10 @@
   .rd-card .rd-item .rd-scores b { color: var(--cyan); font-weight: 600; }
   .rd-card .rd-item .rd-scores b.dpc { color: var(--violet); }
   .rd-card .rd-item .rd-scores .na { color: var(--text-3); }
+  /* 评分涨跌提示（中式惯例：涨红跌绿），基准为上一统计日评分日报 */
+  .rd-card .rd-item .rd-scores .chg { font-size: 11px; font-weight: 600; margin-left: 4px; font-family: var(--mono); }
+  .rd-card .rd-item .rd-scores .chg.up { color: var(--up); }
+  .rd-card .rd-item .rd-scores .chg.down { color: var(--down); }
   .rd-card .rd-item .rd-up { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
   .rd-card .rd-badge {
     display: inline-block;
@@ -4146,6 +4150,18 @@
     if (v == null || v === "") return '<span class="na">--</span>';
     return '<b class="' + (cls || "") + '">' + (typeof v === "number" ? v.toFixed(1) : esc(v)) + "</b>";
   }
+  /* 评分涨跌：chg = {平台: 相对上一统计日的分差}；涨红跌绿，无变化不显示。
+     分值精度与原评分展示一致（一位小数）。 */
+  function chgHtml(s, key) {
+    var chg = s.chg || {};
+    var d = chg[key];
+    if (d == null || !d) return "";
+    var txt = Math.abs(d).toFixed(1);
+    if (txt === "0.0") txt = Math.abs(d).toFixed(2);   // 极小变化避免显示 0.0
+    return d > 0
+      ? '<span class="chg up" title="较上一统计日上涨 ' + txt + '">▲' + txt + '</span>'
+      : '<span class="chg down" title="较上一统计日下降 ' + txt + '">▼' + txt + '</span>';
+  }
 
   function init(opts) {
     var meta = document.getElementById(opts.meta);
@@ -4184,10 +4200,10 @@
       var rows = stores.map(function (s) {
         var cells;
         if (opts.scores.length === 2) {
-          cells = '<span><span class="p">美团 </span>' + scoreText(s[opts.scores[0]]) + "</span>" +
-            '<span><span class="p">点评 </span>' + scoreText(s[opts.scores[1]], "dpc") + "</span>";
+          cells = '<span><span class="p">美团 </span>' + scoreText(s[opts.scores[0]]) + chgHtml(s, opts.scores[0]) + "</span>" +
+            '<span><span class="p">点评 </span>' + scoreText(s[opts.scores[1]], "dpc") + chgHtml(s, opts.scores[1]) + "</span>";
         } else {
-          cells = '<span><span class="p">抖音 </span>' + scoreText(s[opts.scores[0]]) + "</span>";
+          cells = '<span><span class="p">抖音 </span>' + scoreText(s[opts.scores[0]]) + chgHtml(s, opts.scores[0]) + "</span>";
         }
         return '<div class="rd-item">' +
           '<span class="rd-name" title="' + esc(s.store_name) + '"><span class="city">' + esc(s.city || "") + "</span>" + esc(s.store_name) + "</span>" +

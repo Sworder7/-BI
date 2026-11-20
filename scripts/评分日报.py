@@ -734,9 +734,44 @@ def recent_runs(con, biz_date, limit=6):
              'status': r[4], 'trigger': r[5], 'error': r[6]} for r in cur.fetchall()]
 
 
+def attach_deltas(con, biz_date, stores, platforms):
+    """为每家门店计算相对「上一统计日」的评分涨跌，写入 s['chg']。
+
+    上一统计日 = 归档评分中早于本业务日的最近一天（MAX(biz_date) < 当前）。
+    该日缺分的门店/平台不显示涨跌；变化为 0 不写入（页面不显示提示）。
+    delta = round(本日评分 - 上日评分, 2)，精度与评分存储精度一致。
+    返回上一统计日（无历史时为 None），供 JSON 标注基准日期。
+    """
+    row = con.execute(
+        'SELECT MAX(biz_date) FROM rating_daily_scores '
+        'WHERE biz_date < ? AND platform IN (%s)' % ','.join('?' * len(platforms)),
+        (biz_date, *platforms)).fetchone()
+    prev_date = row[0] if row else None
+    if not prev_date:
+        return None
+    prev = {(sid, platform): rating for sid, platform, rating in con.execute(
+        'SELECT store_id, platform, rating FROM rating_daily_scores '
+        'WHERE biz_date=?', (prev_date,))}
+    for s in stores:
+        chg = {}
+        for p in platforms:
+            cur_v = s.get(p)
+            old = prev.get((s.get('store_id'), p))
+            if cur_v is None or old is None:
+                continue
+            delta = round(float(cur_v) - float(old), 2)
+            if delta:
+                chg[p] = delta
+        if chg:
+            s['chg'] = chg
+    return prev_date
+
+
 def write_json(cfg, con, biz_date, status, **kw):
     as_of = local_now(cfg).strftime('%Y-%m-%d')
     expected = (local_now(cfg).date() - timedelta(days=1)).isoformat()
+    stores = kw.get('stores', [])
+    prev_date = attach_deltas(con, biz_date, stores, ('meituan', 'dianping'))
     payload = {
         'schema': 1,
         'timezone': cfg['timezone'],
@@ -744,6 +779,7 @@ def write_json(cfg, con, biz_date, status, **kw):
         'as_of': as_of,
         'expected_date': expected,
         'biz_date': biz_date,
+        'prev_biz_date': prev_date,
         'updated_at': fmt(local_now(cfg)),
         'status': status,
         'status_label': STATUS_LABEL.get(status, status),
@@ -754,7 +790,7 @@ def write_json(cfg, con, biz_date, status, **kw):
         'score_count': kw.get('score_count', 0),
         'last_error': kw.get('error'),
         'retry_hint': 'python 评分日报.py retry --date %s' % biz_date,
-        'stores': kw.get('stores', []),
+        'stores': stores,
         'runs': recent_runs(con, biz_date),
     }
     os.makedirs(os.path.dirname(cfg['web_json']), exist_ok=True)
