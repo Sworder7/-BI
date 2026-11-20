@@ -531,14 +531,25 @@
   #store-table thead th[data-key="rating_dianping"],
   #store-table thead th[data-key="rating_douyin"],
   #store-table thead th[data-key="mid_bad_count"],
-  #store-table thead th[data-key="douyin_mid_bad"] { padding-right: 25px; }
+  #store-table thead th[data-key="douyin_mid_bad"] { padding-right: 3px; }
+  /* 中差评两列（美团新中差评 / 抖音新中差评）：表头折两行后整体居中，
+     数值同样居中（不再挤在右边缘）；箭头仍贴数字右下角，悬于列内空白处 */
+  #store-table thead th[data-key="mid_bad_count"],
+  #store-table thead th[data-key="douyin_mid_bad"],
+  #store-table tbody td:nth-child(10),
+  #store-table tbody td:nth-child(13),
+  #store-table tfoot td:nth-child(8),
+  #store-table tfoot td:nth-child(11) { text-align: center; }
+  /* 右侧 12px 平衡位 ≈ 涨跌箭头平均宽度的一半×2，让「数字+箭头」整体落在列中心 */
+  #store-table td.mid[data-mid-platform] .rt-val { padding-right: 12px; padding-left: 0; }
   /* 合计行同样预留：与上方同列数字保持同一右对齐线
      （tfoot 首列 colspan=3，故带箭头的 5 列落在第 6/7/8/10/11 个单元格） */
   #store-table tfoot td:nth-child(6),
   #store-table tfoot td:nth-child(7),
+  #store-table tfoot td:nth-child(10) { padding-left: 3px; padding-right: 25px; }
+  /* 中差评两列合计行居中，内边距左右对称，避免居中后被右侧预留位挤偏 */
   #store-table tfoot td:nth-child(8),
-  #store-table tfoot td:nth-child(10),
-  #store-table tfoot td:nth-child(11) { padding-left: 3px; padding-right: 25px; }
+  #store-table tfoot td:nth-child(11) { padding-left: 3px; padding-right: 3px; }
   #store-table thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   #store-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56, 225, 255, .55); }
   #store-table tfoot td { padding: 8px 5px; }
