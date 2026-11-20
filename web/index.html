@@ -3538,6 +3538,26 @@
         if (target) target.click();
       }
     } catch (e) { /* 老浏览器忽略 */ }
+
+    // 跨天自动滚动：页面跨过午夜后，「今日」视图若沿用打开页面时
+    // 固化的日期，会一直显示昨天的数据（自动刷新拉的也是旧日期）。
+    // 每分钟检测日历日期变化，用户停留在「今日」时自动滚到新一天；
+    // 选了其他区间/自定义日期则尊重用户选择，不做改动。
+    var loadedDay = isoDate(new Date());
+    setInterval(function () {
+      var nowDay = isoDate(new Date());
+      if (nowDay === loadedDay) return;
+      loadedDay = nowDay;
+      var activeToday = document.querySelector('#range-presets button[data-preset="today"].active');
+      if (!activeToday) return;
+      var newMax = nowDay;
+      var newMin = isoDate(addDays(new Date(), -90));
+      startEl.min = newMin; startEl.max = newMax;
+      endEl.min = newMin; endEl.max = newMax;
+      state.start = nowDay; state.end = nowDay;
+      startEl.value = nowDay; endEl.value = nowDay;
+      loadAll();
+    }, 60 * 1000);
   }
 
   function intradayStamp(d) {
