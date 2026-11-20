@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-'''独立子进程：抓取最近 N 天会员充值并写回营业记录。
+'''人工补抓最近 N 天会员充值并写回营业记录（独立命令行工具）。
 
-为什么独立进程：实测同一进程内先批量抓取营业额报表后，再调充值大表
-渲染会长时间排队超时（AR 服务端对进程/会话有状态耦合）；而全新进程
-调用充值报表始终秒级完成。因此主抓取流程通过 subprocess 调用本脚本。
+2026-11-20 起主抓取流程不再通过子进程调用本脚本：充值抓取已收回
+pipeline 主流程，与营业额同批抓取、同批入库、同批快照（此前子进程
+方案存在时序缺陷——apply_recharge 只能更新已存在记录、且会被随后的
+upsert_revenue 用默认 0 覆盖，导致充值反复丢失）。
 
-用法：
-    python scripts/fetch_recharge.py --days 2
+本脚本保留用于人工补齐历史区间的充值口径：
+    python scripts/fetch_recharge.py --days 30
+也可通过主入口：python src/run.py --recharge 30
 '''
 from __future__ import annotations
 

@@ -2632,6 +2632,8 @@
 
     // 抓取状态无条件记录：next_run_at 为空的分支（如启动首轮抓取）也要能显示「抓取中」
     state.crawlingNow = !!st.crawling;
+    state.crawlStage = (st.crawl_progress && st.crawl_progress.stage) || '';
+    state.crawlPct = (st.crawl_progress && st.crawl_progress.progress) || 0;
     if (st.next_run_at) {
       var target = new Date(String(st.next_run_at).replace(" ", "T")).getTime();
       var diff = Math.max(0, Math.round((target - Date.now()) / 1000));
@@ -2653,9 +2655,11 @@
   function updateCountdownLabel() {
     var label = document.getElementById("countdown-label");
     if (state.crawlingNow) {
-      // 抓取中：整个状态位切换，而不是把「抓取中…」塞进倒计时数值
+      // 抓取中：整体状态位切换为「抓取中 · 阶段 进度%」，实时跟随后端进度
       label.textContent = "抓取中";
-      document.getElementById("countdown").textContent = "更新中…";
+      var stage = state.crawlStage || "更新中";
+      var pct = state.crawlPct ? " " + state.crawlPct + "%" : "…";
+      document.getElementById("countdown").textContent = stage + pct;
       return;
     }
     label.textContent = "下次抓取";
@@ -3314,24 +3318,31 @@
   }
 
   /* 连通性心跳：与数据刷新周期解耦，断连后 20 秒内即可感知并提示，
-     服务恢复后立刻补一次完整加载，无需等待下一个抓取周期。 */
+     服务恢复后立刻补一次完整加载，无需等待下一个抓取周期。
+     抓取进行中时轮询间隔缩短到 3 秒，实时跟随后端进度百分比。 */
   function startHeartbeat() {
     if (state.hbTimer) clearInterval(state.hbTimer);
-    state.hbTimer = setInterval(function () {
-      if (state.stopped) return;
-      getJson("api/status").then(function (st) {
-        if (state.linkError) {
-          state.linkError = null;
-          state.countdown = 0;
-          loadAll();
-        }
-        state.status = st || state.status;
-      }).catch(function (err) {
-        if (state.linkError) return;
-        state.linkError = { kind: err.kind || "network", message: err.message };
-        renderStatus();
-      });
-    }, 20000);
+    state.hbTimer = setInterval(pollStatusOnce, state.crawlingNow ? 3000 : 20000);
+  }
+
+  function pollStatusOnce() {
+    if (state.stopped) return;
+    var wasCrawling = !!state.crawlingNow;
+    getJson("api/status").then(function (st) {
+      if (state.linkError) {
+        state.linkError = null;
+        state.countdown = 0;
+        loadAll();
+      }
+      state.status = st || state.status;
+      // 立即反映抓取进度/阶段变化；抓取开始或结束时重置心跳节奏
+      renderStatus();
+      if (!!state.crawlingNow !== wasCrawling) startHeartbeat();
+    }).catch(function (err) {
+      if (state.linkError) return;
+      state.linkError = { kind: err.kind || "network", message: err.message };
+      renderStatus();
+    });
   }
 
   /* ---------- 事件 ---------- */

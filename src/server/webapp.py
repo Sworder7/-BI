@@ -402,7 +402,8 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
             def _job():
                 try:
-                    result = run_fetch_cycle(cfg, db, weather, ratings)
+                    result = run_fetch_cycle(cfg, db, weather, ratings,
+                                             trigger='手动')
                     message = (f"抓取完成，共 {result['records']} 条记录，"
                                f"触发告警 {result['alerts']} 条")
                     with _crawl_lock:
@@ -574,6 +575,17 @@ def _status(cfg: AppConfig, db: Database, scheduler) -> dict:
         'crawl_message': crawl['message'],
         'report': {'running': report['running'], 'ok': report['ok'],
                    'message': report['message']},
+    }
+    # 抓取实时进度（阶段 / 百分比 / 触发来源），由 pipeline.crawl_progress 维护
+    from scraper.pipeline import crawl_progress
+    payload['crawl_progress'] = {
+        'running': crawl_progress.get('running', False),
+        'stage': crawl_progress.get('stage', ''),
+        'progress': int(crawl_progress.get('progress', 0) or 0),
+        'detail': crawl_progress.get('detail', ''),
+        'trigger': crawl_progress.get('trigger', ''),
+        'started_at': crawl_progress.get('started_at'),
+        'finished_at': crawl_progress.get('finished_at'),
     }
     if scheduler is not None:
         snap = scheduler.status()

@@ -85,8 +85,9 @@ class RevenueRow:
     open_rate: Optional[float] = None
     seat_rate: Optional[float] = None
     biz_type: str = ''
-    recharge: float = 0
-    recharge_count: int = 0
+    # None 表示本轮充值报表抓取失败（保留库中旧值）；0 表示报表确认当日无充值
+    recharge: Optional[float] = None
+    recharge_count: Optional[int] = None
     categories: dict[str, float] = field(default_factory=dict)
     payments: dict[str, float] = field(default_factory=dict)
 
@@ -469,15 +470,16 @@ class PzcateringCrawler:
 
     def fetch_recharge_day(self, biz_date: str,
                            stores: Optional[list[StoreInfo]] = None) -> dict[str, dict[str, float]]:
-        '''带多次重试的充值抓取：AR 充值大表渲染时长波动极大（实测 1 秒
-        到 10 分钟以上，与服务端负载时段相关），慢时段只能靠耐心熬过。'''
+        '''带重试的充值抓取：AR 充值大表渲染时长波动极大（实测 1 秒
+        到 10 分钟以上，与服务端负载时段相关）。仅重试 2 次；仍失败则
+        本轮该日记 None（入库时保留旧值），由下一个 30 分钟周期自动补齐。'''
         last_exc: Optional[Exception] = None
-        for attempt in (1, 2, 3):
+        for attempt in (1, 2):
             try:
                 return self._fetch_recharge_day_once(biz_date, stores)
             except CrawlerError as exc:
                 last_exc = exc
-                if attempt < 3:
+                if attempt < 2:
                     log.warning('会员充值 %s 第 %d 次尝试失败（%s），90 秒后重试',
                                 biz_date, attempt, exc)
                     time.sleep(90)
@@ -590,9 +592,11 @@ class PzcateringCrawler:
 
     def fetch_recent(self, days: Optional[int] = None, store_ids: Optional[list[str]] = None,
                      workers: Optional[int] = None,
-                     on_progress: Optional[Callable[[int, int], None]] = None
+                     on_progress: Optional[Callable[[int, int], None]] = None,
+                     on_stage: Optional[Callable[[str, int], None]] = None
                      ) -> tuple[list[RevenueRow], list[str]]:
-        '''并行抓取全部门店最近 N 天数据；返回 (记录列表, 失败详情列表)。'''
+        '''并行抓取全部门店最近 N 天数据（含会员充值回填）；
+        返回 (记录列表, 失败详情列表)。'''
         self.ensure_session()
         stores = self.fetch_stores()
         if store_ids:
@@ -632,41 +636,55 @@ class PzcateringCrawler:
                     if on_progress:
                         on_progress(done, len(tasks))
         rows.sort(key=lambda r: (r.biz_date, r.store_id))
-        self._attach_recharge(rows, dates, stores, failures)
+        self._attach_recharge(rows, dates, stores, failures, on_stage=on_stage)
         log.info('批量抓取完成：成功 %d 条，失败 %d 条（%d 门店 × %d 天）',
                  len(rows), len(failures), len(stores), len(dates))
         return rows, failures
 
     def _attach_recharge(self, rows: list[RevenueRow], dates: list[str],
-                         stores: list[StoreInfo], failures: list[str]) -> None:
-        '''按营业日补抓会员充值并回填到记录；单日失败不影响营业额主数据。
+                         stores: list[StoreInfo], failures: list[str],
+                         on_stage: Optional[Callable[[str, int], None]] = None) -> None:
+        '''按营业日抓取会员充值并直接回填到记录（同进程，与其他数据统一参与
+        抓取与快照）。
 
-        2026-11-19 起改为独立子进程执行：同进程先批量抓营业额报表后再调
-        充值大表会长时间排队超时（AR 服务端与进程会话状态耦合），而全新
-        进程调用充值报表始终秒级完成，故剥离到 scripts/fetch_recharge.py。
+        2026-11-20 修正：此前为规避 AR 渲染排队把充值剥离到独立子进程
+        （scripts/fetch_recharge.py），但 A/B 验证证明排队波动源于服务端
+        负载而非进程耦合；且子进程方案存在两个结构性缺陷：
+        1. apply_recharge 只更新已存在记录，当营业日记录尚未入库时更新 0
+           条，充值数据直接丢失；
+        2. 子进程写入后，pipeline 的 upsert_revenue 会用 rows 里默认 0
+           再次覆盖 recharge 字段，把已写入的充值清零。
+
+        现改为：充值结果直接填入 RevenueRow，随营业额同批入库、同批快照。
+        单日抓取失败时该日记 None，入库时保留库中旧值，下个周期自动补齐。
+        on_stage(stage, progress) 用于向页面推送抓取阶段与进度。
         '''
         if not rows:
             return
-        import subprocess
-        import sys as _sys
-        from pathlib import Path as _Path
-        script = _Path(__file__).resolve().parent.parent.parent / 'scripts' / 'fetch_recharge.py'
-        days = len(dates)
-        try:
-            exe = _sys.executable
-            if exe.endswith('pythonw.exe'):
-                exe = exe[:-12] + 'python.exe'
-            proc = subprocess.run(
-                [exe, str(script), '--days', str(days)],
-                capture_output=True, text=True, timeout=2700,
-                cwd=str(script.parent.parent),
-                encoding='utf-8', errors='replace')
-            tail = (proc.stdout or proc.stderr or '').strip()[-200:]
-            if proc.returncode == 0:
-                log.info('会员充值子进程成功：%s', tail)
-            else:
-                failures.append(f'会员充值子进程失败: {tail[-120:]}')
-                log.warning('会员充值子进程失败（%d 天）：%s', days, tail)
-        except Exception as exc:
-            failures.append(f'会员充值子进程异常: {exc}')
-            log.warning('会员充值子进程异常：%s', exc)
+        for i, day in enumerate(dates):
+            base = 80 + int(i * 12 / max(1, len(dates)))
+            if on_stage:
+                on_stage(f'会员充值 {day}', base)
+            try:
+                got = self.fetch_recharge_day(day, stores)
+            except Exception as exc:
+                failures.append(f'会员充值 {day}: {exc}')
+                log.warning('会员充值抓取失败 %s：%s（本轮该日充值保留库中旧值，'
+                            '下个抓取周期自动重试）', day, exc)
+                continue
+            filled = 0
+            for r in rows:
+                if r.biz_date != day:
+                    continue
+                info = got.get(r.store_id)
+                if info:
+                    r.recharge = round(float(info.get('amount') or 0), 2)
+                    r.recharge_count = int(info.get('count') or 0)
+                else:
+                    # 报表确认该店当日无充值：真实 0
+                    r.recharge = 0.0
+                    r.recharge_count = 0
+                filled += 1
+            total_amt = sum(r.recharge or 0 for r in rows if r.biz_date == day)
+            log.info('会员充值 %s 已并入本批：%d 家门店，合计 %.2f 元',
+                     day, filled, total_amt)

@@ -9,6 +9,7 @@
 '''
 from __future__ import annotations
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 from scraper.alerter import emit_alert
@@ -35,19 +36,66 @@ def _notify_hooks(result: dict) -> None:
             log.warning('抓取完成钩子执行失败：%s', exc)
 
 
-def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None) -> dict:
+# 抓取完成钩子：抓取/回填成功入库后依次调用，用于把数据即时持久化到外部存储（如 MySQL）。
+# 保持 scraper 不依赖 server：具体实现由入口层（run.py）注册，钩子异常不影响抓取结果。
+post_fetch_hooks: list[Callable[[dict], None]] = []
+
+# 抓取进度共享状态：pipeline 各阶段更新，webapp /api/status 读取后展示在页面。
+# 线程安全：dict 赋值在 CPython 下原子，读取端取快照即可。
+crawl_progress: dict = {
+    'running': False,
+    'stage': '',
+    'progress': 0,
+    'detail': '',
+    'trigger': '',
+    'started_at': None,
+    'finished_at': None,
+}
+
+
+def _set_progress(progress: Optional[int] = None, stage: Optional[str] = None,
+                  detail: Optional[str] = None, trigger: Optional[str] = None,
+                  running: Optional[bool] = None) -> None:
+    if progress is not None:
+        crawl_progress['progress'] = max(0, min(100, int(progress)))
+        crawl_progress['detail'] = detail or crawl_progress['detail']
+    if stage is not None:
+        crawl_progress['stage'] = stage
+    if trigger is not None:
+        crawl_progress['trigger'] = trigger
+    if running is not None:
+        crawl_progress['running'] = running
+
+
+def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
+                    trigger: str = '手动') -> dict:
     '''执行一次完整抓取周期；抓取失败时记录日志并抛出异常。
 
-    weather 传入 WeatherService 时，营业额入库成功后按同一周期刷新城市天气；
-    ratings 传入 RatingsService 时，按同一周期刷新平台评分。
+    trigger 记录触发来源（手动按钮 / 定时调度 / 启动首轮），随进度状态
+    展示并写入抓取日志。weather 传入 WeatherService 时，营业额入库成功
+    后按同一周期刷新城市天气；评分（ratings）不再随周期抓取，由入口层
+    的每日任务（上午 8:00）单独调度。
     '''
     mode = (cfg.site.mode or 'mock').lower()
     started = utc_now_str()
-    if mode == 'mock':
-        rows = _fetch_mock(cfg)
-        failures = []
-    else:
-        rows, failures = _fetch_pzcatering(cfg)
+    _set_progress(running=True, stage='准备抓取', progress=1,
+                  detail=trigger, trigger=trigger, )
+    crawl_progress['started_at'] = started
+    crawl_progress['finished_at'] = None
+    log.info('抓取开始（触发来源：%s，模式：%s）', trigger, mode)
+    try:
+        if mode == 'mock':
+            rows = _fetch_mock(cfg)
+            failures = []
+        else:
+            _set_progress(stage='登录报表服务', progress=3)
+            rows, failures = _fetch_pzcatering(
+                cfg, trigger=trigger,
+                on_stage=lambda stage, pct: _set_progress(stage=stage, progress=pct))
+    except Exception:
+        _set_progress(running=False, stage='抓取失败', progress=0)
+        crawl_progress['finished_at'] = utc_now_str()
+        raise
     if not rows:
         message = '抓取结果为空'
         if failures:
@@ -56,32 +104,44 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None) ->
         emit_alert(db, 'critical', 'fetch_failed', SYSTEM_STORE_ID, '系统',
                    f'营业额抓取失败：{message}', today_str(),
                    webhook_url=cfg.alert.webhook_url)
+        _set_progress(running=False, stage='抓取失败', progress=0)
+        crawl_progress['finished_at'] = utc_now_str()
+        log.error('抓取结束（失败）：耗时 %s 秒，%s',
+                  _elapsed(started), message)
         raise RuntimeError(message)
+    _set_progress(stage='营业额入库', progress=93)
     stats = db.upsert_revenue(rows)
     latest_date = max((r.biz_date for r in rows), default='')
     _save_snapshot(db, rows, latest_date)
     db.record_crawl_snapshot(rows, batch_ts=started, source='crawl')
     if latest_date == today_str():
         db.record_intraday(latest_date, source='crawl')
+    _set_progress(stage='刷新天气', progress=95)
     try:
         weather.refresh_async()
     except Exception as exc:
         log.warning('天气刷新触发失败：%s', exc)
-    try:
-        ratings.refresh_async()
-    except Exception as exc:
-        log.warning('评分刷新触发失败：%s', exc)
+    _set_progress(stage='异常检测', progress=97)
     alerts = detect(db, cfg.alert)
     for item in alerts:
         emit_alert(db, item['level'], item['rule'], item['store_id'],
                    item['store_name'], item['message'], item['biz_date'],
                    item['value'], webhook_url=cfg.alert.webhook_url)
+    recharge_dates_ok = sorted({r.biz_date for r in rows
+                                if r.recharge is not None})
     message = (f'新增 {stats["inserted"]} 条，更新 {stats["updated"]} 条，'
                f'触发告警 {len(alerts)} 条')
+    if recharge_dates_ok:
+        amt = sum(r.recharge or 0 for r in rows if r.recharge is not None)
+        message += f'，充值 {len(recharge_dates_ok)} 天合计 {amt:,.2f} 元'
     if failures:
         message += f'，失败 {len(failures)} 条（如：{failures[0][:80]}）'
     db.insert_fetch_log(started, utc_now_str(), 'success', mode, len(rows), message)
-    log.info('抓取完成：%d 条记录（%s 模式），%s', len(rows), mode, message)
+    finished = utc_now_str()
+    log.info('抓取结束：%d 条记录（%s 模式），耗时 %s 秒，%s',
+             len(rows), mode, _elapsed(started), message)
+    _set_progress(stage='抓取完成', progress=100, running=False)
+    crawl_progress['finished_at'] = finished
     result = {
         'records': len(rows),
         'inserted': stats['inserted'],
@@ -94,22 +154,38 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None) ->
     return result
 
 
+def _elapsed(started: str) -> int:
+    '''按「YYYY-MM-DD HH:MM:SS」本地时间串计算已用秒数；解析失败返回 0。'''
+    try:
+        begin = datetime.strptime(started, '%Y-%m-%d %H:%M:%S')
+        return max(0, int((datetime.now() - begin).total_seconds()))
+    except ValueError:
+        return 0
+
+
 def _fetch_mock(cfg: AppConfig) -> list:
     crawler = PosCrawler(cfg.site)
     return crawler.fetch_with_retry()
 
 
-def _fetch_pzcatering(cfg: AppConfig, days: Optional[int] = None) -> tuple[list, list[str]]:
+def _fetch_pzcatering(cfg: AppConfig, days: Optional[int] = None,
+                      trigger: str = '',
+                      on_stage: Optional[Callable[[str, int], None]] = None
+                      ) -> tuple[list, list[str]]:
     crawler = PzcateringCrawler(cfg.site, workers=cfg.schedule.workers)
     use_days = days or cfg.schedule.fetch_days
     total_hint = {'n': 0}
 
     def _progress(done: int, total: int) -> None:
         total_hint['n'] = total
+        pct = 3 + int(done * 77 / max(1, total))  # 营业额阶段占 3%~80%
+        if on_stage:
+            on_stage(f'营业额 {done}/{total} 门店×日', pct)
         if done == total or done % 20 == 0:
-            log.info('抓取进度：%d/%d', done, total)
+            log.info('抓取进度：%d/%d（%d%%）', done, total, pct)
 
-    rows, failures = crawler.fetch_recent(use_days, on_progress=_progress)
+    rows, failures = crawler.fetch_recent(use_days, on_progress=_progress,
+                                          on_stage=on_stage)
     total = len(rows) + len(failures)
     if total > 0 and len(failures) > total / 2:
         raise RuntimeError(f'抓取失败率过高：{len(failures)}/{total}，如：{failures[0][:120]}')
@@ -214,6 +290,8 @@ def _save_snapshot(db: Database, rows: list, biz_date: str) -> None:
                     'tables': getattr(r, 'tables', 0),
                     'guests': getattr(r, 'guests', 0),
                     'biz_type': getattr(r, 'biz_type', ''),
+                    'recharge': getattr(r, 'recharge', None),
+                    'recharge_count': getattr(r, 'recharge_count', None),
                     'categories': getattr(r, 'categories', {}),
                     'payments': getattr(r, 'payments', {}),
                 }

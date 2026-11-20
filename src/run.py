@@ -26,7 +26,7 @@ from scraper.logging_setup import get_logger, setup_logging
 from scraper.pipeline import run_backfill, run_fetch_cycle, run_recharge_backfill
 from server.database import Database, utc_now_str
 from server.ratings import RatingsService
-from server.scheduler import MonitorScheduler
+from server.scheduler import DailyScheduler, MonitorScheduler
 from server.weather import WeatherService
 from server.webapp import create_app, write_demo_data
 
@@ -144,17 +144,21 @@ def main() -> None:
 
     def _scheduled_cycle() -> dict:
         '''定时抓取包装：同步维护 webapp 的抓取状态，让页面在定时抓取
-        期间也能看到「抓取中…」（此前只有手动「立即抓取」按钮会置位，
-        定时抓取时页面不知道服务在忙，倒计时只能退化为 20 秒兜底）。'''
+        期间也能看到「抓取中…」与实时进度（此前只有手动「立即抓取」
+        按钮会置位，定时抓取时页面不知道服务在忙）。'''
         import server.webapp as _webapp
         _webapp._crawl_state.update(running=True, started_at=utc_now_str(),
                                     ok=None, message='定时抓取进行中')
         try:
-            return run_fetch_cycle(cfg, db, weather, ratings)
+            return run_fetch_cycle(cfg, db, weather, ratings, trigger='定时')
         finally:
             _webapp._crawl_state.update(running=False, finished_at=utc_now_str())
 
     scheduler = MonitorScheduler(cfg, _scheduled_cycle)
+    # 评分改为每天上午 8:00 抓取一次（不再随 30 分钟营业额周期刷新）；
+    # 服务在 8 点后启动时当天先补跑一次，避免评分缺失
+    daily_ratings = DailyScheduler(hour=8, minute=0, fn=ratings.refresh_async,
+                                   task_name='平台评分抓取')
 
     def _first_fetch() -> bool:
         '''执行启动时首轮抓取，返回是否成功。'''
@@ -179,6 +183,7 @@ def main() -> None:
                      name='first-fetch').start()
 
     scheduler.start()
+    daily_ratings.start()
     if mysql_sync:
         mysql_sync.start()
 
@@ -189,6 +194,7 @@ def main() -> None:
                 time.sleep(3600)
         except KeyboardInterrupt:
             scheduler.stop()
+            daily_ratings.stop()
             if mysql_sync:
                 mysql_sync.stop()
             return
@@ -206,11 +212,13 @@ def main() -> None:
         app.run(host=cfg.web.host, port=port, debug=False, threaded=True, use_reloader=False)
     except KeyboardInterrupt:
         scheduler.stop()
+        daily_ratings.stop()
         if mysql_sync:
             mysql_sync.stop()
         return
     finally:
         scheduler.stop()
+        daily_ratings.stop()
         if mysql_sync:
             mysql_sync.stop()
 

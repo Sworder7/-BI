@@ -220,8 +220,10 @@ class Database:
                     '                         discount_amount=excluded.discount_amount,\n'
                     '                         tables=excluded.tables, guests=excluded.guests,\n'
                     '                         open_rate=excluded.open_rate, seat_rate=excluded.seat_rate,\n'
-                    '                         recharge=excluded.recharge,\n'
-                    '                         recharge_count=excluded.recharge_count,\n'
+                    # 充值为 None 表示本轮报表抓取失败：COALESCE 保留库中旧值，
+                    # 由下个抓取周期自动补齐；成功则写入真实值（含报表确认的 0）
+                    '                         recharge=COALESCE(?, recharge),\n'
+                    '                         recharge_count=COALESCE(?, recharge_count),\n'
                     '                         metrics_json=excluded.metrics_json,\n'
                     '                         fetched_at=excluded.fetched_at, source=excluded.source',
                     (row.store_id, row.biz_date,
@@ -233,9 +235,12 @@ class Database:
                      int(getattr(row, 'guests', 0) or 0),
                      getattr(row, 'open_rate', None),
                      getattr(row, 'seat_rate', None),
-                     float(getattr(row, 'recharge', 0) or 0),
-                     int(getattr(row, 'recharge_count', 0) or 0),
-                     metrics, fetched_at, row.source))
+                     # INSERT 值：None→0（NOT NULL 约束）；随后两个 COALESCE
+                     # 参数传原值，None 时保留库中旧充值
+                     (float(row.recharge) if row.recharge is not None else 0),
+                     (int(row.recharge_count) if row.recharge_count is not None else 0),
+                     metrics, fetched_at, row.source,
+                     row.recharge, row.recharge_count))
                 conn.execute(
                     'INSERT INTO stores (store_id, store_name, city, biz_type,\n'
                     '                                       first_seen, last_seen)\n'
