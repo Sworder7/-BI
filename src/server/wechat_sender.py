@@ -94,7 +94,8 @@ def _connect_wechat():
                 return app.window(title=_WINDOW_TITLE)
             except Exception:
                 continue
-    raise RuntimeError('未找到微信主窗口：请确认本机微信 PC 版已启动并登录')
+    raise RuntimeError('未找到微信主窗口：请确认本机微信 PC 版已登录，'
+                       '且主窗口保持打开（不要最小化到任务栏托盘）')
 
 
 # ---------------------------------------------------------------- 对外接口
