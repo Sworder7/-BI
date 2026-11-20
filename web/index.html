@@ -3241,7 +3241,9 @@
       softJson(ydayUrl(yd.date)),
       softJson(ydayUrl(yd.prevDate)),
       // 昨日评分基准（评分日报归档），供明细表三平台评分涨跌配色
-      softJson("geo/rating_daily.json")
+      softJson("geo/rating_daily.json"),
+      // 抖音评分日报：chg.douyin 在抖音日报里单独计算，需在此合并
+      softJson("geo/douyin_rating_daily.json")
     ]).then(function (results) {
       // 竞态防护：期间用户又切换了门店/日期/窗口期，本轮数据已过期，静默丢弃
       if (seq !== state.loadSeq) return;
@@ -3284,11 +3286,26 @@
       ((yb && yb.stores) || []).forEach(function (s) {
         if (s.chg) state.ydayRatingsChg[String(s.store_id)] = s.chg;
       });
+      // 合并抖音日报的涨跌（douyin chg 只存在于 douyin_rating_daily.json）
+      var ybd = results[15] || null;
+      ((ybd && ybd.stores) || []).forEach(function (s) {
+        if (!s.chg || !s.chg.douyin) return;
+        var sid = String(s.store_id);
+        if (!state.ydayRatingsChg[sid]) state.ydayRatingsChg[sid] = {};
+        state.ydayRatingsChg[sid].douyin = s.chg.douyin;
+      });
       state.ydayRatings = {};
       ((yb && yb.stores) || []).forEach(function (s) {
         state.ydayRatings[String(s.store_id)] = {
           meituan: s.meituan, dianping: s.dianping, douyin: s.douyin
         };
+      });
+      // 抖音日报里的评分补进基准（rating_daily.json 不含抖音列）
+      ((ybd && ybd.stores) || []).forEach(function (s) {
+        if (s.douyin === null || s.douyin === undefined) return;
+        var sid = String(s.store_id);
+        if (state.ydayRatings[sid]) state.ydayRatings[sid].douyin = s.douyin;
+        else state.ydayRatings[sid] = { meituan: null, dianping: null, douyin: s.douyin };
       });
       state.demo = false;
       state.hasReal = true;

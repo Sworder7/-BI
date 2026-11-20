@@ -151,11 +151,12 @@ def _match_store_id(poi_name: str, name_map: dict[str, str]) -> str | None:
 
 
 def _extract_summary(payload: dict) -> dict:
-    '''queryPoiSummaryPCNew 响应 -> {score, review_count, mid_bad_count}；
-    无数据返回空 dict。
+    '''queryPoiSummaryPCNew 响应 -> {score, review_count}；无数据返回空 dict。
 
     响应可能是 {"data": {...}} 或 {"data": {"data": {...}}} 双层嵌套，逐层剥开。
-    midBadCount 为中差评数（美团/点评评价统计），缺失时返回 None。
+    注意：响应里的 midBadCount 是「累计中差评数」（如建邺店 2194 条评价中 60 条），
+    不是「新增」，不能写入 mid_bad_count（会被误当新增展示）；
+    新中差评数统一由评分日报（报表集市「新中差评数」列）每日回填。
     '''
     obj = payload
     for _ in range(2):
@@ -171,13 +172,7 @@ def _extract_summary(payload: dict) -> dict:
             review_count = int(str(obj.get('totalCount', '')).strip() or 0)
         except (TypeError, ValueError):
             review_count = None
-        try:
-            mid_bad = obj.get('midBadCount')
-            mid_bad = int(mid_bad) if mid_bad is not None else None
-        except (TypeError, ValueError):
-            mid_bad = None
-        return {'score': round(score, 2), 'review_count': review_count,
-                'mid_bad_count': mid_bad}
+        return {'score': round(score, 2), 'review_count': review_count}
     except (TypeError, ValueError):
         return {}
 
