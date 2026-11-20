@@ -534,6 +534,65 @@ class Database:
                 'fetched_at': fetched_at, 'source': source}
         return out
 
+    def ratings_on(self, biz_date):
+        """按业务日期取评分快照（评分日报口径），供明细表跟随窗口日期切换。
+
+        返回 {'date', 'prev_date', 'stores', 'chg'}：
+          stores: store_id -> platform -> {rating, review_count, mid_bad_count,
+                                           mid_reply_rate, fetched_at, source}
+          chg:    {'rating': {sid: {platform: 分差}},
+                   'mid_bad': {sid: {'meituan'|'douyin': 条数差}},
+                   'reply':   {sid: {'meituan'|'douyin': 百分点差}}}
+        涨跌基准取该业务日之前最近一个有数据的统计日；该业务日无日报数据
+        （例如当日 08:00 尚未抓取）时返回 None，由调用方回退实时缓存。
+        """
+        with self.connect() as conn:
+            rows = conn.execute(
+                'SELECT store_id, platform, rating, mid_bad_count, mid_reply_rate,'
+                ' updated_at, source FROM rating_daily_scores WHERE biz_date=?',
+                (biz_date,)).fetchall()
+            if not rows:
+                return None
+            prev_date = conn.execute(
+                'SELECT MAX(biz_date) FROM rating_daily_scores WHERE biz_date<?',
+                (biz_date,)).fetchone()[0]
+            prev_rows = []
+            if prev_date:
+                prev_rows = conn.execute(
+                    'SELECT store_id, platform, rating, mid_bad_count, mid_reply_rate'
+                    ' FROM rating_daily_scores WHERE biz_date=?', (prev_date,)).fetchall()
+
+        stores = {}
+        for store_id, platform, rating, mid_bad, reply_rate, at, source in rows:
+            stores.setdefault(store_id, {})[platform] = {
+                'rating': rating, 'review_count': None,
+                'mid_bad_count': mid_bad,
+                'mid_reply_rate': reply_rate,
+                'fetched_at': at, 'source': source}
+
+        prev = {(sid, pf): (rt, mb, rr) for sid, pf, rt, mb, rr in prev_rows}
+        rating_chg, mid_bad_chg, reply_chg = {}, {}, {}
+        for (store_id, platform), (p_rating, p_mid, p_reply) in prev.items():
+            cur = stores.get(store_id, {}).get(platform)
+            if not cur:
+                continue
+            key = 'douyin' if platform == 'douyin' else 'meituan'
+            if cur['rating'] is not None and p_rating is not None:
+                delta = round(float(cur['rating']) - float(p_rating), 2)
+                if delta:
+                    rating_chg.setdefault(store_id, {})[platform] = delta
+            if cur['mid_bad_count'] is not None and p_mid is not None:
+                delta = int(cur['mid_bad_count']) - int(p_mid)
+                if delta:
+                    mid_bad_chg.setdefault(store_id, {})[key] = delta
+            if cur['mid_reply_rate'] is not None and p_reply is not None:
+                delta = round(float(cur['mid_reply_rate']) - float(p_reply), 1)
+                if delta:
+                    reply_chg.setdefault(store_id, {})[key] = delta
+        return {'date': biz_date, 'prev_date': prev_date, 'stores': stores,
+                'chg': {'rating': rating_chg, 'mid_bad': mid_bad_chg,
+                        'reply': reply_chg}}
+
     def store_ids_by_name(self):
         """门店名称 -> store_id 映射（评分导入按名称匹配用）。"""
         with self.connect() as conn:

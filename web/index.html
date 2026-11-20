@@ -1154,6 +1154,7 @@
         <div class="empty" id="table-empty" hidden>暂无门店营业额数据</div>
       </div>
       <div class="legend-note" id="weather-note" hidden>天气数据暂未获取到，稍后随抓取自动补齐</div>
+      <div class="legend-note" id="ratings-date-note" hidden></div>
       <div class="legend-note" id="ratings-note" hidden>平台评分未接入：美团/大众点评由经营参谋评分日报自动回填，抖音由生意经报表集市评分日报每日 09:25 自动回填；缺失的平台显示「--」</div>
       <div class="legend-note" id="yday-note">昨日营业额：取所选统计窗口结束日的前一天（窗口为今日则展示昨日营业额，窗口为昨日则展示前天）；环比对比上周同一天（周三对上周三），跨周/跨月/跨年由日历自动推算；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店</div>
     </div>
@@ -3071,6 +3072,7 @@
     updateRatingCells();
     updateMidBadCells();
     updateReplyCells();
+    updateRatingsDateNote();
   }
 
   /* 数值单元格统一包一层 .rt-val 容器：右侧预留箭头位，数字与列头文字共用右对齐线 */
@@ -3201,6 +3203,30 @@
       function (r) { return r.douyin || {}; },
       function (r) { return (r.douyin || {}).mid_bad_count; },
       "抖音回复率（评价回复率）");
+  }
+
+  /* 评分口径说明：明示明细表评分/中差评/回复率对应的业务日，
+     窗口切到历史日期时一眼可见「这列数是哪天的」 */
+  function updateRatingsDateNote() {
+    var el = document.getElementById("ratings-date-note");
+    if (!el) return;
+    var snap = state.ratingsSnapshotDate || "";
+    var prev = state.ydayRatingsPrevDate || "";
+    var msg;
+    if (snap) {
+      msg = "评分 / 新中差评数 / 回复率：按 " + snap + " 评分日报口径" +
+        (prev ? "（涨跌对比 " + prev + "）" : "") +
+        (snap === state.end ? ""
+          : "；所选窗口结束日 " + state.end + " 无评分日报，已回落到最近可用日期");
+    } else {
+      var latest = state.ydayRatingsDate || "";
+      msg = "评分 / 新中差评数 / 回复率：取最近一次评分日报" +
+        (latest ? "（" + latest + "）" : "") +
+        (latest && state.end > latest
+          ? "；" + state.end + " 的报告尚未生成（每日 08:00 抓取）" : "");
+    }
+    el.textContent = msg;
+    el.hidden = false;
   }
 
   /* 平台评分列：美团/大众点评/抖音；未接入或无数据显示「--」并在表下提示 */
@@ -3387,7 +3413,8 @@
       getJson(intradayUrl),
       getJson("api/ticker"),
       getJson("api/weather"),
-      getJson("api/ratings"),
+      // 评分/中差评/回复率按窗口结束日取数（评分日报 biz_date 口径），与营业额同窗口
+      getJson("api/ratings?date=" + encodeURIComponent(state.end)),
       softJson(ydayUrl(yd.date)),
       softJson(ydayUrl(yd.prevDate)),
       // 昨日评分基准（评分日报归档），供明细表三平台评分涨跌配色
@@ -3487,6 +3514,16 @@
         if (!state.ydayReplyChg[sid]) state.ydayReplyChg[sid] = {};
         state.ydayReplyChg[sid].douyin = s.reply_chg.douyin;
       });
+      // 窗口日期对应的评分快照（评分日报口径）：切到历史日期时，评分/中差评/回复率
+      // 及其涨跌都必须换成该业务日数据，不能沿用最新一份日报
+      var rsnap = results[11] || null;
+      state.ratingsSnapshotDate = (rsnap && rsnap.mode === "daily") ? (rsnap.date || "") : "";
+      if (state.ratingsSnapshotDate && rsnap.chg) {
+        state.ydayRatingsPrevDate = rsnap.prev_date || "";
+        state.ydayRatingsChg = rsnap.chg.rating || {};
+        state.ydayMidChg = rsnap.chg.mid_bad || {};
+        state.ydayReplyChg = rsnap.chg.reply || {};
+      }
       state.demo = false;
       state.hasReal = true;
       state.linkError = null;

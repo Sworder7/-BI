@@ -375,11 +375,36 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
     @app.get('/api/ratings')
     def api_ratings():
-        """各门店平台评分（meituan/dianping/douyin）；未接入平台为空。"""
+        """各门店平台评分（meituan/dianping/douyin）；未接入平台为空。
+
+        带 date=YYYY-MM-DD 时按该业务日的评分日报口径返回（含评分/新中差评数/
+        回复率及相对上一统计日的涨跌），使明细表与所选窗口日期对齐：
+        - 该日有日报数据 → mode=daily，取当日快照
+        - 该日早于今天但无日报（归档前/报表缺失）→ mode=daily，返回空集（前端显示 --），
+          避免拿最新一天的评分冒充历史日期
+        - 当日或未来日期 → 回退实时缓存（当天报告 08:00 才生成），mode=live
+        """
         from server.ratings import backend_status
         status = (ratings.backend_status() if ratings is not None
                   else backend_status())
-        return jsonify(available=True, backends=status, stores=db.ratings_all())
+        day = (request.args.get('date') or '').strip()
+        if day:
+            try:
+                date.fromisoformat(day)
+            except ValueError:
+                day = ''
+        if day:
+            snap = db.ratings_on(day)
+            if snap:
+                return jsonify(available=True, backends=status, mode='daily',
+                               date=snap['date'], prev_date=snap['prev_date'],
+                               stores=snap['stores'], chg=snap['chg'])
+            if day < date.today().isoformat():
+                empty = {'rating': {}, 'mid_bad': {}, 'reply': {}}
+                return jsonify(available=True, backends=status, mode='daily',
+                               date=day, prev_date=None, stores={}, chg=empty)
+        return jsonify(available=True, backends=status, mode='live',
+                       stores=db.ratings_all())
 
     @app.get('/api/stores')
     def api_stores():
