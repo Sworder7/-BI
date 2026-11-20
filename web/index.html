@@ -460,6 +460,8 @@
   /* 平台评分列涨跌配色（中式惯例：涨红跌绿），基准为昨日评分日报 */
   td.rt.rt-up { color: var(--up); font-weight: 600; }
   td.rt.rt-down { color: var(--down); font-weight: 600; }
+  /* 评分涨跌小箭头：小字号内联，不影响列宽与布局 */
+  td .rt-arrow { display: inline-block; font-size: 10px; font-weight: 600; margin-left: 3px; font-family: var(--mono); white-space: nowrap; }
   td .tag { font-size: 11.5px; color: #9dc0dd; background: rgba(86, 190, 255, .1); border: 1px solid rgba(86, 190, 255, .16); border-radius: 5px; padding: 1px 7px; }
   td .muted { color: var(--text-3); }
   .rank-badge {
@@ -3014,6 +3016,16 @@
     updateRatingCells();
   }
 
+  /* 评分涨跌小箭头：与评分同行，小字号不撑宽布局；分值精度与评分展示一致 */
+  function appendRtArrow(td, sym, diff) {
+    var txt = Math.abs(diff).toFixed(1);
+    if (txt === "0.0") txt = Math.abs(diff).toFixed(2);   // 极小变化避免显示 0.0
+    var span = document.createElement("span");
+    span.className = "rt-arrow";
+    span.textContent = sym + txt;
+    td.appendChild(span);
+  }
+
   /* 平台评分列：美团/大众点评/抖音；未接入或无数据显示「--」并在表下提示 */
   function updateRatingCells() {
     var cells = document.querySelectorAll("td[data-rt-store]");
@@ -3039,9 +3051,11 @@
           if (diff > 0.001) {
             td.classList.add("rt-up");
             td.title += " · " + dayTag + "+" + diff.toFixed(1);
+            appendRtArrow(td, "▲", diff);
           } else if (diff < -0.001) {
             td.classList.add("rt-down");
             td.title += " · " + dayTag + diff.toFixed(1);
+            appendRtArrow(td, "▼", diff);
           } else {
             td.title += " · " + dayTag + "持平";
           }
