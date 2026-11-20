@@ -591,34 +591,52 @@ class _UI:
         """预览表头已选指标集合（点击勾选框前先读它，避免盲目切换）。"""
         got = set()
         for nm, c, r, d in self.texts(None, ('Text',)):
-            if nm in ('门店ID', '门店名称', '门店评分') and \
-                    py + 2 <= r.top <= py + 90 and 240 <= r.left <= 1000:
+            if nm in ('门店ID', '门店名称', '门店评分', '累计中差评数',
+                      '新增中差评数', '新中差评数') and \
+                    py + 2 <= r.top <= py + 90 and 240 <= r.left <= 1100:
                 got.add(nm)
         return got
 
     def _ensure_indicators(self):
-        """确保 门店ID / 门店名称 / 门店评分 三个指标被勾选（读预览表头校验）。"""
+        """确保 门店ID / 门店名称 / 门店评分 / 新增中差评数 四个指标被勾选（读预览表头校验）。
+
+        「新增中差评数」在指标面板「履约」分组右半区（x≈1317，2026-11-20 实测），
+        查找区域需放宽到 x<=1700。若模板只有「累计中差评数」列，入库时用
+        当日累计-前日累计 推导新增（persist 兜底）。指标列表可能需要滚动，
+        勾选完成后滚回页面顶部，保证后续「统计周期」「创建下载任务」可见。
+        """
         py = self._preview_top()
         have = self._preview_header(py)
-        for need in ('门店ID', '门店名称', '门店评分'):
+        scrolled = 0
+        for need in ('门店ID', '门店名称', '门店评分', '新增中差评数'):
             if need in have:
                 continue
             ok = False
-            for dx in (-24, -15, 0):
-                el = self.find(need, 'Text', (340, 250, 700, py))
+            for attempt in range(8):
+                el = self.find(need, 'Text', (340, 250, 1700, py))
                 if el is None:
-                    break
+                    # 指标项不在屏内：向下轻滚后重找
+                    self.wheel(-2)
+                    scrolled += 2
+                    py = self._preview_top()
+                    time.sleep(1)
+                    continue
                 r = el.element_info.rectangle
-                self.click_xy(r.left + dx if dx < 0 else (r.left + r.right) / 2,
-                              (r.top + r.bottom) / 2)
-                time.sleep(2.5)
-                if need in self._preview_header(py if self._preview_top() == py
-                                                else self._preview_top()):
-                    ok = True
+                for dx in (-24, -15, 0):
+                    self.click_xy(r.left + dx if dx < 0 else (r.left + r.right) / 2,
+                                  (r.top + r.bottom) / 2)
+                    time.sleep(2.5)
+                    if need in self._preview_header(py if self._preview_top() == py
+                                                    else self._preview_top()):
+                        ok = True
+                        break
+                if ok:
                     break
             if not ok:
                 raise RuntimeError('未能勾选指标「%s」（勾选框点击未生效）' % need)
             time.sleep(1)
+        if scrolled:
+            self.wheel(min(12, scrolled))   # 滚回顶部，后续步骤的坐标基准不受影响
 
     def _range_covers(self, val):
         """统计周期值 'YYYY-MM-DD ～ YYYY-MM-DD' 是否覆盖业务日期。"""
@@ -930,8 +948,27 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
     rows = val.get('rows_biz') or val['rows']
     name_map = build_name_map(con)
     now = fmt(local_now(cfg))
-    # 「新增中差评数」为可选列：报表集市模板含该列即自动解析入库，缺列时记 None
+    # 「新增中差评数」为可选列：报表集市模板含该列即直接解析；
+    # 实际模板只有「累计中差评数」指标，用 当日累计-前日累计 推导新增
     mid_col = col.get('新增中差评数') or col.get('新中差评数')
+    cum_col = col.get('累计中差评数')
+    cum_prev = {}
+    if cum_col and not mid_col:
+        dcol = col['天']
+        prev_dates = sorted({norm_date(r.get(dcol)) for r in rows} - {''})
+        prev_dates = [d for d in prev_dates if d < biz_date]
+        if prev_dates:
+            prev_d = prev_dates[-1]
+            for r in rows:
+                if norm_date(r.get(dcol)) != prev_d:
+                    continue
+                poi = (r.get(col['门店名称']) or '').strip()
+                v = parse_count(r.get(cum_col))
+                if poi and v is not None:
+                    cum_prev[poi] = v
+        if not cum_prev:
+            print('%s | WARN | 报表内无业务日期前一天的数据行，'
+                  '无法推导「新增中差评数」，本日将记空' % fmt(local_now(cfg)))
     daily, live, stores = [], [], {}
     for r in rows:
         poi = r.get(col['门店名称']) or ''
@@ -939,7 +976,15 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
         if not m:
             continue
         sid, sname, city = m
-        mid_bad = parse_count(r.get(mid_col)) if mid_col else None
+        if mid_col:
+            mid_bad = parse_count(r.get(mid_col))
+        elif cum_col:
+            cur = parse_count(r.get(cum_col))
+            prev = cum_prev.get(poi.strip())
+            mid_bad = (cur - prev) if (cur is not None and prev is not None
+                                       and cur >= prev) else None
+        else:
+            mid_bad = None
         rec = stores.setdefault(sid, {'store_id': sid, 'store_name': sname,
                                       'city': city, 'douyin': None,
                                       'mid_bad': None, 'updated_at': now})
