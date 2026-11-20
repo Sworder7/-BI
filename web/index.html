@@ -972,6 +972,10 @@
   .rd-card .rd-item .rd-scores b { color: var(--cyan); font-weight: 600; }
   .rd-card .rd-item .rd-scores b.dpc { color: var(--violet); }
   .rd-card .rd-item .rd-scores .na { color: var(--text-3); }
+  /* 每店「新增中差评数 / 回复率」行：与评分行同结构，字号略小；
+     回复率未满 100% 绿色提醒（与明细表口径一致） */
+  .rd-card .rd-item .rd-scores.rd-extra { font-size: 12px; }
+  .rd-card .rd-item .rd-scores .rlow { color: var(--down); }
   /* 评分涨跌提示（中式惯例：涨红跌绿），基准为上一统计日评分日报 */
   .rd-card .rd-item .rd-scores .chg { font-size: 11px; font-weight: 600; margin-left: 4px; font-family: var(--mono); }
   .rd-card .rd-item .rd-scores .chg.up { color: var(--up); }
@@ -1204,7 +1208,7 @@
     </div>
     <div class="card span2 rd-card" id="card-rating-daily">
       <div class="card-head">
-        <h2>昨日评分日报</h2>
+        <h2 id="rd-title">评分日报</h2>
         <span class="hint" id="rd-meta">加载中…</span>
       </div>
       <div class="legend-note" id="rd-status" hidden></div>
@@ -1213,7 +1217,7 @@
     </div>
     <div class="card span2 rd-card" id="card-rating-douyin">
       <div class="card-head">
-        <h2>昨日评分日报（抖音）</h2>
+        <h2 id="dyd-title">评分日报（抖音）</h2>
         <span class="hint" id="dyd-meta">加载中…</span>
       </div>
       <div class="legend-note" id="dyd-status" hidden></div>
@@ -4450,7 +4454,7 @@
   poll();
 })();
 
-/* ========= 昨日评分日报（美团 + 抖音，同一渲染逻辑） ========= */
+/* ========= 评分日报卡片（美团 + 抖音，同一渲染逻辑；标题跟随实际业务日期） ========= */
 (function () {
   var TZ = "Asia/Shanghai";
   var fmt = null;
@@ -4484,16 +4488,62 @@
       : '<span class="chg down" title="较上一统计日下降 ' + txt + '">▼' + txt + '</span>';
   }
 
+  /* 每店自身的新增中差评数与回复率（数据源为该门店在日报中的独立行，不合并不摊派）。
+     回复率沿用明细表语义：当天新增中差评 0 条（无需回复）或无数据时显示「--」横线；
+     有差评未回复完（<100%）显示绿色提醒，满 100% 保持默认色。 */
+  function metricsHtml(s, pk) {
+    var bad = s.mid_bad;
+    var rr = s.reply_rate;
+    var badHtml, rrHtml, badTip = "", rrTip = "";
+
+    if (bad === null || bad === undefined || bad === "") {
+      badHtml = '<span class="na">--</span>';
+      badTip = "暂无数据";
+    } else {
+      badHtml = "<b>" + esc(bad) + "</b>";
+      var mc = (s.mid_chg || {})[pk];
+      if (mc != null && mc !== 0) {
+        badTip = "较上一统计日 " + (mc > 0 ? "增加 " : "减少 ") + Math.abs(mc);
+      } else if (mc === 0) {
+        badTip = "与上一统计日持平";
+      }
+    }
+
+    if (bad === null || bad === undefined || bad === "" || Number(bad) <= 0) {
+      rrHtml = '<span class="na">--</span>';
+      rrTip = (bad === null || bad === undefined || bad === "")
+        ? "暂无数据" : "当天新增中差评 0 条，无需回复";
+    } else if (rr === null || rr === undefined || rr === "") {
+      rrHtml = '<span class="na">--</span>';
+      rrTip = "暂无数据";
+    } else {
+      var num = Number(rr);
+      rrHtml = num < 100
+        ? '<b class="rlow">' + num.toFixed(1) + "%</b>"
+        : "<b>" + num.toFixed(1) + "%</b>";
+      rrTip = num < 100 ? "有新增中差评未回复完（低于 100%）" : "已全部回复";
+    }
+
+    return '<span class="rd-scores rd-extra">' +
+      '<span class="p-wrap" title="新增中差评数' + (badTip ? " · " + badTip : "") + '"><span class="p">新中差评 </span>' + badHtml + "</span>" +
+      '<span class="p-wrap" title="回复率' + (rrTip ? " · " + rrTip : "") + '"><span class="p">回复率 </span>' + rrHtml + "</span>" +
+      "</span>";
+  }
+
   function init(opts) {
     var meta = document.getElementById(opts.meta);
     var statusEl = document.getElementById(opts.status);
     var list = document.getElementById(opts.list);
+    var titleEl = document.getElementById(opts.title);
     if (!meta || !statusEl || !list) return;
 
     function render(d) {
       var yd = dateStr(-1);
       var ok = d.status === "ok" || d.status === "skipped";
       var stale = d.biz_date && d.biz_date !== yd;
+
+      // 卡片标题跟随评分数据实际业务日期，不再固定「昨日」
+      if (titleEl) titleEl.textContent = opts.titlePrefix + "：" + (d.biz_date || "—");
 
       meta.innerHTML = '业务日期 <span style="color:var(--cyan)">' + esc(d.biz_date || "—") + "</span>" +
         " · 更新 " + esc((d.updated_at || "").replace("T", " ").slice(0, 16));
@@ -4529,6 +4579,7 @@
         return '<div class="rd-item">' +
           '<span class="rd-name" title="' + esc(s.store_name) + '"><span class="city">' + esc(s.city || "") + "</span>" + esc(s.store_name) + "</span>" +
           '<span class="rd-scores">' + cells + "</span>" +
+          metricsHtml(s, opts.scores[0]) +
           '<span class="rd-up">更新 ' + esc((s.updated_at || "").replace("T", " ").slice(5, 16)) + "</span>" +
           "</div>";
       });
@@ -4551,13 +4602,15 @@
 
   init({
     json: "geo/rating_daily.json",
-    meta: "rd-meta", status: "rd-status", list: "rd-list",
+    meta: "rd-meta", status: "rd-status", list: "rd-list", title: "rd-title",
+    titlePrefix: "评分日报",
     scores: ["meituan", "dianping"],
     unavailable: "评分日报数据暂不可用"
   });
   init({
     json: "geo/douyin_rating_daily.json",
-    meta: "dyd-meta", status: "dyd-status", list: "dyd-list",
+    meta: "dyd-meta", status: "dyd-status", list: "dyd-list", title: "dyd-title",
+    titlePrefix: "评分日报（抖音）",
     scores: ["douyin"],
     unavailable: "抖音评分日报数据暂不可用"
   });
