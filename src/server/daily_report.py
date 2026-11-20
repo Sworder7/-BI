@@ -3,17 +3,18 @@
 - 数据口径：最新营业日为「昨日」；「当前」= 窗口期累计（近 period_days 天，
   截至最新营业日，与工作台窗口期口径一致）
 - 版式：表头带生成时间戳；不展示整体门店汇总；
-  营收 TOP10 列为 排名/门店/当前营收/昨日营收/线上占比
-  （按窗口期营收降序；线上占比 = 昨日美团+抖音实收 ÷ 昨日营收）
-  储值 TOP10 列为 排名/门店/当前储值/昨日储值/储值笔数
-  （按窗口期储值降序；储值笔数为窗口期累计笔数）
+  营收 TOP10 列为 排名/门店/当前营收/昨日营收/当日完成率
+  （按窗口期营收降序；当日完成率 = 当日营收 ÷ 当日计划值，
+   与工作台明细表「当日完成率」同源，取 revenue_targets.day_completion 快照）
+  储值 TOP10 列为 排名/门店/当前储值/昨日储值/储值完成率
+  （按窗口期储值降序；储值完成率 = 本月累计储值 ÷ 当月目标，
+   与工作台明细表同源，取 recharge_targets.completion 快照）
 - 保存位置：默认桌面「日报」文件夹（不存在自动创建；桌面路径经注册表解析，
   兼容 OneDrive 重定向），也可用配置 [report] save_dir 覆盖
 - 生成结果：门店快报_<营业日期>.png
 '''
 from __future__ import annotations
 
-import json
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -60,33 +61,14 @@ def report_dir(save_dir: str = '') -> Path:
     return target
 
 
-def _online_pct(record: dict) -> float | None:
-    '''单店当日线上占比 =（美团+抖音实收）÷ 当日营收；无数据返回 None。
-
-    渠道口径与工作台一致（_channel_sums）：新美大实收/美团外卖实收 → 美团，
-    抖音券实收 → 抖音。'''
-    revenue = float(record.get('revenue') or 0)
-    if revenue <= 0:
-        return None
-    try:
-        metrics = json.loads(record.get('metrics_json') or '{}')
-        payments = metrics.get('payments')
-        if not isinstance(payments, dict):
-            payments = {}
-    except (TypeError, ValueError):
-        payments = {}
-    meituan = sum(float(payments.get(k) or 0)
-                  for k in ('新美大实收', '美团外卖实收'))
-    douyin = float(payments.get('抖音券实收') or 0)
-    return (meituan + douyin) / revenue
-
-
 # ---------------------------------------------------------------- 数据读取
 def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
-    '''读取窗口期/最新营业日的营收、储值 TOP10（含线上占比），供绘图使用。
+    '''读取窗口期/最新营业日的营收、储值 TOP10（含目标完成率），供绘图使用。
 
     窗口期 = 近 period_days 天截至最新营业日（与工作台窗口期口径一致）。
     营收榜按窗口期营收降序，储值榜按窗口期储值降序，各取前 10 名。
+    完成率与工作台明细表同源：营收榜取当日完成率（day_completion 快照）、
+    储值榜取储值完成率（completion 快照）。
     '''
     conn = sqlite3.connect(db.db_path)
     conn.row_factory = sqlite3.Row
@@ -97,6 +79,16 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
             raise RuntimeError('数据库中没有营业数据，无法生成日报')
         window_start = (date.fromisoformat(latest)
                         - timedelta(days=max(1, period_days) - 1)).isoformat()
+        # 目标完成率快照（每次抓取后 refresh_target_completions 重算持久化）
+        rev_tg, chg_tg = {}, {}
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'revenue_targets' in tables:
+            rev_tg = {r['store_id']: r['day_completion'] for r in conn.execute(
+                'SELECT store_id, day_completion FROM revenue_targets')}
+        if 'recharge_targets' in tables:
+            chg_tg = {r['store_id']: r['completion'] for r in conn.execute(
+                'SELECT store_id, completion FROM recharge_targets')}
         # 各店最新营业日（昨日口径按各店自身最新数据，避免部分门店缺数时错位）
         latest_by_store = {
             r['store_id']: r['biz_date']
@@ -118,15 +110,15 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
             rec_day = next((r for r in store_rows
                             if r['biz_date'] == latest_day), None)
             item = {
+                'store_id': store_rows[0]['store_id'],
                 'store_name': store_rows[0]['store_name'],
                 'window': round(sum(r[key] or 0 for r in store_rows), 2),
                 'day': round(rec_day[key], 2) if rec_day else 0,
             }
             if key == 'recharge':
-                item['count'] = sum(r.get('recharge_count') or 0
-                                    for r in store_rows)
+                item['chg_pct'] = chg_tg.get(store_rows[0]['store_id'])
             else:
-                item['online_pct'] = _online_pct(rec_day) if rec_day else None
+                item['day_pct'] = rev_tg.get(store_rows[0]['store_id'])
             return item
 
         by_window = lambda item: item['window']  # noqa: E731
@@ -197,8 +189,8 @@ def generate_daily_report(db, save_dir: str = '',
         d.text((MARGIN + 96, y + 12), name.replace('十尾鲜·', ''),
                font=f_name, fill='#1A2233')
 
-    # 两张榜单共用的 5 列横向定位（排名/门店/当前/昨日/占比或笔数）
-    X_CUR, X_DAY, X_TAIL = MARGIN + 415, MARGIN + 645, MARGIN + 830
+    # 两张榜单共用的 5 列横向定位（排名/门店/当前/昨日/完成率）
+    X_CUR, X_DAY, X_TAIL = MARGIN + 415, MARGIN + 645, MARGIN + 800
 
     def head_cells(title, head_fill):
         d.text((MARGIN, y), title, font=font(26, True), fill=head_fill)
@@ -212,8 +204,8 @@ def generate_daily_report(db, save_dir: str = '',
         d.text((X_TAIL, y2 + 10), tail_label, font=f_head, fill='#FFFFFF')
         return y2 + 50
 
-    # 营收表：排名 / 门店 / 当前营收 / 昨日营收 / 线上占比（按当前营收降序）
-    cur_label, day_label, tail_label = '当前营收', '昨日营收', '线上占比'
+    # 营收表：排名 / 门店 / 当前营收 / 昨日营收 / 当日完成率（按当前营收降序）
+    cur_label, day_label, tail_label = '当前营收', '昨日营收', '当日完成率'
     y = TITLE_H
     yy = head_cells('营收 TOP10', '#0E5DA8')
     for i, r in enumerate(rev_top):
@@ -222,14 +214,14 @@ def generate_daily_report(db, save_dir: str = '',
                font=f_num, fill='#0E5DA8')
         d.text((X_DAY, yy + 12), f"¥{r['day']:,.2f}",
                font=f_num, fill='#1A2233')
-        op = r.get('online_pct')
+        dp = r.get('day_pct')
         d.text((X_TAIL, yy + 12),
-               f"{op * 100:.1f}%" if op is not None else '--',
+               f"{dp * 100:.1f}%" if dp is not None else '--',
                font=f_num, fill='#475266')
         yy += ROW_H
 
-    # 储值表：排名 / 门店 / 当前储值 / 昨日储值 / 储值笔数（按当前储值降序）
-    cur_label, day_label, tail_label = '当前储值', '昨日储值', '储值笔数'
+    # 储值表：排名 / 门店 / 当前储值 / 昨日储值 / 储值完成率（按当前储值降序）
+    cur_label, day_label, tail_label = '当前储值', '昨日储值', '储值完成率'
     y = yy + GAP - 10
     yy = head_cells('储值 TOP10', '#C2410C')
     for i, r in enumerate(chg_top):
@@ -238,15 +230,17 @@ def generate_daily_report(db, save_dir: str = '',
                font=f_num, fill='#C2410C')
         d.text((X_DAY, yy + 12), f"¥{r['day']:,.2f}",
                font=f_num, fill='#1A2233')
-        d.text((X_TAIL, yy + 12), f"{r['count']} 笔",
+        cp = r.get('chg_pct')
+        d.text((X_TAIL, yy + 12),
+               f"{cp * 100:.1f}%" if cp is not None else '--',
                font=f_num, fill='#475266')
         yy += ROW_H
 
     d.text((MARGIN, H - 62), '数据来源：十尾鲜 BI 工作台 · 营业日报',
            font=f_footer, fill='#8A93A3')
     d.text((MARGIN, H - 34),
-           f'当前营收/储值 = 近{period_days}天累计（截至 {latest[5:10]}）；'
-           '线上占比 = 昨日美团+抖音实收 ÷ 昨日营收',
+           f'当前营收/储值 = 近{period_days}天累计；'
+           '当日完成率 = 当日营收 ÷ 当日目标；储值完成率 = 本月累计储值 ÷ 当月目标',
            font=f_footer, fill='#8A93A3')
 
     out_dir = report_dir(save_dir)
