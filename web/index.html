@@ -472,9 +472,11 @@
   td.wx.wx-warn { color: var(--amber); font-weight: 600; }
   td.wx.wx-bad { color: var(--up); font-weight: 600; }
   /* 数值容器：右侧预留 22px 箭头位，数字因此与列头文字共用同一条右对齐线；
-     箭头绝对定位钉在容器右下角，不占宽度、不压相邻列 */
+     箭头挂在数字本身的右下角（left:100% 紧贴数字右缘），随数字宽度浮动，
+     不再钉在预留位最右端，避免「数字-箭头」之间出现空隙、视觉上比表头偏右 */
   td .rt-val { position: relative; display: inline-block; padding-right: 22px; }
-  td .rt-arrow { position: absolute; right: 1px; bottom: -1px;
+  td .rt-num { display: inline-block; position: relative; }
+  td .rt-arrow { position: absolute; left: 100%; bottom: -1px; margin-left: 1px;
     font-size: 8.5px; line-height: 1; font-weight: 600; font-family: var(--mono); white-space: nowrap; }
   td .tag { font-size: 11.5px; color: #9dc0dd; background: rgba(86, 190, 255, .1); border: 1px solid rgba(86, 190, 255, .16); border-radius: 5px; padding: 1px 7px; }
   td .muted { color: var(--text-3); }
@@ -3094,7 +3096,8 @@
     updateRatingsDateNote();
   }
 
-  /* 数值单元格统一包一层 .rt-val 容器：右侧预留箭头位，数字与列头文字共用右对齐线 */
+  /* 数值单元格统一包一层 .rt-val 容器：右侧预留箭头位，数字与列头文字共用右对齐线；
+     数字本体再包一层 .rt-num，箭头锚定其右下角 */
   function rtText(td, text) {
     var wrap = td.querySelector(".rt-val");
     if (!wrap) {
@@ -3103,11 +3106,16 @@
       td.textContent = "";
       td.appendChild(wrap);
     }
-    wrap.textContent = text;   // 同时清掉上一次渲染留下的箭头
-    return wrap;
+    wrap.textContent = "";   // 同时清掉上一次渲染留下的箭头
+    var num = document.createElement("span");
+    num.className = "rt-num";
+    num.textContent = text;
+    wrap.appendChild(num);
+    return num;
   }
 
-  /* 涨跌小箭头：挂在 .rt-val 容器内，绝对定位钉在数值右下角，不占宽度 */
+  /* 涨跌小箭头：挂在数字 .rt-num 内，绝对定位紧贴数字右缘（left:100%），
+     即「数字右下角」，不占宽度、不与数字产生空隙 */
   function appendRtArrow(td, sym, diff) {
     var txt;
     if (Number.isInteger(diff)) txt = String(Math.abs(diff));   // 中差评等整数增量
@@ -3115,13 +3123,12 @@
       txt = Math.abs(diff).toFixed(1);
       if (txt === "0.0") txt = Math.abs(diff).toFixed(2);   // 极小变化避免显示 0.0
     }
-    var wrap = td.querySelector(".rt-val");
-    var cur = wrap ? wrap.textContent : td.textContent;
-    wrap = rtText(td, cur);
+    var num = td.querySelector(".rt-val .rt-num");
+    if (!num) return;
     var span = document.createElement("span");
     span.className = "rt-arrow";
     span.textContent = sym + txt;
-    wrap.appendChild(span);   // 钉在数值右下角的预留位，不挤动数字
+    num.appendChild(span);   // 紧贴数字右下角，悬在右侧预留位内
   }
 
   /* 新中差评数列：美团/点评合并口径（meituan 行，缺则回退 dianping 行）；
