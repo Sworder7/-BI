@@ -395,7 +395,13 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         sid = request.args.get('store_id') or 'all'
         prev_day = (_date.fromisoformat(day) - timedelta(days=1)).isoformat()
         if day == _date.today().isoformat():
-            db.record_intraday(day, source='page')
+            # 页面访问补拍分时快照：Windows 上 WAL 库偶发 attempt to write
+            # a readonly database（文件被外部进程短暂锁定），失败只记日志
+            # 不让页面接口 500——快照由抓取周期兜底，缺失仅影响曲线插值点
+            try:
+                db.record_intraday(day, source='page')
+            except Exception as exc:
+                app.logger.warning('分时快照补拍失败（页面口径，抓取周期会补齐）：%s', exc)
         today = db.intraday(day, sid)
         synthetic = False
         if sid != 'all' and not today:
