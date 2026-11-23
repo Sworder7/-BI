@@ -474,8 +474,8 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
     def api_ratings():
         """各门店平台评分（meituan/dianping/douyin）；未接入平台为空。
 
-        带 date=YYYY-MM-DD 时按该业务日的评分日报口径返回（含评分/新中差评数/
-        回复率及相对上一统计日的涨跌），使明细表与所选窗口日期对齐：
+        带 date=YYYY-MM-DD 时按该业务日的评分日报口径返回（含评分/新中差评数
+        及相对上一统计日的涨跌），使明细表与所选窗口日期对齐：
         - 该日有日报数据 → mode=daily，取当日快照
         - 该日早于今天但无日报（归档前/报表缺失）→ mode=daily，返回空集（前端显示 --），
           避免拿最新一天的评分冒充历史日期

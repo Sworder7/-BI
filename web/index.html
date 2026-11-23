@@ -468,8 +468,6 @@
      数值上涨字体变绿、下降变红、持平保持默认色；仅作用于 .mid 两列，不影响评分列 */
   td.mid.mid-up { color: var(--down); font-weight: 600; }
   td.mid.mid-down { color: var(--up); font-weight: 600; }
-  /* 回复率：未满 100% 整格字体变绿（达标提醒），满 100% 默认色 */
-  td.reply-low { color: var(--down); font-weight: 600; }
   /* 储值/营收完成率配色：
      储值完成率：低于理论进度（100% ÷ 当月实际天数 × 当前日期，随日期自动更新）
      绿色提醒，达到或超过红色；
@@ -519,16 +517,14 @@
     color: var(--text-3); letter-spacing: 0;
   }
   #store-table tbody td { padding: 5px 5px; }
-  /* 评分/中差评/回复率/完成率 10 列（当日完成率第 7 列、第 12~20 列）：
+  /* 评分/中差评/完成率 9 列（当日完成率第 7 列、第 12~18 列）：
      表头收紧边距 5px→3px，数字靠拢 */
   #store-table thead th[data-key="rev_day_pct"],
   #store-table thead th[data-key="rating_meituan"],
   #store-table thead th[data-key="rating_dianping"],
   #store-table thead th[data-key="mid_bad_count"],
-  #store-table thead th[data-key="mid_reply_rate"],
   #store-table thead th[data-key="rating_douyin"],
   #store-table thead th[data-key="douyin_mid_bad"],
-  #store-table thead th[data-key="douyin_reply_rate"],
   #store-table thead th[data-key="chg_target_pct"],
   #store-table thead th[data-key="rev_target_pct"],
   #store-table tbody td:nth-child(7),
@@ -538,9 +534,7 @@
   #store-table tbody td:nth-child(15),
   #store-table tbody td:nth-child(16),
   #store-table tbody td:nth-child(17),
-  #store-table tbody td:nth-child(18),
-  #store-table tbody td:nth-child(19),
-  #store-table tbody td:nth-child(20) { padding-left: 3px; padding-right: 3px; }
+  #store-table tbody td:nth-child(18) { padding-left: 3px; padding-right: 3px; }
   /* 带涨跌箭头的列：右侧预留箭头位（单元格 3px 内边距 + 22px 箭头位 = 25px），
      表头/合计行同步留 25px，保证数字与字段名严格共用同一条右对齐线 */
   #store-table thead th[data-key="rating_meituan"],
@@ -552,23 +546,20 @@
      （tfoot：colspan=2 合计 + 天气占位 + 环比 + 昨日营业额后，
       当日完成率占第 6 格、会员储值占第 7 格，
       带箭头列（美团分/点评分/抖音分/美团新中差评/抖音新中差评）
-      → 对应第 11/12/13/14/16 格；
-      第 15 格美团回复率、第 17 格抖音回复率、第 18~19 格完成率无箭头，
-      按普通单元格处理；第 20 格为告警） */
+      → 对应第 11/12/13/14/15 格；
+      第 16~17 格完成率无箭头，按普通单元格处理；第 18 格为告警） */
   #store-table tfoot td:nth-child(11),
   #store-table tfoot td:nth-child(12),
   #store-table tfoot td:nth-child(13),
   #store-table tfoot td:nth-child(14),
-  #store-table tfoot td:nth-child(16) { padding-left: 3px; padding-right: 25px; }
+  #store-table tfoot td:nth-child(15) { padding-left: 3px; padding-right: 25px; }
   /* 合计行与上方列数据逐列对齐：环比芯片（第 3 格）列数据左对齐，合计芯片同步左对齐；
-     回复率/完成率列合计与数据行同用 3px 内边距；告警合计按芯片文字右缘对齐（芯片内边距 7px + 单元格 5px） */
+     完成率列合计与数据行同用 3px 内边距；告警合计按芯片文字右缘对齐（芯片内边距 7px + 单元格 5px） */
   #store-table tfoot td:nth-child(3) { text-align: left; }
   #store-table tfoot td:nth-child(6),
-  #store-table tfoot td:nth-child(15),
-  #store-table tfoot td:nth-child(17),
-  #store-table tfoot td:nth-child(18),
-  #store-table tfoot td:nth-child(19) { padding-right: 3px; }
-  #store-table tfoot td:nth-child(20) { padding-right: 12px; }
+  #store-table tfoot td:nth-child(16),
+  #store-table tfoot td:nth-child(17) { padding-right: 3px; }
+  #store-table tfoot td:nth-child(18) { padding-right: 12px; }
   #store-table thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   #store-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56, 225, 255, .55); }
   #store-table tfoot td { padding: 8px 5px; }
@@ -1001,10 +992,8 @@
   .rd-card .rd-item .rd-scores b { color: var(--cyan); font-weight: 600; }
   .rd-card .rd-item .rd-scores b.dpc { color: var(--violet); }
   .rd-card .rd-item .rd-scores .na { color: var(--text-3); }
-  /* 每店「新增中差评数 / 回复率」行：与评分行同结构，字号略小；
-     回复率未满 100% 绿色提醒（与明细表口径一致） */
+  /* 每店「新增中差评数」行：与评分行同结构，字号略小 */
   .rd-card .rd-item .rd-scores.rd-extra { font-size: 12px; }
-  .rd-card .rd-item .rd-scores .rlow { color: var(--down); }
   /* 评分涨跌提示（中式惯例：涨红跌绿），基准为上一统计日评分日报 */
   .rd-card .rd-item .rd-scores .chg { font-size: 11px; font-weight: 600; margin-left: 4px; font-family: var(--mono); }
   .rd-card .rd-item .rd-scores .chg.up { color: var(--up); }
@@ -1198,9 +1187,7 @@
               <th class="sortable" data-key="rating_dianping" title="大众点评门店评分，5 分制；与昨日评分对比：升红降绿">点评分<span class="arrow" id="arrow-rating_dianping"></span></th>
               <th class="sortable" data-key="rating_douyin" title="抖音平台门店评分，5 分制；与昨日评分对比：升红降绿">抖音分<span class="arrow" id="arrow-rating_douyin"></span></th>
               <th class="sortable" data-key="mid_bad_count" title="美团新中差评：美团+点评合并口径的新增中差评数，随评分日报每日自动回填；与上一统计日比较：上涨显示绿色、下降显示红色、持平默认">美团<br>新中差评<span class="arrow" id="arrow-mid_bad_count"></span></th>
-              <th class="sortable" data-key="mid_reply_rate" title="美团回复率：报表「新中差评回复率」，美团+点评合并口径，随评分日报每日自动回填；新增中差评 0 条时显示横线，低于 100% 显示绿色（未回复完）">美团<br>回复率<span class="arrow" id="arrow-mid_reply_rate"></span></th>
               <th class="sortable" data-key="douyin_mid_bad" title="抖音新中差评：抖音来客报表集市的新增中差评数，随抖音评分每日自动回填；与上一统计日比较：上涨显示绿色、下降显示红色、持平默认">抖音<br>新中差评<span class="arrow" id="arrow-douyin_mid_bad"></span></th>
-              <th class="sortable" data-key="douyin_reply_rate" title="抖音回复率：抖音报表「评价回复率」，随抖音评分日报每日自动回填；新增中差评 0 条时显示横线，低于 100% 显示绿色（未回复完）">抖音<br>回复率<span class="arrow" id="arrow-douyin_reply_rate"></span></th>
               <th class="sortable" data-key="chg_target_pct" title="储值完成率 = 本月1日至今累计储值金额 ÷ 门店当月储值目标；目标缺失或为 0 显示「--」，每次抓取后自动重算">储值<br>完成率<span class="arrow" id="arrow-chg_target_pct"></span></th>
               <th class="sortable" data-key="rev_target_pct" title="营收完成率 = 本月1日至今累计营收 ÷ 门店当月营收目标（销售计划导入模板）；目标缺失或为 0 显示「--」，每次抓取后自动重算">营收<br>完成率<span class="arrow" id="arrow-rev_target_pct"></span></th>
               <th>告警</th>
@@ -1450,8 +1437,8 @@
 
   var SORT_KEYS = ["store_name", "total_revenue", "rev_day_pct", "meituan_revenue",
                    "douyin_revenue", "online_pct", "rating_meituan", "rating_dianping",
-                   "mid_bad_count", "mid_reply_rate", "rating_douyin", "douyin_mid_bad",
-                   "douyin_reply_rate", "chg_target_pct", "rev_target_pct",
+                   "mid_bad_count", "rating_douyin", "douyin_mid_bad",
+                   "chg_target_pct", "rev_target_pct",
                    "recharge", "latest_revenue", "mom"];
 
   var state = {
@@ -2991,25 +2978,6 @@
       var dv = dy.mid_bad_count;
       return (dv === null || dv === undefined) ? null : Number(dv);
     }
-    // 回复率：美团/点评合并口径取 meituan 行（缺则回退 dianping），抖音独立取 douyin 行；
-    // 当天新增中差评为 0 时该格显示「--」，排序也按空值处理
-    if (key === "mid_reply_rate" || key === "douyin_reply_rate") {
-      var r3 = (state.ratings || {})[s.store_id] || {};
-      if (key === "mid_reply_rate") {
-        var m3 = r3.meituan || {}, d3 = r3.dianping || {};
-        var b3 = (m3.mid_bad_count !== null && m3.mid_bad_count !== undefined)
-          ? m3.mid_bad_count : d3.mid_bad_count;
-        if (b3 === null || b3 === undefined || Number(b3) <= 0) return null;
-        var v3 = (m3.mid_reply_rate !== null && m3.mid_reply_rate !== undefined)
-          ? m3.mid_reply_rate : d3.mid_reply_rate;
-        return (v3 === null || v3 === undefined) ? null : Number(v3);
-      }
-      var y3 = r3.douyin || {};
-      var b4 = y3.mid_bad_count;
-      if (b4 === null || b4 === undefined || Number(b4) <= 0) return null;
-      var w3 = y3.mid_reply_rate;
-      return (w3 === null || w3 === undefined) ? null : Number(w3);
-    }
     // 昨日营业额与其环比不在行数据里，按业务日期单独取数
     if (key === "latest_revenue") return ydayRev(s);
     if (key === "mom") return ydayMom(s);
@@ -3086,9 +3054,7 @@
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="douyin">--</td>' +
         '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="mt">--</td>' +
-        '<td class="mid" data-reply-store="' + s.store_id + '">--</td>' +
         '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="douyin">--</td>' +
-        '<td class="mid" data-douyin-reply-store="' + s.store_id + '">--</td>' +
         "<td" + (s.chg_target_pct !== null && s.chg_target_pct !== undefined
           ? (s.chg_target_pct < theory
               ? ' class="chg-below" title="本月1日至今累计储值 ÷ 当月储值目标 ' + fmtMoney(s.chg_target) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，未达进度"'
@@ -3118,9 +3084,9 @@
       " · 美团+抖音占比 " + onlineTotalPct + " · 会员储值 " + fmtMoney(totalRecharge) +
       " · 订单 " + fmtInt(totalOrd);
 
-    // 合计行评分/中差评/回复率/线上占比：与上方列数据同源同口径，
-    // 评分/回复率/线上占比取列内有效值的平均、中差评取列内求和，保证合计与每一列对得上
-    var agg = { mtr: [], dpr: [], dyr: [], mtn: 0, mtnC: 0, dyn: 0, dynC: 0, mrr: [], drr: [], op: [] };
+    // 合计行评分/中差评/线上占比：与上方列数据同源同口径，
+    // 评分/线上占比取列内有效值的平均、中差评取列内求和，保证合计与每一列对得上
+    var agg = { mtr: [], dpr: [], dyr: [], mtn: 0, mtnC: 0, dyn: 0, dynC: 0, op: [] };
     rows.forEach(function (s) {
       var r = (state.ratings || {})[s.store_id] || {};
       var mt = r.meituan || {}, dp = r.dianping || {}, dy = r.douyin || {};
@@ -3130,12 +3096,6 @@
       var mb = (mt.mid_bad_count !== null && mt.mid_bad_count !== undefined) ? mt.mid_bad_count : dp.mid_bad_count;
       if (mb !== null && mb !== undefined) { agg.mtn += Number(mb); agg.mtnC++; }
       if (dy.mid_bad_count !== null && dy.mid_bad_count !== undefined) { agg.dyn += Number(dy.mid_bad_count); agg.dynC++; }
-      // 回复率只统计列里真正显示出百分比的行（有新增中差评且回复率有值），与列展示口径一致
-      var bad = (mt.mid_bad_count !== null && mt.mid_bad_count !== undefined) ? mt.mid_bad_count : dp.mid_bad_count;
-      var rr = (mt.mid_reply_rate !== null && mt.mid_reply_rate !== undefined) ? mt.mid_reply_rate : dp.mid_reply_rate;
-      if (bad !== null && bad !== undefined && Number(bad) > 0 && rr !== null && rr !== undefined) agg.mrr.push(Number(rr));
-      if (dy.mid_bad_count !== null && dy.mid_bad_count !== undefined && Number(dy.mid_bad_count) > 0 &&
-          dy.mid_reply_rate !== null && dy.mid_reply_rate !== undefined) agg.drr.push(Number(dy.mid_reply_rate));
       if (s.online_pct !== null && s.online_pct !== undefined) agg.op.push(s.online_pct * 100);
     });
     function colAvg(a, fmt) {
@@ -3145,8 +3105,6 @@
     var footMtr = colAvg(agg.mtr, function (v) { return v.toFixed(1); });
     var footDpr = colAvg(agg.dpr, function (v) { return v.toFixed(1); });
     var footDyr = colAvg(agg.dyr, function (v) { return v.toFixed(1); });
-    var footMrr = colAvg(agg.mrr, function (v) { return v.toFixed(1) + "%"; });
-    var footDrr = colAvg(agg.drr, function (v) { return v.toFixed(1) + "%"; });
     var footMtn = agg.mtnC ? String(agg.mtn) : "--";
     var footDyn = agg.dynC ? String(agg.dyn) : "--";
     // 完成率合计：整体口径 = 有目标门店本月累计 ÷ 目标合计
@@ -3206,9 +3164,7 @@
       '<td title="列内 ' + agg.dpr.length + ' 家有值门店评分的平均">' + footDpr + "</td>" +
       '<td title="列内 ' + agg.dyr.length + ' 家有值门店评分的平均">' + footDyr + "</td>" +
       '<td title="当前筛选范围列内求和（' + agg.mtnC + ' 家有数据）">' + footMtn + "</td>" +
-      '<td title="有新增中差评的 ' + agg.mrr.length + ' 家门店回复率平均">' + footMrr + "</td>" +
       '<td title="当前筛选范围列内求和（' + agg.dynC + ' 家有数据）">' + footDyn + "</td>" +
-      '<td title="有新增中差评的 ' + agg.drr.length + ' 家门店回复率平均">' + footDrr + "</td>" +
       '<td' + (chgPctVal !== null
         ? (chgPctVal < theory
             ? ' class="chg-below" title="整体口径：' + chgCount + ' 家有目标门店本月累计储值 ÷ 目标合计 ' + fmtMoney(chgTargetSum) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，未达进度"'
@@ -3253,7 +3209,6 @@
     updateWeatherCells();
     updateRatingCells();
     updateMidBadCells();
-    updateReplyCells();
     updateRatingsDateNote();
   }
 
@@ -3341,62 +3296,7 @@
     });
   }
 
-  /* 回复率列：美团回复率（报表「新中差评回复率」，美团+点评合并口径取 meituan 行，
-     缺则回退 dianping）与抖音回复率（抖音报表「评价回复率」）。
-     展示百分比一位小数；未满 100% 时整格字体变绿（达标提醒），满 100% 保持默认色。
-     当天「新增中差评数」为 0（无差评可回复）时显示「--」横线占位，不参与配色。 */
-  function updateReplyCells() {
-    function fill(selector, platformKey, getRec, getBad, title) {
-      document.querySelectorAll(selector).forEach(function (td) {
-        var storeId = td.getAttribute(platformKey);
-        var r = (state.ratings || {})[storeId] || {};
-        var rec = getRec(r) || {};
-        var v = rec.mid_reply_rate;
-        var bad = getBad(r);
-        td.classList.remove("reply-low", "muted");
-        // 无新增中差评（0 条或未知）→ 横线占位：没有可回复的评价，回复率不适用
-        if (bad === null || bad === undefined || Number(bad) <= 0) {
-          td.textContent = "--";
-          td.title = (bad === null || bad === undefined)
-            ? title + "（暂无数据）"
-            : title + "（当天新增中差评 0 条，无需回复）";
-          td.classList.add("muted");
-          return;
-        }
-        if (v === null || v === undefined) {
-          td.textContent = "--";
-          td.title = title + "（暂无数据）";
-          td.classList.add("muted");
-          return;
-        }
-        var num = Number(v);
-        td.textContent = num.toFixed(1) + "%";
-        if (num < 100) {
-          td.classList.add("reply-low");
-          td.title = title + " · 新增中差评 " + bad + " 条 · 未回复完（低于 100%） · 更新 " + (rec.fetched_at || "--");
-        } else {
-          td.title = title + " · 新增中差评 " + bad + " 条 · 已全部回复 · 更新 " + (rec.fetched_at || "--");
-        }
-      });
-    }
-    fill("td[data-reply-store]", "data-reply-store",
-      function (r) {
-        var mt = r.meituan || {}, dp = r.dianping || {};
-        return (mt.mid_reply_rate !== null && mt.mid_reply_rate !== undefined) ? mt : dp;
-      },
-      function (r) {
-        var mt = r.meituan || {}, dp = r.dianping || {};
-        if (mt.mid_bad_count !== null && mt.mid_bad_count !== undefined) return mt.mid_bad_count;
-        return dp.mid_bad_count;
-      },
-      "美团回复率（新中差评回复率 · 美团+点评合并口径）");
-    fill("td[data-douyin-reply-store]", "data-douyin-reply-store",
-      function (r) { return r.douyin || {}; },
-      function (r) { return (r.douyin || {}).mid_bad_count; },
-      "抖音回复率（评价回复率）");
-  }
-
-  /* 评分口径说明：明示明细表评分/中差评/回复率对应的业务日，
+  /* 评分口径说明：明示明细表评分/中差评对应的业务日，
      窗口切到历史日期时一眼可见「这列数是哪天的」 */
   function updateRatingsDateNote() {
     var el = document.getElementById("ratings-date-note");
@@ -3405,13 +3305,13 @@
     var prev = state.ydayRatingsPrevDate || "";
     var msg;
     if (snap) {
-      msg = "评分 / 新中差评数 / 回复率：按 " + snap + " 评分日报口径" +
+      msg = "评分 / 新中差评数：按 " + snap + " 评分日报口径" +
         (prev ? "（涨跌对比 " + prev + "）" : "") +
         (snap === state.end ? ""
           : "；所选窗口结束日 " + state.end + " 无评分日报，已回落到最近可用日期");
     } else {
       var latest = state.ydayRatingsDate || "";
-      msg = "评分 / 新中差评数 / 回复率：取最近一次评分日报" +
+      msg = "评分 / 新中差评数：取最近一次评分日报" +
         (latest ? "（" + latest + "）" : "") +
         (latest && state.end > latest
           ? "；" + state.end + " 的报告尚未生成（每日 08:00 抓取）" : "");
@@ -3604,7 +3504,7 @@
       getJson(intradayUrl),
       getJson("api/ticker"),
       getJson("api/weather"),
-      // 评分/中差评/回复率按窗口结束日取数（评分日报 biz_date 口径），与营业额同窗口
+      // 评分/中差评按窗口结束日取数（评分日报 biz_date 口径），与营业额同窗口
       getJson("api/ratings?date=" + encodeURIComponent(state.end)),
       softJson(ydayUrl(yd.date)),
       softJson(ydayUrl(yd.prevDate)),
@@ -3690,22 +3590,7 @@
         if (!state.ydayMidChg[sid]) state.ydayMidChg[sid] = {};
         state.ydayMidChg[sid].douyin = s.mid_chg.douyin;
       });
-      // 回复率涨跌（美团回复率 + 抖音回复率两列的箭头）
-      state.ydayReplyChg = {};
-      ((yb && yb.stores) || []).forEach(function (s) {
-        if (!s.reply_chg) return;
-        var sid = String(s.store_id);
-        if (!state.ydayReplyChg[sid]) state.ydayReplyChg[sid] = {};
-        if (s.reply_chg.meituan) state.ydayReplyChg[sid].meituan = s.reply_chg.meituan;
-        if (s.reply_chg.douyin) state.ydayReplyChg[sid].douyin = s.reply_chg.douyin;
-      });
-      ((ybd && ybd.stores) || []).forEach(function (s) {
-        if (!s.reply_chg || !s.reply_chg.douyin) return;
-        var sid = String(s.store_id);
-        if (!state.ydayReplyChg[sid]) state.ydayReplyChg[sid] = {};
-        state.ydayReplyChg[sid].douyin = s.reply_chg.douyin;
-      });
-      // 窗口日期对应的评分快照（评分日报口径）：切到历史日期时，评分/中差评/回复率
+      // 窗口日期对应的评分快照（评分日报口径）：切到历史日期时，评分/中差评
       // 及其涨跌都必须换成该业务日数据，不能沿用最新一份日报
       var rsnap = results[11] || null;
       state.ratingsSnapshotDate = (rsnap && rsnap.mode === "daily") ? (rsnap.date || "") : "";
@@ -3713,7 +3598,6 @@
         state.ydayRatingsPrevDate = rsnap.prev_date || "";
         state.ydayRatingsChg = rsnap.chg.rating || {};
         state.ydayMidChg = rsnap.chg.mid_bad || {};
-        state.ydayReplyChg = rsnap.chg.reply || {};
       }
       state.demo = false;
       state.hasReal = true;
@@ -4644,13 +4528,10 @@
       : '<span class="chg down" title="较上一统计日下降 ' + txt + '">▼' + txt + '</span>';
   }
 
-  /* 每店自身的新增中差评数与回复率（数据源为该门店在日报中的独立行，不合并不摊派）。
-     回复率沿用明细表语义：当天新增中差评 0 条（无需回复）或无数据时显示「--」横线；
-     有差评未回复完（<100%）显示绿色提醒，满 100% 保持默认色。 */
+  /* 每店自身的新增中差评数（数据源为该门店在日报中的独立行，不合并不摊派）。 */
   function metricsHtml(s, pk) {
     var bad = s.mid_bad;
-    var rr = s.reply_rate;
-    var badHtml, rrHtml, badTip = "", rrTip = "";
+    var badHtml, badTip = "";
 
     if (bad === null || bad === undefined || bad === "") {
       badHtml = '<span class="na">--</span>';
@@ -4665,24 +4546,8 @@
       }
     }
 
-    if (bad === null || bad === undefined || bad === "" || Number(bad) <= 0) {
-      rrHtml = '<span class="na">--</span>';
-      rrTip = (bad === null || bad === undefined || bad === "")
-        ? "暂无数据" : "当天新增中差评 0 条，无需回复";
-    } else if (rr === null || rr === undefined || rr === "") {
-      rrHtml = '<span class="na">--</span>';
-      rrTip = "暂无数据";
-    } else {
-      var num = Number(rr);
-      rrHtml = num < 100
-        ? '<b class="rlow">' + num.toFixed(1) + "%</b>"
-        : "<b>" + num.toFixed(1) + "%</b>";
-      rrTip = num < 100 ? "有新增中差评未回复完（低于 100%）" : "已全部回复";
-    }
-
     return '<span class="rd-scores rd-extra">' +
       '<span class="p-wrap" title="新增中差评数' + (badTip ? " · " + badTip : "") + '"><span class="p">新中差评 </span>' + badHtml + "</span>" +
-      '<span class="p-wrap" title="回复率' + (rrTip ? " · " + rrTip : "") + '"><span class="p">回复率 </span>' + rrHtml + "</span>" +
       "</span>";
   }
 

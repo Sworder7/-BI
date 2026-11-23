@@ -199,20 +199,6 @@ def parse_count(v):
         return None
 
 
-def parse_rate(v):
-    """评价回复率解析：'85.7%'/'100%'/0.857 -> 百分比数值；空/非法返回 None。"""
-    if v is None or str(v).strip() in ('', '--', '-'):
-        return None
-    s = str(v).strip()
-    try:
-        if s.endswith('%'):
-            return round(float(s[:-1].strip()), 1)
-        x = float(s)
-        return round(x * 100 if x <= 1 else x, 1)
-    except ValueError:
-        return None
-
-
 def run_begin(con, cfg, biz_date, trigger, retry_of=None):
     # 启动自愈：上次进程被杀后停留在 running 的运行标记为「中断」，保证流水可追溯
     con.execute(
@@ -611,13 +597,13 @@ class _UI:
         got = set()
         for nm, c, r, d in self.texts(None, ('Text',)):
             if nm in ('门店ID', '门店名称', '门店评分', '累计中差评数',
-                      '新增中差评数', '新中差评数', '评价回复率') and \
+                      '新增中差评数', '新中差评数') and \
                     py + 2 <= r.top <= py + 90 and 240 <= r.left <= 1100:
                 got.add(nm)
         return got
 
     def _ensure_indicators(self):
-        """确保 门店ID / 门店名称 / 门店评分 / 新增中差评数 / 评价回复率 五个指标被勾选（读预览表头校验）。
+        """确保 门店ID / 门店名称 / 门店评分 / 新增中差评数 四个指标被勾选（读预览表头校验）。
 
         「新增中差评数」在指标面板「履约」分组右半区（x≈1317，2026-11-20 实测），
         查找区域需放宽到 x<=1700。若模板只有「累计中差评数」列，入库时用
@@ -627,7 +613,7 @@ class _UI:
         py = self._preview_top()
         have = self._preview_header(py)
         scrolled = 0
-        for need in ('门店ID', '门店名称', '门店评分', '新增中差评数', '评价回复率'):
+        for need in ('门店ID', '门店名称', '门店评分', '新增中差评数'):
             if need in have:
                 continue
             ok = False
@@ -971,7 +957,6 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
     # 实际模板只有「累计中差评数」指标，用 当日累计-前日累计 推导新增
     mid_col = col.get('新增中差评数') or col.get('新中差评数')
     cum_col = col.get('累计中差评数')
-    reply_col = col.get('评价回复率')
     cum_prev = {}
     if cum_col and not mid_col:
         dcol = col['天']
@@ -1005,21 +990,18 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
                                        and cur >= prev) else None
         else:
             mid_bad = None
-        reply_rate = parse_rate(r.get(reply_col)) if reply_col else None
         rec = stores.setdefault(sid, {'store_id': sid, 'store_name': sname,
                                       'city': city, 'douyin': None,
-                                      'mid_bad': None, 'reply_rate': None,
+                                      'mid_bad': None,
                                       'updated_at': now})
         if mid_bad is not None:
             rec['mid_bad'] = mid_bad
-        if reply_rate is not None:
-            rec['reply_rate'] = reply_rate
         rating = parse_rating(r.get(col['门店评分']), cfg)
         if rating is None:
             continue
         daily.append((biz_date, sid, sname, city, 'douyin', rating, 0,
-                      mid_bad, reply_rate, now, 'douyin_rating_daily'))
-        live.append((sid, 'douyin', rating, 0, mid_bad, reply_rate, now, 'import'))
+                      mid_bad, now, 'douyin_rating_daily'))
+        live.append((sid, 'douyin', rating, 0, mid_bad, now, 'import'))
         rec['douyin'] = rating
     if not daily:
         raise RuntimeError('没有可写入的评分记录（门店匹配失败或评分字段全为空）')
@@ -1035,23 +1017,22 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
         con.executemany(
             'INSERT INTO rating_daily_scores '
             '(biz_date,store_id,store_name,city,platform,rating,review_count,'
-            'mid_bad_count,mid_reply_rate,updated_at,source) '
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?)', daily)
+            'mid_bad_count,updated_at,source) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?)', daily)
         if live_ok:
             con.executemany(
                 'INSERT INTO store_ratings '
                 '(store_id,platform,rating,review_count,mid_bad_count,'
-                ' mid_reply_rate,fetched_at,source) '
-                'VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
+                ' fetched_at,source) '
+                'VALUES (?,?,?,?,?,?,?) ON CONFLICT(store_id,platform) DO UPDATE SET '
                 'rating=excluded.rating, review_count=excluded.review_count, '
                 'mid_bad_count=coalesce(excluded.mid_bad_count, mid_bad_count), '
-                'mid_reply_rate=coalesce(excluded.mid_reply_rate, mid_reply_rate), '
                 'fetched_at=excluded.fetched_at, source=excluded.source', live)
 
-        # 历史天数补写：抖音平台「新增中差评数/评价回复率」滞后出数——下载日
-        # 的昨天行常是 0/0.00%，过一两天平台才填上真实值；而每天任务只存
-        # 「昨天」一天，错过就永远是 0。统计周期报表本身包含近 12 天全量行，
-        # 这里用同一份报表回写历史日的中差评/回复率，修复此前被记 0 的值。
+        # 历史天数补写：抖音平台「新增中差评数」滞后出数——下载日的昨天行常是
+        # 0，过一两天平台才填上真实值；而每天任务只存「昨天」一天，错过就
+        # 永远是 0。统计周期报表本身包含近 12 天全量行，这里用同一份报表
+        # 回写历史日的中差评，修复此前被记 0 的值。
         if mid_col and col.get('天'):
             dcol = col['天']
             fix = []
@@ -1064,19 +1045,17 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
                 if not m:
                     continue
                 mb = parse_count(r.get(mid_col))
-                rr = parse_rate(r.get(reply_col)) if reply_col else None
-                if mb is None and rr is None:
+                if mb is None:
                     continue
-                fix.append((d, m[0], mb, rr))
+                fix.append((d, m[0], mb))
             if fix:
                 con.executemany(
                     'UPDATE rating_daily_scores SET '
                     'mid_bad_count=COALESCE(?, mid_bad_count), '
-                    'mid_reply_rate=COALESCE(?, mid_reply_rate), '
                     'updated_at=? '
                     'WHERE biz_date=? AND store_id=? AND platform=?',
-                    [(mb, rr, now, d, sid, 'douyin') for d, sid, mb, rr in fix])
-                print('%s | INFO | 历史天数补写：更新 %d 条历史日中差评/回复率'
+                    [(mb, now, d, sid, 'douyin') for d, sid, mb in fix])
+                print('%s | INFO | 历史天数补写：更新 %d 条历史日中差评'
                       % (fmt(local_now(cfg)), len(fix)))
         con.execute(
             'INSERT INTO rating_daily_archives_douyin '
@@ -1151,19 +1130,6 @@ def attach_deltas(con, biz_date, stores, platforms):
         delta = int(cur) - int(old)
         if delta:
             s['mid_chg'] = {'douyin': delta}
-    # 抖音回复率涨跌（「评价回复率」口径）：s['reply_chg'] = {'douyin': 百分点差}
-    prev_reply = {sid: rate for sid, rate in con.execute(
-        'SELECT store_id, mid_reply_rate FROM rating_daily_scores '
-        'WHERE biz_date=? AND platform=? AND mid_reply_rate IS NOT NULL',
-        (prev_date, 'douyin'))}
-    for s in stores:
-        cur = s.get('reply_rate')
-        old = prev_reply.get(s.get('store_id'))
-        if cur is None or old is None:
-            continue
-        delta = round(float(cur) - float(old), 1)
-        if delta:
-            s['reply_chg'] = {'douyin': delta}
     return prev_date
 
 
@@ -1208,20 +1174,18 @@ def rebuild_from_archive(cfg, con, biz_date):
                           error='该业务日期尚无存档')
     cur = con.execute(
         'SELECT store_id,store_name,city,platform,rating,mid_bad_count,'
-        'mid_reply_rate,updated_at '
+        'updated_at '
         'FROM rating_daily_scores WHERE biz_date=? AND platform=?',
         (biz_date, 'douyin'))
     stores = {}
-    for sid, name, city, platform, rating, mid_bad, reply_rate, at in cur.fetchall():
+    for sid, name, city, platform, rating, mid_bad, at in cur.fetchall():
         rec = stores.setdefault(sid, {'store_id': sid, 'store_name': name,
                                       'city': city or '', 'douyin': None,
-                                      'mid_bad': None, 'reply_rate': None,
+                                      'mid_bad': None,
                                       'updated_at': at})
         rec[platform] = rating
         if mid_bad is not None:
             rec['mid_bad'] = mid_bad
-        if reply_rate is not None:
-            rec['reply_rate'] = reply_rate
     score_count = con.execute(
         'SELECT COUNT(*) FROM rating_daily_scores WHERE biz_date=? AND platform=?',
         (biz_date, 'douyin')).fetchone()[0]
