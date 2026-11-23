@@ -1047,6 +1047,37 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
                 'mid_bad_count=coalesce(excluded.mid_bad_count, mid_bad_count), '
                 'mid_reply_rate=coalesce(excluded.mid_reply_rate, mid_reply_rate), '
                 'fetched_at=excluded.fetched_at, source=excluded.source', live)
+
+        # 历史天数补写：抖音平台「新增中差评数/评价回复率」滞后出数——下载日
+        # 的昨天行常是 0/0.00%，过一两天平台才填上真实值；而每天任务只存
+        # 「昨天」一天，错过就永远是 0。统计周期报表本身包含近 12 天全量行，
+        # 这里用同一份报表回写历史日的中差评/回复率，修复此前被记 0 的值。
+        if mid_col and col.get('天'):
+            dcol = col['天']
+            fix = []
+            for r in val['rows']:
+                d = norm_date(r.get(dcol))
+                if not d or d == biz_date:
+                    continue
+                poi = r.get(col['门店名称']) or ''
+                m = match_store(poi, name_map)
+                if not m:
+                    continue
+                mb = parse_count(r.get(mid_col))
+                rr = parse_rate(r.get(reply_col)) if reply_col else None
+                if mb is None and rr is None:
+                    continue
+                fix.append((d, m[0], mb, rr))
+            if fix:
+                con.executemany(
+                    'UPDATE rating_daily_scores SET '
+                    'mid_bad_count=COALESCE(?, mid_bad_count), '
+                    'mid_reply_rate=COALESCE(?, mid_reply_rate), '
+                    'updated_at=? '
+                    'WHERE biz_date=? AND store_id=? AND platform=?',
+                    [(mb, rr, now, d, sid, 'douyin') for d, sid, mb, rr in fix])
+                print('%s | INFO | 历史天数补写：更新 %d 条历史日中差评/回复率'
+                      % (fmt(local_now(cfg)), len(fix)))
         con.execute(
             'INSERT INTO rating_daily_archives_douyin '
             '(biz_date,as_of,report_name,report_file,report_sha256,store_count,score_count,'
