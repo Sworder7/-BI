@@ -252,6 +252,12 @@ def run_recharge_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
     for day in dates:
         try:
             got = crawler.fetch_recharge_day(day, stores)
+            # 空结果防御：报表解析为空是异常而非「当日 0 充值」，跳过该日
+            # 不回填，避免 apply_recharge 把已入库的真实储值覆盖成 0
+            if not got:
+                failures.append(f'{day}: 报表解析为空（未回填，保留旧值）')
+                log.warning('充值补抓 %s 解析结果为空，跳过该日', day)
+                continue
             mapping = {sid: (info['amount'], int(info['count']))
                        for sid, info in got.items()}
             updated += db.apply_recharge(day, mapping)

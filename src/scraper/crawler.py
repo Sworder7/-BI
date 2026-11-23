@@ -537,11 +537,16 @@ class PzcateringCrawler:
                 # 该分支导致渲染早就结束却空轮询到超时，是充值慢的根因）
                 if load_state == 2 and status.get('AvailablePages'):
                     break
+                # LoadState=2 无页 / LoadState=5 无数据源：平台未出数或报表
+                # 不可用，并非「当日全品牌 0 充值」。此前返回空 dict 会被
+                # 上层当成「报表确认无充值」把全部门店写 0，覆盖已有真实
+                # 值（2026-11-22 储值 79,572 元即因此被清零）。改为抛异常，
+                # 上层记 None → 入库保留旧值，下个周期自动重试。
                 if load_state == 2 and not status.get('AvailablePages'):
-                    return {}
+                    raise CrawlerError('会员充值报表渲染完成但无数据页（平台未出数，保留旧值）')
                 if load_state == 5:
-                    log.info('会员充值报表 %s 无数据源，跳过', biz_date)
-                    return {}
+                    log.info('会员充值报表 %s 无数据源，本轮保留库中旧值', biz_date)
+                    raise CrawlerError('会员充值报表无数据源（平台未出数，保留旧值）')
                 if load_state == 4:
                     raise CrawlerError('会员充值报表渲染被取消')
             else:
@@ -553,6 +558,8 @@ class PzcateringCrawler:
             resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 60))
             resp.raise_for_status()
             by_name = self._parse_recharge(resp.content)
+            if not by_name:
+                raise CrawlerError('会员充值报表渲染有页但解析为空（保留旧值）')
             log.info('会员充值 %s：渲染完成，解析到 %d 家门店', biz_date, len(by_name))
             return {s.store_id: by_name[s.store_name] for s in stores if s.store_name in by_name}
         finally:
@@ -707,6 +714,12 @@ class PzcateringCrawler:
                             '下个抓取周期自动重试）', day, exc)
                 continue
             got = self._recharge_results.get(day) or {}
+            # 全天空结果防御：正常报表至少含部分有充值门店，整天解析为空
+            # 说明报表异常而非「全品牌 0 充值」，本轮保留库中旧值
+            if not got:
+                failures.append(f'会员充值 {day}: 报表解析为空（本轮保留库中旧值）')
+                log.warning('会员充值 %s 解析结果为空，本轮全部门店保留库中旧值', day)
+                continue
             filled = 0
             for r in rows:
                 if r.biz_date != day:
