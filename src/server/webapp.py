@@ -27,12 +27,14 @@ import io
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from flask import (Flask, Response, jsonify, request, send_from_directory,
+from flask import (Flask, Response, jsonify, request, send_file,
+                   send_from_directory,
                    session)
 
 from app_paths import app_root, web_dir
@@ -45,6 +47,35 @@ from server.database import Database, utc_now_str
 log = get_logger('webapp')
 ROOT = app_root()
 DASHBOARD_DIR = web_dir()
+
+# geo 资源附加候选目录：定时评分脚本（评分日报.py/抖音评分日报.py）把渲染 JSON
+# 写到 exe 产线目录 _internal/web/geo。源码运行时按部署布局自动发现同盘兄弟
+# 目录（D:/十尾鲜BI/<*>/_internal/web/geo），打包运行时用 exe 同级的内置目录。
+_GEO_EXTRA_DIRS = []
+if not getattr(sys, 'frozen', False):
+    _deploy_base = Path(__file__).resolve().parents[3]
+    if _deploy_base.is_dir():
+        _GEO_EXTRA_DIRS.extend(
+            p for p in _deploy_base.glob('*/_internal/web/geo') if p.is_dir())
+else:
+    _exe_geo = ROOT / '_internal' / 'web' / 'geo'
+    if _exe_geo.is_dir():
+        _GEO_EXTRA_DIRS.append(_exe_geo)
+
+
+def _geo_candidates(filename: str):
+    """返回 filename 在静态目录与附加产线目录中存在且未越界的路径列表。"""
+    out = []
+    for directory in [DASHBOARD_DIR / 'geo', *_GEO_EXTRA_DIRS]:
+        directory = directory.resolve()
+        path = (directory / filename).resolve()
+        try:
+            path.relative_to(directory)
+        except ValueError:
+            continue  # 防路径穿越（../）
+        if path.is_file():
+            out.append(path)
+    return out
 
 _crawl_lock = threading.Lock()
 _crawl_state = {
@@ -224,6 +255,15 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
     @app.get('/geo/<path:filename>')
     def geo_assets(filename):
+        '''前端静态 geo 资源：多候选目录取修改时间最新的一份。
+
+        评分日报等自动生成 JSON 由 Windows 计划任务脚本写入 exe 产线目录
+        （十尾鲜BI工作台/_internal/web/geo），本服务的静态目录（web/geo）
+        只保留人工备份；不做「最新者胜」会让卡片一直读到旧数据。'''
+        candidates = _geo_candidates(filename)
+        if candidates:
+            newest = max(candidates, key=lambda p: p.stat().st_mtime)
+            return send_file(newest)
         return send_from_directory(DASHBOARD_DIR / 'geo', filename)
 
     @app.get('/demo-data.js')
