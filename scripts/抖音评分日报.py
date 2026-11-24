@@ -492,6 +492,11 @@ class _UI:
         self.was_zoomed = bool(self.u.IsZoomed(self.hwnd))
         self.focus()
         time.sleep(2)
+        # 先 F5 强刷页面：日历的日期禁用态（灰格）可能是旧缓存，
+        # 刷新后平台最新出数状态才会生效，否则统计周期扩不进新的一天
+        self.u.keybd_event(0x74, 0, 0, 0)
+        self.u.keybd_event(0x74, 0, 2, 0)
+        time.sleep(cfg['load_seconds'] + 8)     # 重载比普通跳转慢，多等 8 秒
         self.wheel(12)          # 回到页面顶部：分类页签/筛选项都在顶部
 
         before = {p for p in glob.glob(os.path.join(cfg['download_dir'], '*.xlsx'))}
@@ -576,7 +581,8 @@ class _UI:
             if i:
                 self.wheel(6)   # 每次重试先回到顶部
             for nm, c, r, d in self.texts('门店', ('Text',)):
-                if 440 <= r.left <= 620 and 150 <= r.top <= 400:
+                # 刷新后页签横向位置可能漂移几像素，边界放宽避免漏检
+                if 380 <= r.left <= 620 and 150 <= r.top <= 400:
                     tab = d
                     break
             if tab is not None:
@@ -847,7 +853,7 @@ class _UI:
             if dl:
                 self.click_rect_center(dl)
             time.sleep(4)
-            if self.find('任务名', 'DataItem', (220, 250, 700, 420)):
+            if self.find('任务名', 'DataItem', (200, 250, 700, 420)):
                 break
         else:
             raise RuntimeError('未能打开「下载列表」页面')
