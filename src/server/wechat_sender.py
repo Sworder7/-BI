@@ -84,45 +84,196 @@ def _copy_file_to_clipboard(path: str) -> None:
 
 
 # ---------------------------------------------------------------- 微信窗口
+def _wechat_pids():
+    '''进程快照枚举微信主进程 PID（Weixin.exe/WeChat.exe）。
+    微信缩到托盘时主窗口隐藏，按桌面枚举连不上，须按进程兜底。'''
+    import ctypes
+    k = ctypes.windll.kernel32
+
+    class PROCESSENTRY32(ctypes.Structure):
+        _fields_ = [('dwSize', ctypes.c_uint32), ('cntUsage', ctypes.c_uint32),
+                    ('th32ProcessID', ctypes.c_uint32),
+                    ('th32DefaultHeapID', ctypes.c_void_p),
+                    ('th32ModuleID', ctypes.c_uint32),
+                    ('cntThreads', ctypes.c_uint32),
+                    ('th32ParentProcessID', ctypes.c_uint32),
+                    ('pcPriClassBase', ctypes.c_long),
+                    ('dwFlags', ctypes.c_uint32),
+                    ('szExeFile', ctypes.c_char * 260)]
+
+    snap = k.CreateToolhelp32Snapshot(2, 0)   # TH32CS_SNAPPROCESS
+    pids = []
+    if snap:
+        entry = PROCESSENTRY32()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
+        if k.Process32First(snap, ctypes.byref(entry)):
+            while True:
+                name = entry.szExeFile.decode(errors='ignore').lower()
+                if name in ('weixin.exe', 'wechat.exe'):
+                    pids.append(entry.th32ProcessID)
+                if not k.Process32Next(snap, ctypes.byref(entry)):
+                    break
+        k.CloseHandle(snap)
+    return pids
+
+
+def _find_main_hwnds():
+    '''Win32 EnumWindows 直接按「标题+类名」找微信主窗口句柄（含隐藏窗口）。
+
+    排除类名含 ToolSaveBits 的工具小窗（独立聊天弹窗/QMUI 等悬浮窗，
+    它们与主窗口同名同类前缀，但不是承载会话列表的主界面）；
+    可见窗口优先，面积大者优先。'''
+    import ctypes
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    result = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    def cb(h, _l):
+        cls = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(h, cls, 64)
+        txt = ctypes.create_unicode_buffer(128)
+        u.GetWindowTextW(h, txt, 128)
+        cname = cls.value
+        if txt.value in _WINDOW_TITLES and 'ToolSaveBits' not in cname and \
+                (cname in _MAIN_CLASSES or cname.startswith('Qt')):
+            r = wt.RECT()
+            u.GetWindowRect(h, ctypes.byref(r))
+            area = max(0, r.right - r.left) * max(0, r.bottom - r.top)
+            result.append((not _is_visible(h), -area, h))
+        return True
+
+    u.EnumWindows(cb, 0)
+    result.sort()
+    return [h for _vis, _area, h in result]
+
+
 def _connect_wechat():
     '''定位本机微信主窗口并返回 wrapper。找不到抛 RuntimeError。
 
-    流程：先按标题候选枚举出微信进程，再在进程内按类名精确定位主窗口
-    （避免「Weixin」辅助窗口导致连错窗口后操作失败）。'''
-    from pywinauto import Application, Desktop
-    desktop = Desktop(backend='uia')
-    pids = []
-    for win in desktop.windows():
-        if win.window_text() in _WINDOW_TITLES:
-            try:
-                pids.append(win.process_id())
-            except Exception:
-                continue
-    for pid in pids:
+    Win32 EnumWindows 直连（覆盖可见/隐藏/最小化全部状态），
+    候选按「可见优先、面积大者优先」排序后逐个尝试。'''
+    from pywinauto import Application
+    for hwnd in _find_main_hwnds():
         try:
-            app = Application(backend='uia').connect(process=pid)
+            app = Application(backend='uia').connect(handle=hwnd)
+            return app.window(handle=hwnd)
         except Exception:
             continue
-        for cls in _MAIN_CLASSES:
-            try:
-                main = app.window(class_name=cls)
-                if main.exists(timeout=1):
-                    return main
-            except Exception:
-                continue
-    raise RuntimeError('未找到微信主窗口：请确认本机微信 PC 版已登录，'
-                       '且主窗口保持打开（不要最小化到任务栏托盘）')
+    raise RuntimeError('未找到微信主窗口：请确认本机微信 PC 版已登录')
+
+
+def _is_visible(hwnd) -> bool:
+    return bool(ctypes.windll.user32.IsWindowVisible(hwnd))
+
+
+def _window_healthy(win, require_fg: bool = False) -> bool:
+    '''窗口可见、非最小化、UIA 树非空（白屏挂起时为空）。
+    require_fg=True 时额外要求前台归属微信（键入前校验用）。'''
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    r = wt.RECT()
+    u.GetWindowRect(win.handle, ctypes.byref(r))
+    if not u.IsWindowVisible(win.handle) or u.IsIconic(win.handle) \
+            or r.left <= -30000:
+        return False
+    if require_fg and u.GetForegroundWindow() != win.handle:
+        return False
+    try:
+        return bool(win.children())
+    except Exception:
+        return False
+
+
+def _restart_wechat_renderer() -> None:
+    '''杀掉微信渲染子进程（WeChatAppEx.exe，主进程会自动重生渲染器）。
+    主窗口白屏挂起且任务栏唤醒无效时的最后手段，2026-11-24 实测有效：
+    渲染器重生后 UIA 树立即恢复。聊天记录/登录状态不受影响。'''
+    import subprocess
+    subprocess.run(['taskkill', '/F', '/IM', 'WeChatAppEx.exe'],
+                   capture_output=True)
+    time.sleep(6)
+
+
+def _restore_and_focus(win) -> bool:
+    '''把微信恢复到可交互状态：显示窗口 → 置前台 → 校验 UIA 树；
+    白屏挂起（渲染进程休眠/死掉）时重启微信渲染子进程唤醒。
+    返回是否成功。'''
+    u = ctypes.windll.user32
+    restarted = False
+    for _ in range(4):
+        if _window_healthy(win):
+            return True
+        if u.IsIconic(win.handle) or not u.IsWindowVisible(win.handle):
+            u.ShowWindow(win.handle, 9)      # SW_RESTORE（同时处理最小化与隐藏）
+            time.sleep(1.5)
+        win.set_focus()
+        time.sleep(1.0)
+        if _window_healthy(win):
+            return True
+        if not restarted:
+            # 白屏挂起：重启渲染进程唤醒（每次调用最多一次）
+            _restart_wechat_renderer()
+            restarted = True
+            win.set_focus()
+            time.sleep(1.0)
+            if _window_healthy(win):
+                return True
+    return False
+
+
+# ---------------------------------------------------------------- 窗口状态校验
+def _win_rect(win):
+    '''用 GetWindowRect 取微信窗口真实矩形（UIA rectangle 在窗口最小化时
+    会给出最小化前的陈旧值，不能用于坐标计算）。'''
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    r = wt.RECT()
+    u.GetWindowRect(win.handle, ctypes.byref(r))
+    return r
+
+
+def _point_on_wechat(win, x: int, y: int) -> bool:
+    '''校验屏幕坐标 (x, y) 的落点根窗口确实属于微信（WindowFromPoint 返回
+    最深子窗口句柄，必须取 GA_ROOT 再比较）。防止点击/键入落到覆盖窗口上。'''
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    pt = wt.POINT(int(x), int(y))
+    hwnd = u.WindowFromPoint(pt)
+    return bool(hwnd) and u.GetAncestor(hwnd, 2) == win.handle  # GA_ROOT = 2
+
+
+def _click_at(win, x: int, y: int) -> bool:
+    '''前台校验通过后，在 (x, y) 做一次真实鼠标点击。返回落点是否属于微信。'''
+    u = ctypes.windll.user32
+    if u.GetForegroundWindow() != win.handle and not _restore_and_focus(win):
+        return False
+    if not _point_on_wechat(win, x, y):
+        return False
+    u.SetCursorPos(int(x), int(y))
+    time.sleep(0.25)
+    u.mouse_event(2, 0, 0, 0, 0)   # MOUSEEVENTF_LEFTDOWN
+    u.mouse_event(4, 0, 0, 0, 0)   # MOUSEEVENTF_LEFTUP
+    time.sleep(1.2)
+    return True
 
 
 # ---------------------------------------------------------------- 对外接口
 def _grab_chat_area(win):
-    '''截取微信窗口聊天区域（右侧 2/3），用于发送前后对比验证。'''
+    '''截取微信窗口聊天区域（右侧 2/3），用于发送前后对比验证。
+    矩形取 GetWindowRect（UIA rectangle 在窗口最小化时返回陈旧值）。'''
     from PIL import ImageGrab
-    rect = win.rectangle()
-    width = rect.right - rect.left
-    height = rect.bottom - rect.top
-    box = (rect.left + width // 3, rect.top + 60,
-           rect.right - 10, rect.bottom - 150)
+    r = _win_rect(win)
+    width = r.right - r.left
+    height = r.bottom - r.top
+    if r.left <= -30000 or width <= 0 or height <= 0:
+        raise OSError(f'微信窗口矩形无效（可能已最小化）：'
+                      f'({r.left},{r.top},{r.right},{r.bottom})')
+    box = (r.left + width // 3, r.top + 60,
+           r.right - 10, r.bottom - 150)
+    if box[2] <= box[0] or box[3] <= box[1]:
+        raise OSError(f'微信窗口矩形异常，无法截图验证：'
+                      f'({r.left},{r.top},{r.right},{r.bottom})')
     return ImageGrab.grab(bbox=box).convert('RGB')
 
 
@@ -138,16 +289,146 @@ def _diff_ratio(before, after) -> float:
     return diff / max(total, 1)
 
 
+def _find_session_item(win, group: str):
+    '''在会话列表中找名称精确匹配目标群的 ListItem（找得到就不走搜索，
+    直接点击进入会话最稳）。找不到返回 None。'''
+    for d in win.descendants(control_type='ListItem'):
+        nm = (d.element_info.name or '').strip()
+        if nm.split('\n')[0] == group:
+            return d
+    return None
+
+
+def _find_search_entry(win):
+    '''找左栏顶部「搜索」Group 控件（微信 4.x 搜索框不是 Edit 控件）。'''
+    for d in win.descendants(control_type='Group'):
+        if (d.element_info.name or '').strip() == '搜索':
+            return d
+    return None
+
+
+def _search_first_hit(win, group: str):
+    '''搜索面板键入群名后，找精确匹配的第一条结果（位于左栏 x≈100~300
+    且 y>80 的浮层区域；精确名称匹配可区分背后的会话列表项）。'''
+    r = _win_rect(win)
+    hits = []
+    for d in win.descendants(control_type='ListItem'):
+        nm = (d.element_info.name or '').strip()
+        try:
+            rc = d.element_info.rectangle
+        except Exception:
+            continue
+        if nm == group and 100 <= rc.left - r.left <= 300 \
+                and rc.top - r.top > 80:
+            hits.append((rc.top, d))
+    hits.sort(key=lambda t: t[0])
+    return hits[0][1] if hits else None
+
+
+def _chat_title_shown(win, group_name: str) -> bool:
+    '''右侧会话标题区是否已显示目标群名（防止进错会话盲发）。'''
+    r = _win_rect(win)
+    width = r.right - r.left
+    for d in win.descendants(control_type='Text'):
+        try:
+            rc = d.element_info.rectangle
+        except Exception:
+            continue
+        nm = (d.element_info.name or '').strip()
+        if nm and group_name in nm and rc.left >= r.left + width // 3 \
+                and rc.top <= r.top + 130 and rc.bottom >= r.top:
+            return True
+    return False
+
+
+def _enter_chat(win, group: str) -> tuple[bool, str]:
+    '''进入目标群会话。优先点会话列表里的群，找不到再走搜索框。
+    返回 (是否成功, 失败原因)。UIA 控件树有缓存/时序抖动，整段最多重试 3 次，
+    每次先用 ESC 收起可能残留的搜索浮层再枚举。'''
+    last_err = ''
+    u = ctypes.windll.user32
+    for _ in range(3):
+        # 微信失焦后渲染会挂起（UIA 树变空），每次先恢复再操作；
+        # 恢复只求「树活着」，前台归属在键入前单独要求
+        if not _window_healthy(win):
+            _restore_and_focus(win)
+        if not _window_healthy(win):
+            return False, '微信窗口渲染挂起且唤醒失败，已取消发送'
+        if u.GetForegroundWindow() != win.handle:
+            win.set_focus()
+            time.sleep(0.5)
+        win.type_keys('{ESC}', pause=0.3)
+        time.sleep(0.6)
+        # 路径 1：会话列表直接点击（无需搜索，最稳）
+        item = _find_session_item(win, group)
+        if item is not None:
+            rc = item.element_info.rectangle
+            cx, cy = (rc.left + rc.right) // 2, (rc.top + rc.bottom) // 2
+            if _click_at(win, cx, cy) and _chat_title_shown(win, group):
+                return True, ''
+            last_err = (f'点击会话项后右侧标题未出现群名「{group}」，'
+                        '已取消发送（防止发错群）')
+            continue
+        # 路径 2：搜索框（列表中找不到群时兜底）
+        entry = _find_search_entry(win)
+        if entry is None:
+            last_err = '未找到会话列表中的群，也未找到微信「搜索」入口'
+            time.sleep(1.2)
+            continue
+        rc = entry.element_info.rectangle
+        if not _click_at(win, (rc.left + rc.right) // 2,
+                         (rc.top + rc.bottom) // 2):
+            last_err = '点击搜索框失败（落点不在微信窗口内）'
+            continue
+        time.sleep(0.8)
+        # 键入群名前严格要求前台归属微信，否则取消（防止文字误发）
+        if u.GetForegroundWindow() != win.handle:
+            win.set_focus()
+            time.sleep(0.5)
+        if u.GetForegroundWindow() != win.handle:
+            last_err = '键入群名前微信不在前台，已取消本次尝试'
+            continue
+        win.type_keys(group, pause=0.08)
+        time.sleep(2.0)
+        hit = _search_first_hit(win, group)
+        if hit is None:
+            win.type_keys('{ESC}', pause=0.2)
+            last_err = f'搜索结果中未出现群名「{group}」（键入可能未生效）'
+            continue
+        rc = hit.element_info.rectangle
+        if not _click_at(win, (rc.left + rc.right) // 2,
+                         (rc.top + rc.bottom) // 2):
+            last_err = '点击搜索结果失败（落点不在微信窗口内）'
+            continue
+        time.sleep(1.0)
+        if _chat_title_shown(win, group):
+            return True, ''
+        last_err = (f'进入会话后右侧标题未出现群名「{group}」，'
+                    '已取消发送（防止发错群）')
+    return False, last_err
+
+
 def send_file_to_chat(group_name: str, file_path: str) -> dict:
     '''把文件发送到指定微信会话（群聊/单聊均可，按名称搜索）。
 
     返回 {'ok': bool, 'message': str}，永不抛异常。
+
+    2026-11-24 大加固（此前群名被当消息误发、图片误发到当前聊天）：
+    根因是微信窗口被最小化/被其他窗口覆盖时，UIA 报告的矩形是陈旧值，
+    盲打的键鼠输入全部落到覆盖窗口上。现在：
+    1. 发送前恢复最小化窗口并校验前台归属，失败即中止
+    2. 所有鼠标点击前用 WindowFromPoint 校验落点根窗口属于微信
+    3. 进入会话优先点会话列表中的群（不再依赖 Ctrl+F，4.x 不响应且
+       搜索输入框不暴露 UIA）；找不到才走搜索框并验证结果
+    4. 发送前校验右侧会话标题已显示群名；发送后再校验聊天区变化
     '''
     file_path = str(Path(file_path).resolve())
     if not Path(file_path).exists():
         return {'ok': False, 'message': f'文件不存在：{file_path}'}
     if not group_name or not group_name.strip():
         return {'ok': False, 'message': '群名称为空，请先在配置 [report] wechat_group 中填写'}
+
+    group = group_name.strip()
 
     try:
         win = _connect_wechat()
@@ -156,23 +437,37 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
         return {'ok': False, 'message': str(exc)}
 
     try:
-        win.set_focus()
-        time.sleep(0.6)
+        if not _restore_and_focus(win):
+            message = ('微信窗口无法恢复到前台（被其他窗口持续覆盖或最小化），'
+                       '已取消发送以防误发')
+            log.warning('%s：群「%s」', message, group)
+            return {'ok': False, 'message': message}
 
         last_error = ''
         for attempt in range(1, 3):  # 最多尝试 2 次
+            # 截图前确认窗口健康（微信失焦即白屏挂起）
+            if not _window_healthy(win) and not _restore_and_focus(win):
+                last_error = '微信窗口无法恢复到可交互状态，已取消本次尝试'
+                log.warning('%s：群「%s」', last_error, group)
+                continue
             before = _grab_chat_area(win)
 
-            # 打开搜索并键入群名
-            win.type_keys('^f', pause=0.15)
-            time.sleep(0.4)
-            win.type_keys(group_name.strip(), pause=0.08)
-            time.sleep(1.4)
-            # 回车进入搜索命中的第一个会话
-            win.type_keys('{ENTER}', pause=0.15)
-            time.sleep(0.9)
+            ok, err = _enter_chat(win, group)
+            if not ok:
+                last_error = err
+                log.warning('%s：群「%s」', err, group)
+                if '标题未出现' in err or '未出现群名' in err:
+                    continue      # 会话状态问题，可重试
+                break             # 控件缺失类问题，重试也无意义
+            time.sleep(0.5)
 
-            # 粘贴文件并回车发送
+            # 粘贴文件并回车发送（粘贴/回车前再校验一次前台归属）
+            import ctypes as _ct
+            if _ct.windll.user32.GetForegroundWindow() != win.handle \
+                    and not _restore_and_focus(win):
+                last_error = '发送前微信丢失前台，已取消本次尝试'
+                log.warning('%s：群「%s」', last_error, group)
+                continue
             _copy_file_to_clipboard(file_path)
             time.sleep(0.3)
             win.type_keys('^v', pause=0.15)
@@ -185,18 +480,18 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             after = _grab_chat_area(win)
             if _diff_ratio(before, after) >= 0.003:
                 log.info('微信发送完成（第 %d 次尝试，已验证聊天区变化）：'
-                         '群「%s」← %s', attempt, group_name,
+                         '群「%s」← %s', attempt, group,
                          Path(file_path).name)
                 return {'ok': True,
-                        'message': f'已发送到微信「{group_name.strip()}」'}
+                        'message': f'已发送到微信「{group}」'}
             last_error = ('发送后聊天区无变化（粘贴可能未生效，'
                           f'第 {attempt} 次尝试）')
-            log.warning('%s：群「%s」', last_error, group_name)
+            log.warning('%s：群「%s」', last_error, group)
             time.sleep(1.0)
 
         return {'ok': False,
-                'message': last_error + '；请确认微信已登录、窗口未被最小'
-                           '化，或手动转发桌面「日报」文件夹中的图片'}
+                'message': last_error + '；请确认微信已登录，或手动转发桌面'
+                           '「日报」文件夹中的图片'}
     except Exception as exc:
         message = f'微信发送异常：{exc}'
         log.error('%s（群「%s」，文件 %s）', message, group_name, file_path)
