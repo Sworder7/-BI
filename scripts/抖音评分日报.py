@@ -649,16 +649,86 @@ class _UI:
         parts = [p for p in parts if p]
         return len(parts) == 2 and parts[0] <= self.biz_date <= parts[1]
 
+    def _read_range(self, edit):
+        """读取统计周期输入框当前值（读不到返回空串）。"""
+        try:
+            return (edit.get_value() or '').strip()
+        except Exception:
+            return ''
+
+    def _find_day_cell(self, panels):
+        """在日历面板区域中找业务日期的格子，返回 (rect, wrapper) 或 None。"""
+        day = str(int(self.biz_date[8:10]))
+        for _nm, pr in panels:
+            for nm, c, r, d in self.texts(day, ('Text',)):
+                if nm == day and pr.left - 150 <= r.left <= pr.left + 130 \
+                        and r.top > pr.top + 30:
+                    return r, d
+        return None
+
+    def _pick_day_in_calendar(self):
+        """在已打开的日历中点选业务日期：起止各点一次（每次点前重新枚举格子，
+        首次点选后面板可能刷新导致坐标失效）。用包装器 click_input 真实点击
+        （SendInput 带窗口前置），原始 mouse_event 在该页面上不触发 React 事件。
+        返回是否成功点到。"""
+        for _ in range(2):
+            got = self._find_day_cell(self._month_panels())
+            if not got:
+                return False
+            _r, d = got
+            try:
+                d.click_input()
+            except Exception:
+                return False
+            time.sleep(2.0)
+        return True
+
+    def _month_panels(self):
+        """日历中「N月」月标题面板列表（与业务日期同月）。"""
+        month = str(int(self.biz_date[5:7])) + '月'
+        return [(nm, r) for nm, c, r, d in self.texts(month, ('Text',))
+                if r.top > 300 and len(nm) <= 4]
+
     def _calendar_open(self):
         """日历面板是否已打开（找「N月」月标题）。"""
-        month = str(int(self.biz_date[5:7])) + '月'
-        return bool([(nm, r) for nm, c, r, d in self.texts(month, ('Text',))
-                     if r.top > 300 and len(nm) <= 4])
+        return bool(self._month_panels())
+
+    def _dump_date_debug(self):
+        """日期设置失败时留档全屏截图，便于回放排查 UI 自动化卡点。"""
+        try:
+            from PIL import ImageGrab
+            img = ImageGrab.grab()
+            d = os.path.join(BASE, 'logs')
+            os.makedirs(d, exist_ok=True)
+            p = os.path.join(d, 'douyin_date_debug_%s.png'
+                             % datetime.now().strftime('%Y%m%d_%H%M%S'))
+            img.save(p)
+            log(self.cfg, '日期设置失败，已留档截图 %s' % p)
+        except Exception as e:
+            log(self.cfg, '留档截图失败：%r' % e)
+
+    def _type_range(self, edit):
+        """键盘直接输入起止日期（日历点选不可靠时的兜底）：真实点击输入框让 DOM
+        获得焦点，全选清空后连续键入两遍日期（范围选择器前 10 位作起始日、
+        后 10 位作结束日）再回车。"""
+        try:
+            edit.click_input()
+            time.sleep(1.0)
+            edit.set_focus()
+            edit.type_keys('^a{VK_BACK}', pause=0.2)
+            s = self.biz_date.replace('-', '')
+            edit.type_keys(s + s, pause=0.08)
+            edit.type_keys('{ENTER}', pause=0.3)
+        except Exception:
+            return False
+        time.sleep(1.5)
+        return True
 
     def _ensure_date(self):
-        """统计周期需覆盖业务日期。2026-11 改版后：点输入框中心不再弹日历，
-        需点输入框左端日历图标；点选日期格后值更新。若当前范围已覆盖业务日期则直接用。"""
-        cfg = self.cfg
+        """统计周期需覆盖业务日期。2026-11 改版后：点输入框左端日历图标弹日历，
+        点选业务日期格（起止各一次）后值更新；日历点选不生效时改用键盘在
+        输入框直接键入起止日期。已覆盖则直接用；未覆盖时最多尝试 3 轮，
+        全部失败留档截图。"""
         lab = self.find('统计周期', 'Text', (200, 250, 400, 800))
         if not lab:
             raise RuntimeError('未找到「统计周期」标签')
@@ -670,46 +740,35 @@ class _UI:
                 break
         if edit is None:
             raise RuntimeError('未找到统计周期日期输入框')
-        val = ''
-        try:
-            val = (edit.get_value() or '').strip()
-        except Exception:
-            pass
-        if val and self._range_covers(val):
+        if self._range_covers(self._read_range(edit)):
             return
-        # 点左端日历图标（toggle：已开则不再点）
-        er = edit.element_info.rectangle
-        if not self._calendar_open():
-            self.click_xy(er.left + 12, (er.top + er.bottom) / 2)
-            time.sleep(2.5)
-        if self._calendar_open():
-            month = str(int(self.biz_date[5:7])) + '月'
-            day = str(int(self.biz_date[8:10]))
-            panels = [(nm, r) for nm, c, r, d in self.texts(month, ('Text',))
-                      if r.top > 300 and len(nm) <= 4]
-            if panels:
-                _nm, pr = panels[0]
-                # 月标题只覆盖面板右半，格子分布在其左下区域
-                cells = [(nm, r) for nm, c, r, d in self.texts(day, ('Text',))
-                         if pr.left - 150 <= r.left <= pr.left + 130 and r.top > pr.top + 30
-                         and nm == day]
-                if cells:
-                    cell = cells[0][1]
-                    cx, cy = (cell.left + cell.right) / 2, (cell.top + cell.bottom) / 2
-                    self.click_xy(cx, cy)
-                    time.sleep(1.2)
-                    self.click_xy(cx, cy)
-                    time.sleep(1.5)
-            self.u.keybd_event(0x1B, 0, 0, 0)      # ESC 关闭日历
-            self.u.keybd_event(0x1B, 0, 2, 0)
-            time.sleep(1.5)
-        val = ''
-        try:
-            val = (edit.get_value() or '').strip()
-        except Exception:
-            pass
-        if not val or not self._range_covers(val):
-            raise RuntimeError('统计周期设置失败：当前为 %s，需覆盖 %s' % (val or '空', self.biz_date))
+        for attempt in (1, 2, 3):
+            er = edit.element_info.rectangle
+            if not self._calendar_open():
+                # 日历图标落点可能偏移，依次试左端几个位置
+                for x in (er.left + 12, er.left + 20, er.left + 6):
+                    self.click_xy(x, (er.top + er.bottom) / 2)
+                    time.sleep(2.5)
+                    if self._calendar_open():
+                        break
+            if self._calendar_open():
+                self._pick_day_in_calendar()
+                self.u.keybd_event(0x1B, 0, 0, 0)      # ESC 关闭日历
+                self.u.keybd_event(0x1B, 0, 2, 0)
+                time.sleep(1.5)
+            if self._range_covers(self._read_range(edit)):
+                return
+            # 日历点选未生效 → 键盘直接键入起止日期兜底
+            if self._type_range(edit) and \
+                    self._range_covers(self._read_range(edit)):
+                return
+            log(self.cfg, '统计周期第 %d 次设置未生效（当前 %s），重试'
+                % (attempt, self._read_range(edit) or '空'))
+            time.sleep(2)
+        self._dump_date_debug()
+        raise RuntimeError(
+            '统计周期无法覆盖 %s（日历中该日期为禁用态，抖音平台通常尚未出数，'
+            '待 12:50 补抓自动重试；留档截图见 logs）' % self.biz_date)
 
     def _dialog_open(self):
         """弹窗是否仍开着（以「任务命名」标签 + 弹窗内输入框为准，避免幽灵节点误判）。"""
