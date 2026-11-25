@@ -450,10 +450,6 @@
   thead th:nth-child(-n+4), tbody td:nth-child(-n+4) { text-align: left; }
   /* 前四列：排名/门店/天气/环比（环比为涨跌芯片，左对齐）；金额列默认右对齐 */
   thead th:nth-child(5), tbody td:nth-child(5) { text-align: left; }
-  /* 美团/抖音环比列（第 9/10 格）为涨跌芯片，与营业额环比列一致左对齐 */
-  thead th[data-key="meituan_mom"], thead th[data-key="douyin_mom"],
-  tbody td:nth-child(9), tbody td:nth-child(10),
-  tfoot td:nth-child(9), tfoot td:nth-child(10) { text-align: left; }
   thead th.sortable { cursor: pointer; user-select: none; transition: color .16s ease; }
   thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   /* 列头排序箭头脱离文档流钉在右上角，保证表头文字右边缘与数值严格对齐 */
@@ -1205,7 +1201,7 @@
       <div class="legend-note" id="weather-note" hidden>天气数据暂未获取到，稍后随抓取自动补齐</div>
       <div class="legend-note" id="ratings-date-note" hidden></div>
       <div class="legend-note" id="ratings-note" hidden>平台评分未接入：美团/大众点评由经营参谋评分日报自动回填，抖音由生意经报表集市评分日报每日 09:25 自动回填；缺失的平台显示「--」</div>
-      <div class="legend-note" id="yday-note">昨日营业额：取所选统计窗口结束日的前一天（窗口为今日则展示昨日营业额，窗口为昨日则展示前天）；环比对比上周同一天（周三对上周三），跨周/跨月/跨年由日历自动推算；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店；美团/抖音环比同口径（昨日实收 vs 上周同日实收），涨红跌绿、持平默认色</div>
+      <div class="legend-note" id="yday-note">昨日营业额：取所选统计窗口结束日的前一天（窗口为今日则展示昨日营业额，窗口为昨日则展示前天）；环比对比上周同一天（周三对上周三），跨周/跨月/跨年由日历自动推算；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店；美团/抖音环比同口径（昨日实收 vs 上周同日实收），纯百分比展示：涨红跌绿、持平默认色</div>
     </div>
     <div class="card">
       <div class="card-head">
@@ -1625,6 +1621,16 @@
     });
     out.mom = out.pairCount ? (out.pairSum - out.pairPrev) / out.pairPrev : null;
     return out;
+  }
+  // 环比文本展示（与储值/营收完成率同款纯百分比，无芯片箭头）
+  function momText(p) {
+    return (p === null || p === undefined) ? '<span class="muted">--</span>'
+      : (p * 100).toFixed(1) + "%";
+  }
+  // 涨红跌绿、持平默认色（中式惯例）
+  function momCls(p) {
+    if (p === null || p === undefined) return "";
+    return p > 0 ? "rt rt-up" : (p < 0 ? "rt rt-down" : "");
   }
   // 昨日营业额统计范围：按「当前门店筛选」取门店全集，不能拿窗口内的表格行当范围。
   // 当日抓取刚开始时表格里可能只有 1 家门店，用它累加会把全门店昨日额算成单店值（如 ¥3,441）。
@@ -3085,12 +3091,12 @@
           ((s.rev_day_pct !== null && s.rev_day_pct !== undefined)
             ? (s.rev_day_pct * 100).toFixed(1) + "%" : '<span class="muted">--</span>') + "</td>" +
         "<td>" + (s.recharge ? fmtMoney(s.recharge) : '<span class="muted">0</span>') + "</td>" +
-        '<td title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
+        '<td class="' + momCls(ydayMtMom(s)) + '" title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
           ' · 上周同日 ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + '">' +
-          ratioChip(ydayMtMom(s), "无上周同日") + "</td>" +
-        '<td title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
+          momText(ydayMtMom(s)) + "</td>" +
+        '<td class="' + momCls(ydayDyMom(s)) + '" title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
           ' · 上周同日 ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + '">' +
-          ratioChip(ydayDyMom(s), "无上周同日") + "</td>" +
+          momText(ydayDyMom(s)) + "</td>" +
         "<td>" + onlinePct + "</td>" +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
@@ -3203,10 +3209,10 @@
       "<td>" + fmtMoney(totalRev) + "</td>" +
       '<td title="整体口径：' + dayCount + ' 家有当日目标门店的当日累计营收 ' + fmtMoney(dayDoneSum) + ' ÷ 当日目标合计 ' + fmtMoney(dayTargetSum) + '">' + footDay + "</td>" +
       "<td>" + fmtMoney(totalRecharge) + "</td>" +
-      '<td title="美团环比合计：两日均有数据的可比门店 ' + mtFoot.pairCount + '/' + rows.length + ' 家">' +
-        ratioChip(mtFoot.mom, "无上周同日") + "</td>" +
-      '<td title="抖音环比合计：两日均有数据的可比门店 ' + dyFoot.pairCount + '/' + rows.length + ' 家">' +
-        ratioChip(dyFoot.mom, "无上周同日") + "</td>" +
+      '<td class="' + momCls(mtFoot.mom) + '" title="美团环比合计：两日均有数据的可比门店 ' + mtFoot.pairCount + '/' + rows.length + ' 家">' +
+        momText(mtFoot.mom) + "</td>" +
+      '<td class="' + momCls(dyFoot.mom) + '" title="抖音环比合计：两日均有数据的可比门店 ' + dyFoot.pairCount + '/' + rows.length + ' 家">' +
+        momText(dyFoot.mom) + "</td>" +
       '<td title="列内 ' + agg.op.length + ' 家有值门店线上占比的平均">' + footOnline + "</td>" +
       '<td title="列内 ' + agg.mtr.length + ' 家有值门店评分的平均">' + footMtr + "</td>" +
       '<td title="列内 ' + agg.dpr.length + ' 家有值门店评分的平均">' + footDpr + "</td>" +
