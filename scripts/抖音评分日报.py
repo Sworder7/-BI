@@ -68,6 +68,9 @@ STATUS_LABEL = {
     'stale': '数据非昨日 · 待更新', 'no_data': '暂无该日评分',
 }
 
+# 下载任务状态关键词（按文本匹配，不依赖列坐标）
+_STATUS_WORDS = ('已完成', '生成中', '处理中', '失败', '已撤销')
+
 
 # ---------------------------------------------------------------- 配置 / 时间
 def load_config():
@@ -502,6 +505,24 @@ class _UI:
         before = {p for p in glob.glob(os.path.join(cfg['download_dir'], '*.xlsx'))}
         try:
             self._ensure_marketplace()
+            # 复用检查：下载列表里同业务日期已有「已完成」任务时直接点下载，
+            # 不再重复创建（报表集市每日创建次数有限，重试无需再建任务）
+            if self._open_download_list():
+                hit = self._find_task_row(
+                    '%s_%s_' % (cfg['task_prefix'], self.compact))
+                if hit:
+                    row_top, name = hit
+                    st = self._row_status(row_top)
+                    if st == '已完成':
+                        log(cfg, '发现同日期已完成任务 %s，直接复用下载' % name)
+                        reused = self._download_row(row_top, before, name)
+                        if reused:
+                            return reused
+                        log(cfg, '复用下载未拿到文件，转新建任务流程')
+                    else:
+                        log(cfg, '同日期任务 %s 当前状态：%s，不满足复用'
+                            % (name, st or '未知'))
+            self._ensure_marketplace()      # 从下载列表回到集市工作区
             self._ensure_category()
             self._ensure_indicators()
             self._ensure_date()
@@ -843,55 +864,46 @@ class _UI:
             time.sleep(2)
         raise RuntimeError('创建下载任务失败：确认弹窗未通过（可能任务名重复或次数用尽）')
 
-    def _wait_and_download(self, before):
-        """下载列表轮询任务状态；完成后下载文件（兼容 Edge Office 预览）。"""
-        cfg = self.cfg
-        prefix = '%s_%s' % (cfg['task_prefix'], self.compact)
-        # 打开下载列表（左侧固定栏），并确认页面真的切过去了
+    def _open_download_list(self):
+        """切到「下载列表」子页并确认列表已渲染。"""
         for _ in range(4):
             dl = self.find('下载列表', 'Text', (20, 150, 200, 400))
             if dl:
                 self.click_rect_center(dl)
             time.sleep(4)
             if self.find('任务名', 'DataItem', (200, 250, 700, 420)):
-                break
-        else:
-            raise RuntimeError('未能打开「下载列表」页面')
+                return True
+        return False
 
-        deadline = time.time() + cfg['wait_seconds']
-        status = ''
-        row_top = None
-        while time.time() < deadline:
-            rf = self.find('刷新', 'Button', (1600, 180, 1900, 350))
-            if rf:
-                self.click_rect_center(rf)
-                time.sleep(3)
-            row_top = None
-            status = ''
-            # 任务行：优先精确匹配本次任务名，否则取同前缀的最新一行
-            for nm, c, r, d in self.texts(None, ('DataItem',)):
-                if nm == self.task_name:
-                    row_top = r.top
-                    break
-            if row_top is None:
-                cand = [(r.top, nm) for nm, c, r, d in self.texts(None, ('DataItem',))
-                        if nm.startswith(prefix)]
-                if cand:
-                    row_top = min(cand)[0]
-            if row_top is not None:
-                for nm, c, r, d in self.texts(None, ('DataItem',)):
-                    if abs(r.top - row_top) <= 12 and 800 <= r.left <= 1300:
-                        status = nm
-                        break
-                if status == '已完成':
-                    break
-                if status in ('失败', '已撤销'):
-                    raise RuntimeError('下载任务状态异常：%s' % status)
-            time.sleep(6)
-        if status != '已完成':
-            raise RuntimeError('%d 秒内任务未完成（最后状态：%s）' %
-                               (cfg['wait_seconds'], status or '未知'))
-        # 点该行的「下载」按钮
+    def _find_task_row(self, prefix):
+        """下载列表里找任务行：优先精确匹配本次任务名，否则取同前缀最新一行。
+        返回 (row_top, task_name)，找不到返回 None。"""
+        rows = {}
+        for nm, c, r, d in self.texts(None, ('DataItem',)):
+            if nm.startswith(prefix):
+                rows[r.top] = nm
+        if not rows:
+            return None
+        for top, nm in sorted(rows.items()):
+            if nm == self.task_name:
+                return (top, nm)
+        top = min(rows)
+        return (top, rows[top])
+
+    def _row_status(self, row_top):
+        """按关键词读任务行状态。页面改版后列位置会漂移，固定 left 区间
+        曾把「创建时间」列误当状态列，导致任务已完成也判不中，故不再依赖坐标。"""
+        if row_top is None:
+            return ''
+        for nm, c, r, d in self.texts(None, ('DataItem',)):
+            if abs(r.top - row_top) <= 12:
+                for w in _STATUS_WORDS:
+                    if w in nm:
+                        return w
+        return ''
+
+    def _download_row(self, row_top, before, task_name):
+        """点任务行的「下载」并等文件落盘；Edge 用 Office 预览打开时点「下载文件」。"""
         dl_btn = None
         for nm, c, r, d in self.texts('下载', ('Button',)):
             if row_top is not None and abs(r.top - row_top) <= 40 and r.left > 1500:
@@ -907,10 +919,10 @@ class _UI:
             fresh = self._new_files(before)
             if fresh:
                 return fresh[0]
-        viewer = self.find(self.task_name + '.xlsx', 'TabItem')
+        viewer = self.find(task_name + '.xlsx', 'TabItem')
         if viewer is None:
             for nm, c, r, d in self.texts(None, ('TabItem',)):
-                if nm.endswith('.xlsx') and self.task_name.split('_')[0] in nm:
+                if nm.endswith('.xlsx') and task_name.split('_')[0] in nm:
                     viewer = d
                     break
         if viewer is None:
@@ -931,6 +943,34 @@ class _UI:
             if fresh:
                 return fresh[0]
         return None
+
+    def _wait_and_download(self, before):
+        """下载列表轮询任务状态；完成后下载文件（兼容 Edge Office 预览）。"""
+        cfg = self.cfg
+        prefix = '%s_%s' % (cfg['task_prefix'], self.compact)
+        if not self._open_download_list():
+            raise RuntimeError('未能打开「下载列表」页面')
+
+        deadline = time.time() + cfg['wait_seconds']
+        status = ''
+        row_top = None
+        while time.time() < deadline:
+            rf = self.find('刷新', 'Button', (1600, 180, 1900, 350))
+            if rf:
+                self.click_rect_center(rf)
+                time.sleep(3)
+            hit = self._find_task_row(prefix)
+            row_top = hit[0] if hit else None
+            status = self._row_status(row_top)
+            if status == '已完成':
+                break
+            if status in ('失败', '已撤销'):
+                raise RuntimeError('下载任务状态异常：%s' % status)
+            time.sleep(6)
+        if status != '已完成':
+            raise RuntimeError('%d 秒内任务未完成（最后状态：%s）' %
+                               (cfg['wait_seconds'], status or '未知'))
+        return self._download_row(row_top, before, self.task_name)
 
     def _new_files(self, before):
         out = []
