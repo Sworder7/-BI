@@ -29,6 +29,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -103,31 +104,81 @@ def save_state(state: dict) -> None:
                           encoding='utf-8')
 
 
+# 微信安装路径候选（用于「无微信进程时」拉起；绝不会关闭正在运行的微信）
+WECHAT_EXE_CANDIDATES = (
+    r'C:\Program Files\Tencent\Weixin\Weixin.exe',
+    r'C:\Program Files\Tencent\WeChat\WeChat.exe',
+    r'C:\Program Files (x86)\Tencent\WeChat\WeChat.exe',
+)
+
+
+def _start_wechat_and_wait(timeout_s: int = 150) -> bool:
+    '''微信完全没在运行时拉起微信，并等待出现可交互主窗口（自动点击
+    「进入微信」登录确认按钮）。绝不动任何已运行的微信进程。'''
+    import os
+    exe = next((p for p in WECHAT_EXE_CANDIDATES if os.path.exists(p)), None)
+    if exe is None:
+        log('未找到微信安装路径，无法自动启动')
+        return False
+    from server.wechat_sender import _wechat_pids, _connect_wechat, \
+        _window_healthy, _click_rel, _rect
+    log(f'微信未运行，启动 {exe} …')
+    subprocess.Popen([exe], cwd=os.path.dirname(exe),
+                     creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
+    deadline = datetime.now() + timedelta(seconds=timeout_s)
+    login_clicked = False
+    while datetime.now() < deadline:
+        time.sleep(5)
+        try:
+            win = _connect_wechat()
+        except Exception:
+            continue
+        hwnd = win.handle
+        r = _rect(hwnd)
+        w, h = r.right - r.left, r.bottom - r.top
+        # 小窗口 = 登录确认窗：点「进入微信」自动登录（账号已记住）
+        if w < 420 and h < 460:
+            if not login_clicked:
+                log('微信在登录确认窗，点击「进入微信」…')
+                _force_fg_then_click(hwnd, win)
+                login_clicked = True
+            continue
+        if _window_healthy(win):
+            log('微信主窗口已就绪')
+            return True
+    return False
+
+
+def _force_fg_then_click(hwnd, win):
+    from server.wechat_sender import _force_foreground
+    _force_foreground(hwnd)
+    _click_rel(win, 148, 289)
+
+
 def ensure_wechat_ready() -> bool:
-    '''发送前确认微信可交互；不健康则跑全量恢复脚本（子进程）后再验一次。'''
+    '''发送前确认微信可交互。
+
+    安全红线（2026-11-25 用户明确要求）：绝不关闭/重启微信进程。
+    - 微信在运行但窗口不可用 → 直接返回失败（下个时点重试），不做任何恢复
+    - 微信完全没运行 → 才尝试拉起微信并等待登录'''
+    from server.wechat_sender import _connect_wechat, _window_healthy, \
+        _wechat_pids
     try:
-        from server.wechat_sender import _connect_wechat, _window_healthy
         win = _connect_wechat()
         if _window_healthy(win):
             return True
+        log('微信窗口存在但截图校验不通过（可能最小化/被遮挡），尝试置前台…')
+        from server.wechat_sender import _restore_and_focus
+        if _restore_and_focus(win):
+            return True
     except Exception as exc:
-        log(f'微信连接失败（{exc}），启动全量恢复…')
-    else:
-        log('微信窗口不健康（渲染/UIA 挂起），启动全量恢复…')
-    recovery = ROOT / 'scripts' / 'wechat_full_recovery.py'
-    proc = subprocess.run(
-        [sys.executable, str(recovery)], cwd=str(ROOT),
-        capture_output=True, text=True, encoding='utf-8',
-        errors='replace', timeout=300)
-    tail = ((proc.stdout or '') + (proc.stderr or '')).strip()[-300:]
-    log(f'恢复脚本退出码 {proc.returncode}，输出尾部: {tail}')
-    if proc.returncode != 0:
+        log(f'微信连接失败（{exc}）')
+    if _wechat_pids():
+        # 用户红线：微信在运行就绝不动它（不杀进程、不重启）
+        log('微信进程存在但窗口不可用，为避免影响正在使用的微信，'
+            '本次不发送（下个时点重试）')
         return False
-    try:
-        from server.wechat_sender import _connect_wechat, _window_healthy
-        return _window_healthy(_connect_wechat())
-    except Exception:
-        return False
+    return _start_wechat_and_wait()
 
 
 def main() -> int:

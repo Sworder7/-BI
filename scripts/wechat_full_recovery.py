@@ -46,13 +46,22 @@ def wechat_windows():
 
 
 def main():
-    print('step1: 杀干净微信进程')
-    subprocess.run(['taskkill', '/F', '/IM', 'Weixin.exe'], capture_output=True)
-    subprocess.run(['taskkill', '/F', '/IM', 'WeChatAppEx.exe'], capture_output=True)
-    time.sleep(10)
-
-    print('step2: 启动微信')
-    subprocess.Popen([r'C:\Program Files\Tencent\Weixin\Weixin.exe'])
+    # 2026-11-25 用户红线：默认绝不杀微信进程。只有显式设置
+    # WECHAT_RECOVERY_ALLOW_KILL=1 时才允许（保留给微信彻底卡死的急救场景）
+    import os
+    if os.environ.get('WECHAT_RECOVERY_ALLOW_KILL') == '1':
+        print('step1: 杀干净微信进程（已显式授权）')
+        subprocess.run(['taskkill', '/F', '/IM', 'Weixin.exe'], capture_output=True)
+        subprocess.run(['taskkill', '/F', '/IM', 'WeChatAppEx.exe'], capture_output=True)
+        time.sleep(10)
+    else:
+        print('step1: 跳过杀进程（默认不关闭微信，用户红线）')
+        if not wechat_windows():
+            print('  微信无窗口，直接启动')
+            subprocess.Popen([r'C:\Program Files\Tencent\Weixin\Weixin.exe'])
+            time.sleep(5)
+        else:
+            print('  微信已有窗口，直接使用现有窗口')
 
     print('step3: 轮询等待窗口（最多120秒）')
     target = None
@@ -73,35 +82,20 @@ def main():
     u.SetForegroundWindow(hwnd)
     time.sleep(3)
 
-    print('step5: UIA 找「进入微信」按钮（找10次）')
-    from pywinauto import Application
-    btn = None
-    for i in range(10):
-        try:
-            app = Application(backend='uia').connect(handle=hwnd, timeout=3)
-            w = app.window(handle=hwnd)
-            b = w.child_window(title='进入微信', control_type='Button')
-            if b.exists(timeout=2):
-                btn = b
-                print(f'  t{i} 找到「进入微信」按钮')
-                break
-            kids = w.children()
-            print(f'  t{i}: 无按钮, children={len(kids)}')
-            if kids and len(kids) > 3:
-                print('  UIA 树健康（可能已直接进入主界面）')
-                btn = 'MAIN_OK'
-                break
-        except Exception as e:
-            print(f'  t{i}: {type(e).__name__}: {e}')
-        time.sleep(2)
+    # step5（2026-11-25 改）：新版微信 4.x 不暴露 UIA 控件树，改按窗口尺寸
+    # 判断登录确认窗（<420x460），坐标点击「进入微信」（窗口 296x388 基准）
+    print('step5: 按窗口尺寸判断登录窗/主窗')
+    btn = 'MAIN_OK'
+    hwnd_w = rect[2] - rect[0]
+    hwnd_h = rect[3] - rect[1]
+    if hwnd_w < 420 and hwnd_h < 460:
+        print(f'  窗口 {hwnd_w}x{hwnd_h} = 登录确认窗，坐标点击「进入微信」')
+        btn = 'LOGIN'
+    else:
+        print(f'  窗口 {hwnd_w}x{hwnd_h} = 主窗')
 
-    if btn is None:
-        print('FAIL: UIA 无法读到窗口内容（渲染/UIA 挂起）')
-        return 1
-
-    if btn != 'MAIN_OK':
-        rc = btn.rectangle()
-        cx, cy = (rc.left + rc.right) // 2, (rc.top + rc.bottom) // 2
+    if btn == 'LOGIN':
+        cx, cy = rect[0] + 148, rect[1] + 289
         print(f'step6: 点击「进入微信」({cx},{cy})')
         u.SetForegroundWindow(hwnd)
         time.sleep(0.5)
