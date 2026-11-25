@@ -475,6 +475,10 @@
      高于红色、低于绿色、持平默认色。两列含合计行 */
   td.chg-below { color: var(--down); font-weight: 600; }
   td.chg-above { color: var(--up); font-weight: 600; }
+  /* 窗口期=今日且储值为 0 的门店行：门店名与普通数字列提示为绿色；
+     评分/中差评/环比/完成率/天气/告警等自带配色的列保持原样式不受影响 */
+  #store-table tbody tr.zero-chg td.store-name,
+  #store-table tbody tr.zero-chg td:not([class]) { color: var(--down); }
   /* 天气列配色：阴天/雾霾黄色警示，雨雪红色警示 */
   td.wx.wx-warn { color: var(--amber); font-weight: 600; }
   td.wx.wx-bad { color: var(--up); font-weight: 600; }
@@ -1109,10 +1113,15 @@
         <input type="date" id="date-end" class="date-input" aria-label="结束日期">
       </span>
     </div>
-    <div class="group">
-      <label for="store-select">门店</label>
-      <select id="store-select"><option value="all">全部门店</option></select>
-    </div>
+      <div class="group">
+        <label for="store-select">门店</label>
+        <select id="store-select"><option value="all">全部门店</option></select>
+        <!-- 门店类型三态筛选：点击循环 全部 → 仅直营 → 仅加盟（作用于下方门店明细表） -->
+        <div class="seg">
+          <button type="button" id="biz-type-filter"
+            title="点击循环切换：全部 → 仅直营 → 仅加盟。按门店经营类型过滤明细表；经营类型未标注的门店仅在「全部」下显示">类型：全部</button>
+        </div>
+      </div>
     <div class="group">
       <input class="search" id="search" type="search" placeholder="搜索门店名称或城市" aria-label="搜索门店">
     </div>
@@ -1453,6 +1462,9 @@
     hbTimer: null,
     stopped: false,
     cityMap: {},
+    // 门店经营类型（biz_type）映射 + 明细表三态筛选：all → 直营 → 加盟 循环
+    bizTypeMap: {},
+    bizMode: "all",
     weather: {},
     ratings: {},
     ratingsMeta: null,
@@ -3057,6 +3069,14 @@
         return (s.store_name + " " + (state.cityMap[s.store_id] || "")).toLowerCase().indexOf(keyword) >= 0;
       });
     }
+    // 门店类型三态筛选：全部 → 仅直营 → 仅加盟（点击「类型」按钮循环）；
+    // 经营类型未标注的门店只在「全部」下显示
+    var bizMode = state.bizMode || "all";
+    if (bizMode !== "all") {
+      rows = rows.filter(function (s) {
+        return (state.bizTypeMap[String(s.store_id)] || "") === bizMode;
+      });
+    }
     var key = state.sortKey, dir = state.sortDir;
     rows.sort(function (a, b) {
       var va = sortValue(a, key), vb = sortValue(b, key);
@@ -3101,9 +3121,12 @@
       var yTip = (yRev === null) ? "" : ("昨日 " + (state.yday.date || "") + " " + fmtMoney(yRev) +
         " · " + prevLabel + " " + (state.yday.prevDate || "") + " " +
         (ydayPrevRev(s) === null ? "无数据" : fmtMoney(ydayPrevRev(s))));
-      return "<tr>" +
+      // 窗口期=今日且储值为 0：门店名与行内数字提示绿色（.zero-chg，特殊配色列不受影响）
+      var zeroChg = isTodayRange() && !s.recharge;
+      var nameTitle = s.store_name + (zeroChg ? "（今日储值为 0）" : "");
+      return "<tr" + (zeroChg ? ' class="zero-chg"' : "") + ">" +
         '<td><span class="rank-badge' + (idx < 3 ? " top" : "") + '">' + (idx + 1) + "</span></td>" +
-        '<td class="store-name" title="' + escapeHtml(s.store_name) + '">' +
+        '<td class="store-name" title="' + escapeHtml(nameTitle) + '">' +
           escapeHtml(s.store_name.replace(/十尾鲜/g, "")) + "</td>" +
         '<td class="wx" data-wx-city="' + escapeHtml(state.cityMap[s.store_id] || "") + '">--</td>' +
         "<td>" + ratioChip(ydayMom(s), noPrevText) + "</td>" +
@@ -3616,7 +3639,11 @@
       state.ratings = (results[11] && results[11].stores) || {};
       state.ratingsMeta = results[11] || null;
       state.cityMap = {};
-      (results[7] || []).forEach(function (s) { state.cityMap[s.store_id] = s.city || ""; });
+      state.bizTypeMap = {};
+      (results[7] || []).forEach(function (s) {
+        state.cityMap[s.store_id] = s.city || "";
+        state.bizTypeMap[String(s.store_id)] = s.biz_type || "";
+      });
       // 昨日营业额：store_id → 当日营业额 映射
       var idxBy = function (field) {
         return function (rows) {
@@ -4099,6 +4126,22 @@
     loadAll();
   });
 
+  /* 门店类型三态筛选：点击循环 全部 → 仅直营 → 仅加盟 → 全部，仅过滤明细表行 */
+  (function () {
+    var btn = document.getElementById("biz-type-filter");
+    if (!btn) return;
+    var order = ["all", "直营", "加盟"];
+    btn.addEventListener("click", function () {
+      var cur = order.indexOf(state.bizMode || "all");
+      if (cur < 0) cur = 0;
+      var next = order[(cur + 1) % order.length];
+      state.bizMode = next;
+      btn.textContent = "类型：" + (next === "all" ? "全部" : "仅" + next);
+      btn.classList.toggle("active", next !== "all");
+      renderTable();
+    });
+  })();
+
   document.getElementById("search").addEventListener("input", function () {
     state.keyword = this.value;
     renderTable();
@@ -4131,6 +4174,7 @@
       getJson("api/stores").then(function (stores) {
         var select = document.getElementById("store-select");
         (stores || []).forEach(function (s) {
+          state.bizTypeMap[String(s.store_id)] = s.biz_type || "";
           var opt = document.createElement("option");
           opt.value = s.store_id;
           opt.textContent = s.store_name;
