@@ -617,6 +617,49 @@ class Database:
                 'chg': {'rating': rating_chg, 'mid_bad': mid_bad_chg,
                         'reply': reply_chg}}
 
+    def ratings_range(self, biz_date, start_date):
+        """近 7 天窗口口径评分快照：评分取 biz_date 当日值，涨跌按窗口首日
+        start_date 与 biz_date 的分值对比（如 18 日 vs 24 日）；
+        新中差评数改为窗口 [start_date, biz_date] 内逐日快照的累计值。
+
+        返回结构与 ratings_on 一致；biz_date 当日无日报数据时返回 None。
+        mid_bad/reply 涨跌为「较上一统计日」逐日口径，累计模式下不返回，
+        前端因此不显示中差评涨跌箭头。
+        """
+        snap = self.ratings_on(biz_date)
+        if snap is None:
+            return None
+        with self.connect() as conn:
+            mid_rows = conn.execute(
+                'SELECT store_id, platform, SUM(mid_bad_count)'
+                ' FROM rating_daily_scores WHERE biz_date BETWEEN ? AND ?'
+                ' GROUP BY store_id, platform',
+                (start_date, biz_date)).fetchall()
+            start_rows = conn.execute(
+                'SELECT store_id, platform, rating'
+                ' FROM rating_daily_scores WHERE biz_date=?',
+                (start_date,)).fetchall()
+        win_mid = {(sid, pf): tot for sid, pf, tot in mid_rows}
+        start_rating = {(sid, pf): rt for sid, pf, rt in start_rows}
+        # 中差评：当日单日值 → 窗口累计值（窗口内无任何数据的门店保持 None）
+        for sid in snap['stores']:
+            for pf, cell in snap['stores'][sid].items():
+                tot = win_mid.get((sid, pf))
+                if tot is not None:
+                    cell['mid_bad_count'] = int(tot)
+        # 评分涨跌：窗口首日 vs 昨日（如 18 日与 24 日的分值对比）
+        rating_chg = {}
+        for sid in snap['stores']:
+            for pf, cell in snap['stores'][sid].items():
+                base = start_rating.get((sid, pf))
+                if base is not None and cell['rating'] is not None:
+                    delta = round(float(cell['rating']) - float(base), 2)
+                    if delta:
+                        rating_chg.setdefault(sid, {})[pf] = delta
+        snap['prev_date'] = start_date
+        snap['chg'] = {'rating': rating_chg, 'mid_bad': {}, 'reply': {}}
+        return snap
+
     def store_ids_by_name(self):
         """门店名称 -> store_id 映射（评分导入按名称匹配用）。"""
         with self.connect() as conn:

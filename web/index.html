@@ -1180,8 +1180,8 @@
               <th class="sortable" data-key="total_revenue">窗口期营业额<span class="arrow" id="arrow-total_revenue"></span></th>
               <th class="sortable" data-key="rev_day_pct" title="当日完成率 = 当天（各店最新营业日）累计营收 ÷ 该店当日计划值（来自 11 月销售计划逐日目标）；目标缺失或为 0 显示「--」，随抓取自动更新">当日<br>完成率<span class="arrow" id="arrow-rev_day_pct"></span></th>
               <th class="sortable" data-key="recharge" title="点击按会员储值排序，再次点击切换升序/降序">会员储值<span class="arrow" id="arrow-recharge"></span></th>
-              <th class="sortable" data-key="meituan_mom" title="昨日美团实收与上周同日对比（如周三对比上周三）：涨红跌绿、持平默认色；上周同日缺失或为 0 显示「无上周同日」">美团环比<span class="th-date" id="th-mt-ref">--</span><span class="arrow" id="arrow-meituan_mom"></span></th>
-              <th class="sortable" data-key="douyin_mom" title="昨日抖音实收与上周同日对比（如周三对比上周三）：涨红跌绿、持平默认色；上周同日缺失或为 0 显示「无上周同日」">抖音环比<span class="th-date" id="th-dy-ref">--</span><span class="arrow" id="arrow-douyin_mom"></span></th>
+              <th class="sortable" data-key="meituan_mom" title="昨日美团实收与上周同日对比（如周三对比上周三）；近7天窗口则对比窗口首日（如24日vs18日）：涨红跌绿、持平默认色；基准缺失或为 0 显示「--」">美团环比<span class="th-date" id="th-mt-ref">--</span><span class="arrow" id="arrow-meituan_mom"></span></th>
+              <th class="sortable" data-key="douyin_mom" title="昨日抖音实收与上周同日对比（如周三对比上周三）；近7天窗口则对比窗口首日（如24日vs18日）：涨红跌绿、持平默认色；基准缺失或为 0 显示「--」">抖音环比<span class="th-date" id="th-dy-ref">--</span><span class="arrow" id="arrow-douyin_mom"></span></th>
               <th class="sortable" data-key="online_pct">线上占比<span class="arrow" id="arrow-online_pct"></span></th>
               <th class="sortable" data-key="rating_meituan" title="美团平台门店评分，5 分制；与昨日评分对比：升红降绿">美团分<span class="arrow" id="arrow-rating_meituan"></span></th>
               <th class="sortable" data-key="rating_dianping" title="大众点评门店评分，5 分制；与昨日评分对比：升红降绿">点评分<span class="arrow" id="arrow-rating_dianping"></span></th>
@@ -1567,11 +1567,19 @@
     var d = new Date(String(s).replace(/-/g, "/") + " 12:00:00");
     return isNaN(d.getTime()) ? "" : WEEKDAY[d.getDay()];
   }
+  // 近 7 天窗口：结束日=昨天且正好 7 天（截至昨天的连续 7 天，不含当天，
+  // 如今天 25 日 → 18 ~ 24 日）。自定义选日期成同样区间时按同一口径处理。
+  function isLast7Window() {
+    return !!(state.start && state.end &&
+      state.end === bizDate(-1) &&
+      state.start === shiftDateStr(state.end, -6));
+  }
   // 昨日 = 今天 - 1 天；对比基准 = 基准日 - 7 天（同一星期几，跨周/跨月/跨年由 Date 自动推算）
   function ydayPlan() {
     // 基准日跟随所选统计窗口的结束日期：窗口=今日→展示昨日；
     // 窗口=昨日→展示所选的昨日当天（环比与所选日期保持同一星期几、相隔 7 天，
     // 不再退到所选日期的前一天）；多日窗口→展示窗口结束日的前一天。
+    // 近 7 天窗口→展示窗口结束日（昨天），环比对比窗口首日（如 24 日 vs 18 日）。
     // 未选窗口时 state.end 默认为今天，行为与旧版（固定取昨天）一致。
     var base = state.end || bizDate(0);
     var today = bizDate(0);
@@ -1579,6 +1587,9 @@
     if (base === today) {
       y = shiftDateStr(base, -1);                  // 今日窗口 → 昨日
     } else if (base === shiftDateStr(today, -1)) {
+      if (isLast7Window()) {
+        return { date: base, prevDate: state.start };   // 近 7 天 → 结束日 vs 窗口首日
+      }
       y = base;                                    // 昨日窗口 → 所选的昨日当天
     } else {
       y = shiftDateStr(base, -1);                  // 多日/其他窗口 → 结束日的前一天
@@ -2945,7 +2956,8 @@
     document.getElementById("kpi-latest-sub").innerHTML = yCount
       ? (state.storeId === "all" ? "全部门店 " + yCount + " 家 · " : "") +
         "统计日期 " + escapeHtml(state.yday.date) + "（" + weekdayOf(state.yday.date) + "） · 环比 " +
-        escapeHtml((state.yday.prevDate || "").slice(5)) + " " + ratioChip(yMom, "无上周同日") +
+        escapeHtml((state.yday.prevDate || "").slice(5)) + " " +
+        ratioChip(yMom, isLast7Window() ? "无窗口首日数据" : "无上周同日") +
         (yPairCount < yCount ? '<span title="仅统计两日均有数据的门店">（可比 ' + yPairCount + "/" + yCount + " 家）</span>" : "")
       : escapeHtml(state.yday.error || (state.yday.date ? "统计日期 " + state.yday.date + " 暂无营业额数据" : "昨日营业额统计中"));
     document.getElementById("kpi-orders-sub").innerHTML = windowLabel() + " 累计";
@@ -3076,6 +3088,9 @@
     var now = new Date();
     var daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     var theory = now.getDate() / daysInMonth;
+    // 近 7 天窗口：环比基准是窗口首日（18 日），不是上周同日，提示文案随之切换
+    var prevLabel = isLast7Window() ? "窗口首日" : "上周同日";
+    var noPrevText = isLast7Window() ? "无窗口首日数据" : "无上周同日";
     document.getElementById("tbody").innerHTML = rows.map(function (s, idx) {
       var onlinePct = (s.online_pct !== null && s.online_pct !== undefined)
         ? (s.online_pct * 100).toFixed(1) + "%" : "--";
@@ -3084,14 +3099,14 @@
         ? '<span class="muted" title="' + escapeHtml(state.yday.date || "") + ' 无营业额数据">--</span>'
         : fmtMoney(yRev);
       var yTip = (yRev === null) ? "" : ("昨日 " + (state.yday.date || "") + " " + fmtMoney(yRev) +
-        " · 上周同日 " + (state.yday.prevDate || "") + " " +
+        " · " + prevLabel + " " + (state.yday.prevDate || "") + " " +
         (ydayPrevRev(s) === null ? "无数据" : fmtMoney(ydayPrevRev(s))));
       return "<tr>" +
         '<td><span class="rank-badge' + (idx < 3 ? " top" : "") + '">' + (idx + 1) + "</span></td>" +
         '<td class="store-name" title="' + escapeHtml(s.store_name) + '">' +
           escapeHtml(s.store_name.replace(/十尾鲜/g, "")) + "</td>" +
         '<td class="wx" data-wx-city="' + escapeHtml(state.cityMap[s.store_id] || "") + '">--</td>' +
-        "<td>" + ratioChip(ydayMom(s), "无上周同日") + "</td>" +
+        "<td>" + ratioChip(ydayMom(s), noPrevText) + "</td>" +
         "<td" + (yTip ? ' title="' + escapeHtml(yTip) + '"' : "") + ">" + yCell + "</td>" +
         "<td>" + fmtMoney(s.total_revenue) + "</td>" +
         "<td" + (s.rev_day_pct !== null && s.rev_day_pct !== undefined
@@ -3101,10 +3116,10 @@
             ? (s.rev_day_pct * 100).toFixed(1) + "%" : '<span class="muted">--</span>') + "</td>" +
         "<td>" + (s.recharge ? fmtMoney(s.recharge) : '<span class="muted">0</span>') + "</td>" +
         '<td class="' + momCls(ydayMtMom(s)) + '" title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
-          ' · 上周同日 ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + '">' +
+          ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + '">' +
           momText(ydayMtMom(s)) + "</td>" +
         '<td class="' + momCls(ydayDyMom(s)) + '" title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
-          ' · 上周同日 ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + '">' +
+          ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + '">' +
           momText(ydayDyMom(s)) + "</td>" +
         "<td>" + onlinePct + "</td>" +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
@@ -3212,7 +3227,7 @@
       "<tr><td colspan='2'>合计（当前筛选范围）</td>" +
       "<td></td>" +
       '<td title="按两日均有数据的可比门店 ' + yPairCount + "/" + yCount + ' 家计算">' +
-        ratioChip(yTotalMom, "无上周同日") + "</td>" +
+        ratioChip(yTotalMom, noPrevText) + "</td>" +
       '<td title="按当前门店筛选的全部门店统计 ' + (state.yday.date || "") + ' 营业额；与窗口期内当日抓取进度无关">' +
         (yCount ? fmtMoney(ySum) : "--") + "</td>" +
       "<td>" + fmtMoney(totalRev) + "</td>" +
@@ -3326,11 +3341,12 @@
       var v, title = "";
       if (platform === "douyin") {
         v = (r.douyin || {}).mid_bad_count;
-        title = "抖音新增中差评数" + (v === null || v === undefined ? "（数据源待接入）" : "");
+        title = "抖音新增中差评数" + (isLast7Window() ? "（近7天窗口累计）" : "") +
+          (v === null || v === undefined ? "（数据源待接入）" : "");
       } else {
         v = (r.meituan || {}).mid_bad_count;
         if (v === null || v === undefined) v = (r.dianping || {}).mid_bad_count;
-        title = "新中差评数（美团+点评合并口径）";
+        title = "新中差评数（美团+点评合并口径）" + (isLast7Window() ? "（近7天窗口累计）" : "");
       }
       td.classList.remove("rt-up", "rt-down", "mid-up", "mid-down", "muted");
       if (v !== null && v !== undefined) {
@@ -3560,6 +3576,10 @@
     var ydayUrl = function (d) {
       return "api/table?start=" + encodeURIComponent(d) + "&end=" + encodeURIComponent(d) + "&store_id=all";
     };
+      // 评分/中差评按窗口结束日取数（评分日报 biz_date 口径），与营业额同窗口；
+      // 近 7 天窗口：评分涨跌改为窗口首日 vs 昨日、中差评改为窗口期累计（后端 range 口径）
+      var ratingsUrl = "api/ratings?date=" + encodeURIComponent(state.end);
+      if (isLast7Window()) ratingsUrl += "&start=" + encodeURIComponent(state.start);
     return Promise.all([
       getJson("api/overview?" + wp + "&store_id=" + encodeURIComponent(state.storeId)),
       getJson("api/series?" + wp + "&store_id=" + encodeURIComponent(state.storeId)),
@@ -3572,8 +3592,8 @@
       getJson(intradayUrl),
       getJson("api/ticker"),
       getJson("api/weather"),
-      // 评分/中差评按窗口结束日取数（评分日报 biz_date 口径），与营业额同窗口
-      getJson("api/ratings?date=" + encodeURIComponent(state.end)),
+      // 近 7 天窗口走 range 口径（后端按 start 计算窗口首日对比与中差评累计）
+      getJson(ratingsUrl),
       softJson(ydayUrl(yd.date)),
       softJson(ydayUrl(yd.prevDate)),
       // 昨日评分基准（评分日报归档），供明细表三平台评分涨跌配色
@@ -4007,6 +4027,10 @@
           // 昨日单日
           e = isoDate(addDays(t, -1));
           s = e;
+        } else if (preset === "7") {
+          // 近 7 天：截至昨天的连续 7 天，不含当天（如今天 25 日 → 18 ~ 24 日）
+          e = isoDate(addDays(t, -1));
+          s = isoDate(addDays(t, -7));
         } else if (preset !== "today") {
           s = isoDate(addDays(t, -(parseInt(preset, 10) - 1)));
         }

@@ -486,6 +486,10 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         - 该日早于今天但无日报（归档前/报表缺失）→ mode=daily，返回空集（前端显示 --），
           避免拿最新一天的评分冒充历史日期
         - 当日或未来日期 → 回退实时缓存（当天报告 08:00 才生成），mode=live
+
+        近 7 天窗口口径：再带 start=YYYY-MM-DD（窗口首日）时改为 ratings_range——
+        评分涨跌按窗口首日 vs 结束日（如 18 日 vs 24 日）对比，
+        新中差评数改为窗口期累计值。
         """
         from server.ratings import backend_status
         status = (ratings.backend_status() if ratings is not None
@@ -496,9 +500,17 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                 date.fromisoformat(day)
             except ValueError:
                 day = ''
+        start = (request.args.get('start') or '').strip()
+        if start:
+            try:
+                date.fromisoformat(start)
+            except ValueError:
+                start = ''
         if day:
             snap = db.ratings_on(day)
             if snap:
+                if start and start < day:
+                    snap = db.ratings_range(day, start)
                 return jsonify(available=True, backends=status, mode='daily',
                                date=snap['date'], prev_date=snap['prev_date'],
                                stores=snap['stores'], chg=snap['chg'])
