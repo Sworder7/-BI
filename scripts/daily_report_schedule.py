@@ -155,11 +155,59 @@ def _force_fg_then_click(hwnd, win):
     _click_rel(win, 148, 289)
 
 
+def _try_restore_shrunk_windows() -> bool:
+    '''白屏/异常收缩自愈（2026-11-25 实测验证）：
+    微信主窗口有时被压缩成几十像素高（用户观察到的「白屏」假死态），
+    此时不需要杀进程、不需要点托盘图标，对所有可见的微信 Qt 主窗口
+    调用 ShowWindow(SW_RESTORE) 即可恢复正常尺寸。
+    返回自愈后是否出现健康主窗口。绝不关闭任何微信进程。'''
+    import ctypes
+    import ctypes.wintypes as wt
+    from server.wechat_sender import _connect_wechat, _window_healthy, \
+        _wechat_pids
+    pids = set(_wechat_pids())
+    if not pids:
+        return False
+    user32 = ctypes.windll.user32
+    CB = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    targets = []
+
+    def cb(hwnd, lparam):
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids:
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, buf, 256)
+            if 'Qt51514QWindowIcon' in buf.value and \
+                    user32.IsWindowVisible(hwnd):
+                targets.append(hwnd)
+        return True
+
+    user32.EnumWindows(CB(cb), 0)
+    restored = False
+    for hwnd in targets:
+        r = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        w, h = r.right - r.left, r.bottom - r.top
+        if w < 500 or h < 300:
+            log(f'微信主窗口异常收缩（{w}x{h}），SW_RESTORE 自愈…')
+            user32.ShowWindow(hwnd, 9)      # SW_RESTORE
+            restored = True
+    if restored:
+        time.sleep(2)
+    try:
+        win = _connect_wechat()
+        return _window_healthy(win)
+    except Exception:
+        return False
+
+
 def ensure_wechat_ready() -> bool:
     '''发送前确认微信可交互。
 
     安全红线（2026-11-25 用户明确要求）：绝不关闭/重启微信进程。
-    - 微信在运行但窗口不可用 → 直接返回失败（下个时点重试），不做任何恢复
+    - 微信在运行但窗口不可用 → 先尝试 SW_RESTORE 白屏自愈（不动进程），
+      仍失败才放弃（下个时点重试）
     - 微信完全没运行 → 才尝试拉起微信并等待登录'''
     from server.wechat_sender import _connect_wechat, _window_healthy, \
         _wechat_pids
@@ -172,7 +220,10 @@ def ensure_wechat_ready() -> bool:
         if _restore_and_focus(win):
             return True
     except Exception as exc:
-        log(f'微信连接失败（{exc}）')
+        log(f'微信连接失败（{exc}），尝试白屏自愈…')
+    if _try_restore_shrunk_windows():
+        log('白屏自愈成功，微信窗口已恢复')
+        return True
     if _wechat_pids():
         # 用户红线：微信在运行就绝不动它（不杀进程、不重启）
         log('微信进程存在但窗口不可用，为避免影响正在使用的微信，'
