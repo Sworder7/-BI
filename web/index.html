@@ -475,10 +475,9 @@
      高于红色、低于绿色、持平默认色。两列含合计行 */
   td.chg-below { color: var(--down); font-weight: 600; }
   td.chg-above { color: var(--up); font-weight: 600; }
-  /* 窗口期=今日且储值为 0 的门店行：门店名与普通数字列提示为绿色；
-     评分/中差评/环比/完成率/天气/告警等自带配色的列保持原样式不受影响 */
+  /* 窗口期=今日且储值为 0：仅「储值」数字与「门店名称」显示绿色，其余列保持原样式 */
   #store-table tbody tr.zero-chg td.store-name,
-  #store-table tbody tr.zero-chg td:not([class]) { color: var(--down); }
+  #store-table tbody tr.zero-chg td.recharge-cell { color: var(--down); }
   /* 天气列配色：阴天/雾霾黄色警示，雨雪红色警示 */
   td.wx.wx-warn { color: var(--amber); font-weight: 600; }
   td.wx.wx-bad { color: var(--up); font-weight: 600; }
@@ -3121,7 +3120,7 @@
       var yTip = (yRev === null) ? "" : ("昨日 " + (state.yday.date || "") + " " + fmtMoney(yRev) +
         " · " + prevLabel + " " + (state.yday.prevDate || "") + " " +
         (ydayPrevRev(s) === null ? "无数据" : fmtMoney(ydayPrevRev(s))));
-      // 窗口期=今日且储值为 0：门店名与行内数字提示绿色（.zero-chg，特殊配色列不受影响）
+      // 窗口期=今日且储值为 0：仅储值数字与门店名称提示绿色（.zero-chg），其余列保持原样式
       var zeroChg = isTodayRange() && !s.recharge;
       var nameTitle = s.store_name + (zeroChg ? "（今日储值为 0）" : "");
       return "<tr" + (zeroChg ? ' class="zero-chg"' : "") + ">" +
@@ -3137,7 +3136,9 @@
           : ' title="未导入该门店当日目标或当日无营业数据"') + ">" +
           ((s.rev_day_pct !== null && s.rev_day_pct !== undefined)
             ? (s.rev_day_pct * 100).toFixed(1) + "%" : '<span class="muted">--</span>') + "</td>" +
-        "<td>" + (s.recharge ? fmtMoney(s.recharge) : '<span class="muted">0</span>') + "</td>" +
+        "<td" + (zeroChg ? ' class="recharge-cell"' : "") + ">" +
+          (s.recharge ? fmtMoney(s.recharge)
+            : (zeroChg ? fmtMoney(0) : '<span class="muted">0</span>')) + "</td>" +
         '<td class="' + momCls(ydayMtMom(s)) + '" title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
           ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + '">' +
           momText(ydayMtMom(s)) + "</td>" +
