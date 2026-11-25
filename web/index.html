@@ -1176,7 +1176,7 @@
               <th class="sortable" data-key="store_name">门店<span class="arrow" id="arrow-store_name"></span></th>
               <th id="th-weather" title="门店所在城市实时天气，随抓取周期更新">天气</th>
               <th class="sortable" data-key="mom" title="基准日与上周同一天对比，如周三对比上周三">环比<span class="th-date" id="th-yday-ref">--</span><span class="arrow" id="arrow-mom"></span></th>
-              <th class="sortable" data-key="latest_revenue" title="统计所选日期窗口结束日的前一天（Asia/Shanghai 时区）营业额：窗口为今日则展示昨日，窗口为昨日则展示前天；点击排序"><span class="th-label">昨日营业额</span><span class="th-date" id="th-yday-date">--</span><span class="arrow" id="arrow-latest_revenue"></span></th>
+              <th class="sortable" data-key="latest_revenue" title="统计所选日期窗口对应业务日（Asia/Shanghai 时区）营业额：窗口为今日则展示昨日，窗口为昨日则展示所选的昨日当天（环比对比上周同一天）；多日窗口展示结束日的前一天；点击排序"><span class="th-label">昨日营业额</span><span class="th-date" id="th-yday-date">--</span><span class="arrow" id="arrow-latest_revenue"></span></th>
               <th class="sortable" data-key="total_revenue">窗口期营业额<span class="arrow" id="arrow-total_revenue"></span></th>
               <th class="sortable" data-key="rev_day_pct" title="当日完成率 = 当天（各店最新营业日）累计营收 ÷ 该店当日计划值（来自 11 月销售计划逐日目标）；目标缺失或为 0 显示「--」，随抓取自动更新">当日<br>完成率<span class="arrow" id="arrow-rev_day_pct"></span></th>
               <th class="sortable" data-key="recharge" title="点击按会员储值排序，再次点击切换升序/降序">会员储值<span class="arrow" id="arrow-recharge"></span></th>
@@ -1201,7 +1201,7 @@
       <div class="legend-note" id="weather-note" hidden>天气数据暂未获取到，稍后随抓取自动补齐</div>
       <div class="legend-note" id="ratings-date-note" hidden></div>
       <div class="legend-note" id="ratings-note" hidden>平台评分未接入：美团/大众点评由经营参谋评分日报自动回填，抖音由生意经报表集市评分日报每日 09:25 自动回填；缺失的平台显示「--」</div>
-      <div class="legend-note" id="yday-note">昨日营业额：取所选统计窗口结束日的前一天（窗口为今日则展示昨日营业额，窗口为昨日则展示前天）；环比对比上周同一天（周三对上周三），跨周/跨月/跨年由日历自动推算；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店；美团/抖音环比同口径（昨日实收 vs 上周同日实收），纯百分比展示：涨红跌绿、持平默认色</div>
+      <div class="legend-note" id="yday-note">昨日营业额：取所选统计窗口对应业务日（窗口为今日则展示昨日，窗口为昨日则展示所选的昨日当天，多日窗口展示结束日的前一天）；环比对比上周同一天（周三对上周三，同星期几相隔 7 天，跨周/跨月/跨年由日历自动推算）；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店；美团/抖音环比同口径（昨日实收 vs 上周同日实收），纯百分比展示：涨红跌绿、持平默认色</div>
     </div>
     <div class="card">
       <div class="card-head">
@@ -1567,13 +1567,22 @@
     var d = new Date(String(s).replace(/-/g, "/") + " 12:00:00");
     return isNaN(d.getTime()) ? "" : WEEKDAY[d.getDay()];
   }
-  // 昨日 = 今天 - 1 天；对比基准 = 昨日 - 7 天（同一星期几，跨周/跨月/跨年由 Date 自动推算）
+  // 昨日 = 今天 - 1 天；对比基准 = 基准日 - 7 天（同一星期几，跨周/跨月/跨年由 Date 自动推算）
   function ydayPlan() {
     // 基准日跟随所选统计窗口的结束日期：窗口=今日→展示昨日；
-    // 窗口=昨日→展示前天；多日窗口→展示窗口结束日的前一天。
+    // 窗口=昨日→展示所选的昨日当天（环比与所选日期保持同一星期几、相隔 7 天，
+    // 不再退到所选日期的前一天）；多日窗口→展示窗口结束日的前一天。
     // 未选窗口时 state.end 默认为今天，行为与旧版（固定取昨天）一致。
     var base = state.end || bizDate(0);
-    var y = shiftDateStr(base, -1);
+    var today = bizDate(0);
+    var y;
+    if (base === today) {
+      y = shiftDateStr(base, -1);                  // 今日窗口 → 昨日
+    } else if (base === shiftDateStr(today, -1)) {
+      y = base;                                    // 昨日窗口 → 所选的昨日当天
+    } else {
+      y = shiftDateStr(base, -1);                  // 多日/其他窗口 → 结束日的前一天
+    }
     return { date: y, prevDate: shiftDateStr(y, -7) };
   }
   function ydayRev(s) {
