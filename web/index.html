@@ -478,6 +478,13 @@
   /* 窗口期=今日且储值为 0：仅「储值」数字与「门店名称」显示绿色，其余列保持原样式 */
   #store-table tbody tr.zero-chg td.store-name,
   #store-table tbody tr.zero-chg td.recharge-cell { color: var(--down); }
+  /* 「门店」列头旁的筛选状态标识：全/直/加，随门店类型筛选同步更新 */
+  th .biz-tag {
+    display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 4px;
+    font-size: 11px; line-height: 16px; font-weight: 600; vertical-align: 1px;
+    color: var(--cyan); background: var(--primary-soft);
+    box-shadow: inset 0 0 0 1px rgba(56, 225, 255, .28);
+  }
   /* 天气列配色：阴天/雾霾黄色警示，雨雪红色警示 */
   td.wx.wx-warn { color: var(--amber); font-weight: 600; }
   td.wx.wx-bad { color: var(--up); font-weight: 600; }
@@ -1181,7 +1188,7 @@
           <thead>
             <tr>
               <th>排名</th>
-              <th class="sortable" data-key="store_name">门店<span class="arrow" id="arrow-store_name"></span></th>
+              <th class="sortable" data-key="store_name">门店<span class="biz-tag" id="th-store-biz" title="当前展示全部门店">全</span><span class="arrow" id="arrow-store_name"></span></th>
               <th id="th-weather" title="门店所在城市实时天气，随抓取周期更新">天气</th>
               <th class="sortable" data-key="mom" title="基准日与上周同一天对比，如周三对比上周三">环比<span class="th-date" id="th-yday-ref">--</span><span class="arrow" id="arrow-mom"></span></th>
               <th class="sortable" data-key="latest_revenue" title="统计所选日期窗口对应业务日（Asia/Shanghai 时区）营业额：窗口为今日则展示昨日，窗口为昨日则展示所选的昨日当天（环比对比上周同一天）；多日窗口展示结束日的前一天；点击排序"><span class="th-label">昨日营业额</span><span class="th-date" id="th-yday-date">--</span><span class="arrow" id="arrow-latest_revenue"></span></th>
@@ -4134,6 +4141,14 @@
     var btn = document.getElementById("biz-type-filter");
     if (!btn) return;
     var order = ["all", "直营", "加盟"];
+    // 「门店」列头旁的状态字：全/直/加，随筛选结果同步更新
+    function updateStoreBizTag() {
+      var el = document.getElementById("th-store-biz");
+      if (!el) return;
+      var mode = state.bizMode || "all";
+      el.textContent = mode === "直营" ? "直" : (mode === "加盟" ? "加" : "全");
+      el.title = mode === "all" ? "当前展示全部门店" : "当前仅展示" + mode + "门店";
+    }
     btn.addEventListener("click", function () {
       var cur = order.indexOf(state.bizMode || "all");
       if (cur < 0) cur = 0;
@@ -4142,9 +4157,11 @@
       btn.textContent = "类型：" + (next === "all" ? "全部" : "仅" + next);
       btn.classList.toggle("active", next !== "all");
       renderTable();
+      updateStoreBizTag();
       // 门店下拉同步：选项随筛选结果更新，各门店名旁带「直/加」状态标识
       refreshStoreOptions();
     });
+    updateStoreBizTag();
   })();
 
   document.getElementById("search").addEventListener("input", function () {
