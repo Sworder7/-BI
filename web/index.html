@@ -450,6 +450,10 @@
   thead th:nth-child(-n+4), tbody td:nth-child(-n+4) { text-align: left; }
   /* 前四列：排名/门店/天气/环比（环比为涨跌芯片，左对齐）；金额列默认右对齐 */
   thead th:nth-child(5), tbody td:nth-child(5) { text-align: left; }
+  /* 美团/抖音环比列（第 9/10 格）为涨跌芯片，与营业额环比列一致左对齐 */
+  thead th[data-key="meituan_mom"], thead th[data-key="douyin_mom"],
+  tbody td:nth-child(9), tbody td:nth-child(10),
+  tfoot td:nth-child(9), tfoot td:nth-child(10) { text-align: left; }
   thead th.sortable { cursor: pointer; user-select: none; transition: color .16s ease; }
   thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   /* 列头排序箭头脱离文档流钉在右上角，保证表头文字右边缘与数值严格对齐 */
@@ -1180,8 +1184,8 @@
               <th class="sortable" data-key="total_revenue">窗口期营业额<span class="arrow" id="arrow-total_revenue"></span></th>
               <th class="sortable" data-key="rev_day_pct" title="当日完成率 = 当天（各店最新营业日）累计营收 ÷ 该店当日计划值（来自 11 月销售计划逐日目标）；目标缺失或为 0 显示「--」，随抓取自动更新">当日<br>完成率<span class="arrow" id="arrow-rev_day_pct"></span></th>
               <th class="sortable" data-key="recharge" title="点击按会员储值排序，再次点击切换升序/降序">会员储值<span class="arrow" id="arrow-recharge"></span></th>
-              <th class="sortable" data-key="meituan_revenue">美团实收<span class="arrow" id="arrow-meituan_revenue"></span></th>
-              <th class="sortable" data-key="douyin_revenue">抖音实收<span class="arrow" id="arrow-douyin_revenue"></span></th>
+              <th class="sortable" data-key="meituan_mom" title="昨日美团实收与上周同日对比（如周三对比上周三）：涨红跌绿、持平默认色；上周同日缺失或为 0 显示「无上周同日」">美团环比<span class="th-date" id="th-mt-ref">--</span><span class="arrow" id="arrow-meituan_mom"></span></th>
+              <th class="sortable" data-key="douyin_mom" title="昨日抖音实收与上周同日对比（如周三对比上周三）：涨红跌绿、持平默认色；上周同日缺失或为 0 显示「无上周同日」">抖音环比<span class="th-date" id="th-dy-ref">--</span><span class="arrow" id="arrow-douyin_mom"></span></th>
               <th class="sortable" data-key="online_pct">线上占比<span class="arrow" id="arrow-online_pct"></span></th>
               <th class="sortable" data-key="rating_meituan" title="美团平台门店评分，5 分制；与昨日评分对比：升红降绿">美团分<span class="arrow" id="arrow-rating_meituan"></span></th>
               <th class="sortable" data-key="rating_dianping" title="大众点评门店评分，5 分制；与昨日评分对比：升红降绿">点评分<span class="arrow" id="arrow-rating_dianping"></span></th>
@@ -1201,7 +1205,7 @@
       <div class="legend-note" id="weather-note" hidden>天气数据暂未获取到，稍后随抓取自动补齐</div>
       <div class="legend-note" id="ratings-date-note" hidden></div>
       <div class="legend-note" id="ratings-note" hidden>平台评分未接入：美团/大众点评由经营参谋评分日报自动回填，抖音由生意经报表集市评分日报每日 09:25 自动回填；缺失的平台显示「--」</div>
-      <div class="legend-note" id="yday-note">昨日营业额：取所选统计窗口结束日的前一天（窗口为今日则展示昨日营业额，窗口为昨日则展示前天）；环比对比上周同一天（周三对上周三），跨周/跨月/跨年由日历自动推算；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店</div>
+      <div class="legend-note" id="yday-note">昨日营业额：取所选统计窗口结束日的前一天（窗口为今日则展示昨日营业额，窗口为昨日则展示前天）；环比对比上周同一天（周三对上周三），跨周/跨月/跨年由日历自动推算；上周同日缺失或为 0 显示「无上周同日」，合计环比仅统计两日均有数据的可比门店；美团/抖音环比同口径（昨日实收 vs 上周同日实收），涨红跌绿、持平默认色</div>
     </div>
     <div class="card">
       <div class="card-head">
@@ -1435,8 +1439,8 @@
 (function () {
   "use strict";
 
-  var SORT_KEYS = ["store_name", "total_revenue", "rev_day_pct", "meituan_revenue",
-                   "douyin_revenue", "online_pct", "rating_meituan", "rating_dianping",
+  var SORT_KEYS = ["store_name", "total_revenue", "rev_day_pct", "meituan_mom",
+                   "douyin_mom", "online_pct", "rating_meituan", "rating_dianping",
                    "mid_bad_count", "rating_douyin", "douyin_mid_bad",
                    "chg_target_pct", "rev_target_pct",
                    "recharge", "latest_revenue", "mom"];
@@ -1456,8 +1460,10 @@
     weather: {},
     ratings: {},
     ratingsMeta: null,
-    // 昨日营业额口径：date=昨日、prevDate=上周同一天（昨日-7天），rev/prev 为 store_id → 当日营业额
-    yday: { date: "", prevDate: "", rev: null, prev: null, error: null },
+    // 昨日口径：date=昨日、prevDate=上周同一天（昨日-7天）；rev/prev 为营业额映射，
+    // mtRev/mtPrev、dyRev/dyPrev 为美团/抖音实收映射（store_id → 当日实收），供环比列
+    yday: { date: "", prevDate: "", rev: null, prev: null,
+            mtRev: null, mtPrev: null, dyRev: null, dyPrev: null, error: null },
     tableAll: [],
     tableView: [],
     series: null,
@@ -1591,6 +1597,34 @@
     var a = ydayRev(s), b = ydayPrevRev(s);
     if (a === null || b === null || b === 0) return null;
     return (a - b) / b;
+  }
+  // 美团/抖音实收取数与环比：口径与营业额环比一致（昨日 vs 上周同日）
+  function chanVal(map, s) {
+    if (!map) return null;
+    var v = map[String(s.store_id)];
+    return (v === undefined || v === null || isNaN(v)) ? null : Number(v);
+  }
+  function ydayMtMom(s) {
+    var a = chanVal(state.yday.mtRev, s), b = chanVal(state.yday.mtPrev, s);
+    if (a === null || b === null || b === 0) return null;
+    return (a - b) / b;
+  }
+  function ydayDyMom(s) {
+    var a = chanVal(state.yday.dyRev, s), b = chanVal(state.yday.dyPrev, s);
+    if (a === null || b === null || b === 0) return null;
+    return (a - b) / b;
+  }
+  // 合计环比：上周同日 > 0 且两日均有数据的可比门店求和后计算
+  function chanPairStats(curMap, prevMap, rows) {
+    var out = { pairSum: 0, pairPrev: 0, pairCount: 0, mom: null };
+    if (!curMap || !prevMap) return out;
+    rows.forEach(function (s) {
+      var a = chanVal(curMap, s), b = chanVal(prevMap, s);
+      if (a === null || b === null || b <= 0) return;
+      out.pairSum += a; out.pairPrev += b; out.pairCount++;
+    });
+    out.mom = out.pairCount ? (out.pairSum - out.pairPrev) / out.pairPrev : null;
+    return out;
   }
   // 昨日营业额统计范围：按「当前门店筛选」取门店全集，不能拿窗口内的表格行当范围。
   // 当日抓取刚开始时表格里可能只有 1 家门店，用它累加会把全门店昨日额算成单店值（如 ¥3,441）。
@@ -2981,6 +3015,9 @@
     // 昨日营业额与其环比不在行数据里，按业务日期单独取数
     if (key === "latest_revenue") return ydayRev(s);
     if (key === "mom") return ydayMom(s);
+    // 美团/抖音环比同理按业务日期单独取数
+    if (key === "meituan_mom") return ydayMtMom(s);
+    if (key === "douyin_mom") return ydayDyMom(s);
     return s[key];
   }
 
@@ -3009,10 +3046,11 @@
 
     var totalRev = rows.reduce(function (acc, s) { return acc + (s.total_revenue || 0); }, 0);
     var totalOrd = rows.reduce(function (acc, s) { return acc + (s.total_orders || 0); }, 0);
-    var totalMeituan = rows.reduce(function (acc, s) { return acc + (s.meituan_revenue || 0); }, 0);
-    var totalDouyin = rows.reduce(function (acc, s) { return acc + (s.douyin_revenue || 0); }, 0);
     var totalMember = rows.reduce(function (acc, s) { return acc + (s.member_revenue || 0); }, 0);
     var totalRecharge = rows.reduce(function (acc, s) { return acc + (s.recharge || 0); }, 0);
+    // 美团/抖音环比合计：两日均有数据（上周同日 > 0）的可比门店口径
+    var mtFoot = chanPairStats(state.yday.mtRev, state.yday.mtPrev, rows);
+    var dyFoot = chanPairStats(state.yday.dyRev, state.yday.dyPrev, rows);
     // 昨日营业额合计：同样按当前门店筛选的全量门店统计（不随窗口内已抓到的行数缩水）
     var yFoot = ydayStats();
     var ySum = yFoot.sum, yCount = yFoot.count, yPairCount = yFoot.pairCount;
@@ -3047,8 +3085,12 @@
           ((s.rev_day_pct !== null && s.rev_day_pct !== undefined)
             ? (s.rev_day_pct * 100).toFixed(1) + "%" : '<span class="muted">--</span>') + "</td>" +
         "<td>" + (s.recharge ? fmtMoney(s.recharge) : '<span class="muted">0</span>') + "</td>" +
-        "<td>" + fmtMoney(s.meituan_revenue) + "</td>" +
-        "<td>" + fmtMoney(s.douyin_revenue) + "</td>" +
+        '<td title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
+          ' · 上周同日 ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + '">' +
+          ratioChip(ydayMtMom(s), "无上周同日") + "</td>" +
+        '<td title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
+          ' · 上周同日 ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + '">' +
+          ratioChip(ydayDyMom(s), "无上周同日") + "</td>" +
         "<td>" + onlinePct + "</td>" +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
@@ -3078,7 +3120,11 @@
     }).join("");
 
     document.getElementById("table-empty").hidden = rows.length > 0;
-    var onlineTotalPct = totalRev > 0 ? ((totalMeituan + totalDouyin) / totalRev * 100).toFixed(1) + "%" : "--";
+    // 美团+抖音合计仍需线上收入总额（供表头统计行占比），从行数据直取
+    var onlineSum = rows.reduce(function (acc, s) {
+      return acc + (s.meituan_revenue || 0) + (s.douyin_revenue || 0);
+    }, 0);
+    var onlineTotalPct = totalRev > 0 ? (onlineSum / totalRev * 100).toFixed(1) + "%" : "--";
     document.getElementById("table-count").textContent =
       "共 " + rows.length + " 家门店 · 窗口期营业额 " + fmtMoney(totalRev) +
       " · 美团+抖音占比 " + onlineTotalPct + " · 会员储值 " + fmtMoney(totalRecharge) +
@@ -3157,8 +3203,10 @@
       "<td>" + fmtMoney(totalRev) + "</td>" +
       '<td title="整体口径：' + dayCount + ' 家有当日目标门店的当日累计营收 ' + fmtMoney(dayDoneSum) + ' ÷ 当日目标合计 ' + fmtMoney(dayTargetSum) + '">' + footDay + "</td>" +
       "<td>" + fmtMoney(totalRecharge) + "</td>" +
-      "<td>" + fmtMoney(totalMeituan) + "</td>" +
-      "<td>" + fmtMoney(totalDouyin) + "</td>" +
+      '<td title="美团环比合计：两日均有数据的可比门店 ' + mtFoot.pairCount + '/' + rows.length + ' 家">' +
+        ratioChip(mtFoot.mom, "无上周同日") + "</td>" +
+      '<td title="抖音环比合计：两日均有数据的可比门店 ' + dyFoot.pairCount + '/' + rows.length + ' 家">' +
+        ratioChip(dyFoot.mom, "无上周同日") + "</td>" +
       '<td title="列内 ' + agg.op.length + ' 家有值门店线上占比的平均">' + footOnline + "</td>" +
       '<td title="列内 ' + agg.mtr.length + ' 家有值门店评分的平均">' + footMtr + "</td>" +
       '<td title="列内 ' + agg.dpr.length + ' 家有值门店评分的平均">' + footDpr + "</td>" +
@@ -3200,6 +3248,11 @@
     if (dEl) dEl.textContent = yDate ? yDate.slice(5) + " " + weekdayOf(yDate) : "--";
     var rEl = document.getElementById("th-yday-ref");
     if (rEl) rEl.textContent = pDate ? "vs " + pDate.slice(5) : "--";
+    // 美团/抖音环比列头标注：对比基准日与营业额环比相同
+    var mtRef = document.getElementById("th-mt-ref");
+    if (mtRef) mtRef.textContent = pDate ? "vs " + pDate.slice(5) : "--";
+    var dyRef = document.getElementById("th-dy-ref");
+    if (dyRef) dyRef.textContent = pDate ? "vs " + pDate.slice(5) : "--";
     var thY = document.querySelector('#store-table thead th[data-key="latest_revenue"]');
     if (thY) {
       thY.title = (state.yday.error ? state.yday.error + "；" : "") +
@@ -3530,19 +3583,26 @@
       state.cityMap = {};
       (results[7] || []).forEach(function (s) { state.cityMap[s.store_id] = s.city || ""; });
       // 昨日营业额：store_id → 当日营业额 映射
-      var idx = function (rows) {
-        var m = {};
-        (rows || []).forEach(function (s) {
-          var v = s.total_revenue;
-          if (v === null || v === undefined || isNaN(v)) return;
-          m[String(s.store_id)] = Number(v);
-        });
-        return m;
+      var idxBy = function (field) {
+        return function (rows) {
+          var m = {};
+          (rows || []).forEach(function (s) {
+            var v = s[field];
+            if (v === null || v === undefined || isNaN(v)) return;
+            m[String(s.store_id)] = Number(v);
+          });
+          return m;
+        };
       };
       state.yday.date = yd.date;
       state.yday.prevDate = yd.prevDate;
-      state.yday.rev = results[12] ? idx(results[12]) : null;
-      state.yday.prev = results[13] ? idx(results[13]) : null;
+      state.yday.rev = results[12] ? idxBy("total_revenue")(results[12]) : null;
+      state.yday.prev = results[13] ? idxBy("total_revenue")(results[13]) : null;
+      // 美团/抖音实收同源映射（同一份昨日/上周同日单日数据），供环比列展示
+      state.yday.mtRev = results[12] ? idxBy("meituan_revenue")(results[12]) : null;
+      state.yday.mtPrev = results[13] ? idxBy("meituan_revenue")(results[13]) : null;
+      state.yday.dyRev = results[12] ? idxBy("douyin_revenue")(results[12]) : null;
+      state.yday.dyPrev = results[13] ? idxBy("douyin_revenue")(results[13]) : null;
       state.yday.error = (!results[12] || !results[13]) ? "昨日营业额数据暂时不可用" : null;
       // 昨日评分基准：store_id → {meituan, dianping, douyin}（评分日报 biz_date 口径）
       var yb = results[14] || null;
