@@ -1114,7 +1114,7 @@
     </div>
       <div class="group">
         <label for="store-select">门店</label>
-        <select id="store-select"><option value="all">全部门店</option></select>
+        <select id="store-select"><option value="all">全 · 全部门店</option></select>
         <!-- 门店类型三态筛选：点击循环 全部 → 仅直营 → 仅加盟（作用于下方门店明细表） -->
         <div class="seg">
           <button type="button" id="biz-type-filter"
@@ -1464,6 +1464,7 @@
     // 门店经营类型（biz_type）映射 + 明细表三态筛选：all → 直营 → 加盟 循环
     bizTypeMap: {},
     bizMode: "all",
+    storeList: [],
     weather: {},
     ratings: {},
     ratingsMeta: null,
@@ -3641,6 +3642,7 @@
       state.ratingsMeta = results[11] || null;
       state.cityMap = {};
       state.bizTypeMap = {};
+      if (!state.storeList.length && (results[7] || []).length) state.storeList = results[7];
       (results[7] || []).forEach(function (s) {
         state.cityMap[s.store_id] = s.city || "";
         state.bizTypeMap[String(s.store_id)] = s.biz_type || "";
@@ -4140,6 +4142,8 @@
       btn.textContent = "类型：" + (next === "all" ? "全部" : "仅" + next);
       btn.classList.toggle("active", next !== "all");
       renderTable();
+      // 门店下拉同步：选项随筛选结果更新，各门店名旁带「直/加」状态标识
+      refreshStoreOptions();
     });
   })();
 
@@ -4169,20 +4173,55 @@
   } catch (e) { /* 忽略 */ }
 
   // 只有通过登录门禁后才加载数据，未登录状态下不发任何业务请求
+  // 门店名称旁的类型标识：直营→「直」、加盟→「加」、联营→「联」，未标注则不加
+  function storeTypeTag(bt) {
+    bt = bt || "";
+    if (bt.indexOf("直营") >= 0) return "直";
+    if (bt.indexOf("加盟") >= 0) return "加";
+    if (bt.indexOf("联营") >= 0) return "联";
+    return "";
+  }
+  // 按当前类型筛选重建门店下拉选项：每项带「直/加/联」标识，首项「全 · 全部门店」；
+  // 三态筛选切换时同步更新，被排除的选中门店自动回退「全部门店」
+  function refreshStoreOptions() {
+    var select = document.getElementById("store-select");
+    if (!select) return;
+    var mode = state.bizMode || "all";
+    var prevId = String(state.storeId || "all");
+    select.innerHTML = "";
+    var allOpt = document.createElement("option");
+    allOpt.value = "all";
+    allOpt.textContent = "全 · 全部门店";
+    select.appendChild(allOpt);
+    (state.storeList || []).forEach(function (s) {
+      var bt = state.bizTypeMap[String(s.store_id)] || "";
+      if (mode !== "all" && bt !== mode) return;
+      var tag = storeTypeTag(bt);
+      var opt = document.createElement("option");
+      opt.value = s.store_id;
+      opt.textContent = (tag ? tag + " · " : "") + s.store_name;
+      select.appendChild(opt);
+    });
+    if (prevId !== "all") {
+      select.value = prevId;
+      if (select.value !== prevId) {
+        // 当前选中门店不在筛选结果内：回退「全部门店」并刷新页面数据
+        state.storeId = "all";
+        select.value = "all";
+        loadAll();
+      }
+    }
+  }
   function bootApp() {
     initDateFilter();
     loadAll().then(function () {
       getJson("api/stores").then(function (stores) {
-        var select = document.getElementById("store-select");
+        state.storeList = stores || [];
         (stores || []).forEach(function (s) {
           state.bizTypeMap[String(s.store_id)] = s.biz_type || "";
-          var opt = document.createElement("option");
-          opt.value = s.store_id;
-          opt.textContent = s.store_name;
-          select.appendChild(opt);
         });
+        refreshStoreOptions();
         if (state.storeId !== "all") {
-          select.value = state.storeId;
           // 首屏渲染早于下拉填充，补一次 KPI 以带出所选门店名
           renderKpis();
         }
