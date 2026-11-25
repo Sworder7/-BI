@@ -1121,7 +1121,7 @@
     </div>
       <div class="group">
         <label for="store-select">门店</label>
-        <select id="store-select"><option value="all">全 · 全部门店</option></select>
+        <select id="store-select"><option value="all">全部门店</option></select>
         <!-- 门店类型三态筛选：点击循环 全部 → 仅直营 → 仅加盟（作用于下方门店明细表） -->
         <div class="seg">
           <button type="button" id="biz-type-filter"
@@ -4190,16 +4190,8 @@
   } catch (e) { /* 忽略 */ }
 
   // 只有通过登录门禁后才加载数据，未登录状态下不发任何业务请求
-  // 门店名称旁的类型标识：直营→「直」、加盟→「加」、联营→「联」，未标注则不加
-  function storeTypeTag(bt) {
-    bt = bt || "";
-    if (bt.indexOf("直营") >= 0) return "直";
-    if (bt.indexOf("加盟") >= 0) return "加";
-    if (bt.indexOf("联营") >= 0) return "联";
-    return "";
-  }
-  // 按当前类型筛选重建门店下拉选项：每项带「直/加/联」标识，首项「全 · 全部门店」；
-  // 三态筛选切换时同步更新，被排除的选中门店自动回退「全部门店」
+  // 按当前类型筛选重建门店下拉选项；三态筛选切换时同步更新，
+  // 被排除的选中门店自动回退「全部门店」（选项为纯门店名，不带类型前缀）
   function refreshStoreOptions() {
     var select = document.getElementById("store-select");
     if (!select) return;
@@ -4208,15 +4200,14 @@
     select.innerHTML = "";
     var allOpt = document.createElement("option");
     allOpt.value = "all";
-    allOpt.textContent = "全 · 全部门店";
+    allOpt.textContent = "全部门店";
     select.appendChild(allOpt);
     (state.storeList || []).forEach(function (s) {
       var bt = state.bizTypeMap[String(s.store_id)] || "";
       if (mode !== "all" && bt !== mode) return;
-      var tag = storeTypeTag(bt);
       var opt = document.createElement("option");
       opt.value = s.store_id;
-      opt.textContent = (tag ? tag + " · " : "") + s.store_name;
+      opt.textContent = s.store_name;
       select.appendChild(opt);
     });
     if (prevId !== "all") {
