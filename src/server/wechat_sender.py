@@ -1,15 +1,19 @@
-'''微信本地发送模块：把日报图片自动发送到指定的微信群。
+'''微信本地发送模块：把日报图片发送到【会话列表置顶第一项】。
 
 实现方式（无需第三方微信库，纯 Win32 API + 截图验证）：
-1. EnumWindows 按「标题+类名」定位微信主窗口（3.x: WeChatMainWndForPC；
-   4.x 新版: Qt51514QWindowIcon——2026-11-25 升级实测该版本不暴露 UIA
-   控件树，pywinauto descendants 恒为空，故全面弃用 UIA）
-2. 点击搜索框 → 键入群名 → 回车进入会话 → 截图模板匹配标题区验证
-3. 文件放入剪贴板（CF_HDROP）→ 点输入框 → Ctrl+V → 点「发送」按钮
-4. 每一步都用截图差分验证，验证不过就中止，绝不盲发
+1. EnumWindows 按「标题+类名」定位微信主窗口（4.x 新版: Qt51514QWindowIcon，
+   不暴露 UIA 控件树，故全面弃用 UIA）
+2. 【2026-11-26 最新逻辑】目标群由用户手动置顶到会话列表第一位；
+   脚本只点击置顶第一项（不搜索群名、不遍历其它会话、不校验群名）
+3. 先清空输入框残留 → 文件放入剪贴板（CF_HDROP）→ 点输入框 → Ctrl+V
+   → 点「发送」按钮 → 发送后再清空输入框
+4. 白屏时点屏幕右下角托盘微信图标两下自愈（不是任务栏图标！）
+5. 每步截图差分验证：粘贴后输入区无变化会重试，发送后聊天区无变化会重试
 
-安全红线（2026-11-25 用户明确要求）：本模块任何代码路径都不得关闭/重启
-微信进程。窗口不可用时报错返回，由调度方记录失败并等待下个时点重试。
+安全红线（用户明确要求）：
+- 本模块任何代码路径都不得关闭/重启微信进程；窗口不可用报错返回
+- 绝不点任务栏微信图标（会最小化窗口）；白屏只点托盘图标
+- 只发置顶第一项，绝不乱点其它会话
 
 所有失败均返回 dict(ok=False, message=...) 并记录日志，绝不抛出异常中断调用方。
 '''
@@ -300,6 +304,29 @@ def _shot(hwnd):
         g.DeleteDC(mem)
 
 
+def _shot_resilient(hwnd, win=None):
+    '''带白屏自愈的截图：偶发空白时点托盘微信图标两下恢复后重试。
+    发送流程中的截图都走这里，避免白屏时整个发送中断。'''
+    for i in range(3):
+        try:
+            return _shot(hwnd)
+        except Exception as exc:
+            log.info('截图空白（%s），点右下角托盘微信图标自愈后重试(%d/3)…',
+                     exc, i + 1)
+            _click_tray_wechat()
+            time.sleep(2.5)
+            try:
+                new_win = _connect_wechat()
+                hwnd = new_win.handle
+                if win is not None:
+                    win.handle = hwnd
+            except Exception:
+                pass
+            _force_foreground(hwnd)
+            time.sleep(0.5)
+    raise OSError('托盘自愈后微信截图仍为空白')
+
+
 def _shot_bw(hwnd):
     '''截图并二值化（深色文字 → 白色前景），用于模板匹配。'''
     return _shot(hwnd).convert('L').point(lambda p: 255 if p < 140 else 0)
@@ -585,8 +612,9 @@ _PINNED_CHAT_Y = 97
 
 
 def _enter_chat(win, group: str) -> tuple[bool, str]:
-    '''进入目标群会话：直接点击左侧置顶会话列表项 → 标题模板验证。
-    验证不过立即中止（此时还没有任何内容被发送）。'''
+    '''进入置顶会话：只点击左侧会话列表【第一项】，不做群名/标题校验。
+    2026-11-26 用户明确要求：不需要校验是不是目标群，只保证发到置顶窗口。
+    目标群由用户手动置顶到第一位，脚本不搜索、不遍历、不判断群名。'''
     hwnd = getattr(win, 'handle', win)
     last_err = ''
     for _ in range(2):
@@ -602,25 +630,27 @@ def _enter_chat(win, group: str) -> tuple[bool, str]:
         _tap_vk(0x1B, pause=0.2)               # 收起可能残留的浮层
         time.sleep(0.3)
 
-        # 只点置顶会话【第一项】——用户已把目标群置顶，不遍历、不搜索。
+        # 只点置顶会话【第一项】——不校验标题，点开就直接发
         if not _click_rel(win, _PINNED_CHAT_X, _PINNED_CHAT_Y):
             last_err = '点击置顶会话第一项失败（落点不在微信窗口内）'
             continue
         time.sleep(1.2)
-        if _title_matches(hwnd, group):
-            return True, ''
-        last_err = (f'置顶第一项不是「{group}」，已取消发送'
-                    '（请把目标群置顶到会话列表第一位）')
-        _tap_vk(0x1B, pause=0.2)
+        log.info('已点开置顶会话第一项，准备发送（按用户要求不校验群名；'
+                 '配置目标群「%s」仅作记录）', group)
+        return True, ''
     return False, last_err
 
 
 # ---------------------------------------------------------------- 对外接口
 def send_file_to_chat(group_name: str, file_path: str) -> dict:
-    '''把文件发送到指定微信会话（群聊/单聊均可，按名称搜索）。
+    '''把文件发送到会话列表【置顶第一项】（2026-11-26 最新逻辑）。
+
+    group_name 仅用于日志和状态记录，实际发送目标由用户置顶决定：
+    脚本只点列表第一项，不搜索群名、不校验群名、不遍历其它会话。
 
     返回 {'ok': bool, 'message': str}，永不抛异常。
-    全程不关闭/重启微信进程；粘贴前有群标题校验，发送后有聊天区差分验证。'''
+    全程不关闭/重启微信进程、不点任务栏图标；白屏点托盘图标两下自愈；
+    粘贴前清空输入框，发送后聊天区差分验证。'''
     file_path = str(Path(file_path).resolve())
     if not Path(file_path).exists():
         return {'ok': False, 'message': f'文件不存在：{file_path}'}
@@ -684,7 +714,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             time.sleep(0.4)
 
             # 清空后的基线截图（聊天区 + 输入区）
-            base = _shot(hwnd)
+            base = _shot_resilient(hwnd, win)
             chat_before = base.crop((300, 60, w - 10, h - 150))
             input_before = base.crop((310, h - 160, w - 80, h - 45))
 
@@ -695,7 +725,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             time.sleep(2.5)
 
             # 验证输入区出现图片预览
-            cur = _shot(hwnd)
+            cur = _shot_resilient(hwnd, win)
             input_after = cur.crop((310, h - 160, w - 80, h - 45))
             if _diff_ratio(input_before, input_after) < 0.01:
                 last_error = '粘贴后输入区无变化（图片可能未进入输入框）'
@@ -712,7 +742,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             time.sleep(3.5)   # 图片消息渲染/上传需要时间
 
             # 验证聊天区出现新消息
-            final = _shot(hwnd)
+            final = _shot_resilient(hwnd, win)
             chat_after = final.crop((300, 60, w - 10, h - 150))
             if _diff_ratio(chat_before, chat_after) >= 0.003:
                 # 发送后清空输入框（Ctrl+A 在中文输入法下可能残留字符，

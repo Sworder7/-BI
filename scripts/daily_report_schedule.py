@@ -156,15 +156,17 @@ def _force_fg_then_click(hwnd, win):
 
 
 def _try_restore_shrunk_windows() -> bool:
-    '''白屏/异常收缩自愈（2026-11-25 实测验证）：
-    微信主窗口有时被压缩成几十像素高（用户观察到的「白屏」假死态），
-    此时不需要杀进程、不需要点托盘图标，对所有可见的微信 Qt 主窗口
-    调用 ShowWindow(SW_RESTORE) 即可恢复正常尺寸。
-    返回自愈后是否出现健康主窗口。绝不关闭任何微信进程。'''
+    '''白屏/异常收缩自愈（2026-11-26 最新逻辑）：
+    1) 主窗口被压成 160x28 等异常尺寸 → 对所有可见微信 Qt 主窗口
+       ShowWindow(SW_RESTORE) 恢复正常尺寸；
+    2) 窗口尺寸正常但画面渲染空白（真白屏）→ 按用户经验点击屏幕右下角
+       托盘微信图标两下（_click_tray_wechat）恢复。
+    绝不关闭任何微信进程，也绝不点任务栏微信图标。
+    返回自愈后是否出现健康主窗口。'''
     import ctypes
     import ctypes.wintypes as wt
     from server.wechat_sender import _connect_wechat, _window_healthy, \
-        _wechat_pids
+        _wechat_pids, _click_tray_wechat
     pids = set(_wechat_pids())
     if not pids:
         return False
@@ -189,12 +191,22 @@ def _try_restore_shrunk_windows() -> bool:
         r = wt.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(r))
         w, h = r.right - r.left, r.bottom - r.top
-        if w < 500 or h < 300:
+        if 0 < w < 500 or 0 < h < 300:
             log(f'微信主窗口异常收缩（{w}x{h}），SW_RESTORE 自愈…')
             user32.ShowWindow(hwnd, 9)      # SW_RESTORE
             restored = True
     if restored:
         time.sleep(2)
+    try:
+        win = _connect_wechat()
+        if _window_healthy(win):
+            return True
+    except Exception:
+        pass
+    # 尺寸正常但仍白屏 → 点屏幕右下角托盘微信图标两下
+    log('微信画面仍空白，点屏幕右下角托盘微信图标两下自愈…')
+    _click_tray_wechat()
+    time.sleep(2.5)
     try:
         win = _connect_wechat()
         return _window_healthy(win)
@@ -205,8 +217,8 @@ def _try_restore_shrunk_windows() -> bool:
 def ensure_wechat_ready() -> bool:
     '''发送前确认微信可交互。
 
-    安全红线（2026-11-25 用户明确要求）：绝不关闭/重启微信进程。
-    - 微信在运行但窗口不可用 → 先尝试 SW_RESTORE 白屏自愈（不动进程），
+    安全红线（用户明确要求）：绝不关闭/重启微信进程、绝不点任务栏图标。
+    - 微信在运行但窗口不可用 → 先 SW_RESTORE + 点托盘图标两下白屏自愈，
       仍失败才放弃（下个时点重试）
     - 微信完全没运行 → 才尝试拉起微信并等待登录'''
     from server.wechat_sender import _connect_wechat, _window_healthy, \
