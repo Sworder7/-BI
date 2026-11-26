@@ -232,6 +232,61 @@ def ensure_wechat_ready() -> bool:
     return _start_wechat_and_wait()
 
 
+def ensure_fresh_data(max_age_minutes: int = 5) -> tuple[bool, str]:
+    '''日报发送前确保数据库已有最新抓取数据。
+
+    数据新鲜度判定：最近一次成功抓取的「最新营业日」等于今天，且完成时间
+    在 max_age_minutes 分钟内 → 直接复用；否则强制跑一次完整抓取周期
+    （run_fetch_cycle），把最新数据入库后再生成日报。
+
+    返回 (是否可发送, 说明)。抓取失败返回 False，本次不发送历史数据。'''
+    from server.database import Database
+    from scraper.config_loader import load_config
+    from scraper.pipeline import run_fetch_cycle
+
+    base = ROOT / 'src'
+    cfg = load_config(base / 'config.ini')
+    db = Database(base / 'data' / 'monitor.db')
+    today = date.today().isoformat()
+
+    def snapshot() -> tuple[str, str]:
+        last = db.last_fetch_log(status='success') or {}
+        conn = __import__('sqlite3').connect(db.db_path)
+        try:
+            latest_day = conn.execute(
+                'SELECT MAX(biz_date) FROM revenue_records').fetchone()[0] or ''
+        finally:
+            conn.close()
+        return str(last.get('finished_at') or ''), latest_day
+
+    finished, latest_day = snapshot()
+    fresh = False
+    if finished:
+        try:
+            age = (datetime.now() - datetime.strptime(
+                finished, '%Y-%m-%d %H:%M:%S')).total_seconds() / 60
+            fresh = (latest_day == today and 0 <= age <= max_age_minutes)
+            log(f'最近抓取完成 {finished}，数据最新营业日 {latest_day}，'
+                f'距今 {age:.1f} 分钟，{"新鲜可复用" if fresh else "需重新抓取"}')
+        except ValueError:
+            pass
+    if fresh:
+        return True, f'复用 {finished} 抓取数据（{latest_day}）'
+
+    log('数据不够新，日报前强制抓取最新数据…')
+    try:
+        result = run_fetch_cycle(cfg, db, trigger='日报前抓取')
+    except Exception as exc:
+        log(f'日报前抓取失败：{exc}')
+        return False, f'日报前抓取失败：{str(exc)[:200]}'
+    finished, latest_day = snapshot()
+    ok = bool(latest_day) and latest_day >= today
+    msg = (f'日报前抓取完成（{result.get("records", 0)} 条，'
+           f'最新营业日 {latest_day}）')
+    log(msg)
+    return (ok, msg if ok else f'抓取后数据仍非当日（{latest_day}），不发送')
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='门店快报定时调度器')
     parser.add_argument('--slot', help='强制指定调度点 HH:MM（调试用）')
@@ -266,11 +321,20 @@ def main() -> int:
             log(f'{today} {slot} 已于 {prev.get("ts")} 成功发送，跳过（防重复）')
             return 0
 
-    log(f'{day_type}（{today}）调度点 {slot}：开始生成并发送日报 → '
+    log(f'{day_type}（{today}）调度点 {slot}：先确保数据最新，再生成并发送日报 → '
         f'config [report] wechat_group')
     if args.dry_run:
-        log('dry-run：到此为止，不实际生成/发送')
+        log('dry-run：到此为止，不实际抓取/生成/发送')
         return 0
+
+    fresh_ok, fresh_msg = ensure_fresh_data()
+    if not fresh_ok:
+        state.setdefault(today.isoformat(), {})[slot] = {
+            'ok': False, 'message': fresh_msg,
+            'ts': f'{now:%Y-%m-%d %H:%M:%S}'}
+        save_state(state)
+        log(f'{today} {slot} 因数据问题未发送（{fresh_msg}）')
+        return 1
 
     if not ensure_wechat_ready():
         state.setdefault(today.isoformat(), {})[slot] = {
@@ -294,7 +358,8 @@ def main() -> int:
     if out:
         log(f'send_wechat_report 输出: {out[-500:]}')
     ok = proc.returncode == 0
-    msg = '发送成功' if ok else (err[-300:] or f'退出码 {proc.returncode}')
+    msg = (f'{fresh_msg}；发送成功' if ok
+           else (err[-300:] or f'退出码 {proc.returncode}'))
 
     state.setdefault(today.isoformat(), {})[slot] = {
         'ok': ok, 'message': msg, 'ts': f'{now:%Y-%m-%d %H:%M:%S}'}
