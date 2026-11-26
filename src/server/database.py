@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
+from closed_stores import ALL_CLOSED_IDS_SQL, CLOSED_STORE_IDS
+
 SCHEMA = "\nCREATE TABLE IF NOT EXISTS stores (\n    store_id   TEXT PRIMARY KEY,\n    store_name TEXT NOT NULL,\n    city       TEXT DEFAULT '',\n    biz_type   TEXT DEFAULT '',\n    first_seen TEXT DEFAULT '',\n    last_seen  TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS revenue_records (\n    id              INTEGER PRIMARY KEY AUTOINCREMENT,\n    store_id        TEXT NOT NULL,\n    biz_date        TEXT NOT NULL,\n    revenue         REAL NOT NULL DEFAULT 0,\n    orders          INTEGER NOT NULL DEFAULT 0,\n    avg_ticket      REAL NOT NULL DEFAULT 0,\n    revenue_gross   REAL NOT NULL DEFAULT 0,\n    dish_revenue    REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    tables          INTEGER NOT NULL DEFAULT 0,\n    guests          INTEGER NOT NULL DEFAULT 0,\n    open_rate       REAL,\n    seat_rate       REAL,\n    recharge        REAL NOT NULL DEFAULT 0,\n    recharge_count  INTEGER NOT NULL DEFAULT 0,\n    metrics_json    TEXT NOT NULL DEFAULT '{}',\n    fetched_at      TEXT NOT NULL,\n    source          TEXT NOT NULL DEFAULT '',\n    UNIQUE (store_id, biz_date)\n);\nCREATE INDEX IF NOT EXISTS idx_records_date ON revenue_records(biz_date);\nCREATE TABLE IF NOT EXISTS fetch_logs (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    started_at  TEXT,\n    finished_at TEXT,\n    status      TEXT,\n    mode        TEXT,\n    records     INTEGER DEFAULT 0,\n    message     TEXT DEFAULT ''\n);\nCREATE TABLE IF NOT EXISTS alerts (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    created_at  TEXT NOT NULL,\n    level       TEXT NOT NULL,\n    rule        TEXT NOT NULL,\n    store_id    TEXT,\n    store_name  TEXT DEFAULT '',\n    biz_date    TEXT,\n    message     TEXT NOT NULL,\n    value       REAL,\n    UNIQUE (store_id, rule, biz_date)\n);\nCREATE TABLE IF NOT EXISTS intraday_snapshots (\n    biz_date    TEXT NOT NULL,\n    ts          TEXT NOT NULL,\n    store_id    TEXT NOT NULL DEFAULT 'all',\n    revenue     REAL NOT NULL DEFAULT 0,\n    orders      INTEGER NOT NULL DEFAULT 0,\n    store_count INTEGER NOT NULL DEFAULT 0,\n    source      TEXT NOT NULL DEFAULT 'page',\n    PRIMARY KEY (biz_date, ts, store_id)\n);\nCREATE INDEX IF NOT EXISTS idx_snapshot_date ON intraday_snapshots(biz_date, store_id);\n\nCREATE TABLE IF NOT EXISTS crawl_snapshots (\n    id             INTEGER PRIMARY KEY AUTOINCREMENT,\n    batch_ts       TEXT NOT NULL,\n    biz_date       TEXT NOT NULL,\n    store_id       TEXT NOT NULL,\n    store_name     TEXT NOT NULL DEFAULT '',\n    biz_type       TEXT NOT NULL DEFAULT '',\n    revenue        REAL NOT NULL DEFAULT 0,\n    revenue_gross  REAL NOT NULL DEFAULT 0,\n    discount_amount REAL NOT NULL DEFAULT 0,\n    orders         INTEGER NOT NULL DEFAULT 0,\n    guests         INTEGER NOT NULL DEFAULT 0,\n    tables         INTEGER NOT NULL DEFAULT 0,\n    avg_ticket     REAL NOT NULL DEFAULT 0,\n    recharge       REAL NOT NULL DEFAULT 0,\n    recharge_count INTEGER NOT NULL DEFAULT 0,\n    rating_meituan  REAL,\n    rating_dianping REAL,\n    rating_douyin   REAL,\n    mid_bad_count   INTEGER,\n    douyin_mid_bad  INTEGER,\n    source         TEXT NOT NULL DEFAULT 'crawl',\n    fetched_at     TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_date ON crawl_snapshots(biz_date, store_id, id);\nCREATE INDEX IF NOT EXISTS idx_crawl_snap_batch ON crawl_snapshots(batch_ts);\n\nCREATE TABLE IF NOT EXISTS city_weather (\n    city        TEXT PRIMARY KEY,\n    cond        TEXT NOT NULL DEFAULT '',\n    temp_c      TEXT NOT NULL DEFAULT '',\n    fetched_at  TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS store_ratings (\n    store_id      TEXT NOT NULL,\n    platform      TEXT NOT NULL,\n    rating        REAL,\n    review_count  INTEGER,\n    mid_bad_count INTEGER,\n    fetched_at    TEXT NOT NULL,\n    source        TEXT NOT NULL DEFAULT 'import',\n    PRIMARY KEY (store_id, platform)\n);\n"
 
 MIGRATIONS = {
@@ -343,6 +345,9 @@ class Database:
         if store_id and store_id != 'all':
             sql += ' AND r.store_id = ?'
             params.append(store_id)
+        # 已闭店门店：前端查询统一隐藏（历史数据仍保留在库）
+        if CLOSED_STORE_IDS:
+            sql += f' AND r.store_id NOT IN ({ALL_CLOSED_IDS_SQL})'
         sql += ' ORDER BY r.biz_date, r.store_id'
         with self.connect() as conn:
             return [dict(r) for r in conn.execute(sql, params)]
@@ -742,9 +747,12 @@ class Database:
         }
 
     def stores(self):
+        sql = 'SELECT store_id, store_name, city, biz_type FROM stores'
+        if CLOSED_STORE_IDS:
+            sql += f' WHERE store_id NOT IN ({ALL_CLOSED_IDS_SQL})'
+        sql += ' ORDER BY store_id'
         with self.connect() as conn:
-            return [dict(r) for r in conn.execute(
-                'SELECT store_id, store_name, city, biz_type FROM stores ORDER BY store_id')]
+            return [dict(r) for r in conn.execute(sql)]
 
     def last_fetch_log(self, status=None):
         sql = 'SELECT * FROM fetch_logs'

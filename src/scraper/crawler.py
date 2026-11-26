@@ -31,6 +31,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
 import requests
+from closed_stores import CLOSED_STORE_NAMES
 from scraper.config_loader import SiteConfig
 from scraper.logging_setup import get_logger
 
@@ -316,6 +317,9 @@ class PzcateringCrawler:
             if self.cfg.store_name_prefix and not name.startswith(self.cfg.store_name_prefix):
                 continue
             if any(kw and kw in name for kw in self.cfg.store_exclude_keywords):
+                continue
+            # 已闭店门店：抓取源头直接跳过（含从未入库、一直白抓的门店）
+            if name in CLOSED_STORE_NAMES:
                 continue
             stores.append(StoreInfo(sid, name, BIZ_TYPE_MAP.get(str(item.get('ogntype')), '')))
         if not stores:
