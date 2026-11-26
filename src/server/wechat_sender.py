@@ -330,11 +330,12 @@ def _window_healthy(win, require_fg: bool = False) -> bool:
     '''窗口可见、非最小化、PrintWindow 截图有实际内容（替代旧版 UIA 树
     检查——微信 4.x 新版不暴露 UIA 控件树，旧检查会误判不健康）。
     require_fg=True 时额外要求前台归属微信。
-    【快速通道】刚点过托盘恢复时跳过一切校验，直接交给点击步骤。'''
-    if _just_recovered():
-        return True
+    【快速通道】刚点过托盘恢复时只做轻量校验（可见+非最小化），
+    不做截图校验（避免白屏误判），但不能对隐藏窗口假装健康。'''
     hwnd = getattr(win, 'handle', win)
     u = _u()
+    if _just_recovered():
+        return bool(u.IsWindow(hwnd) and _is_visible(hwnd) and not u.IsIconic(hwnd))
     if not u.IsWindow(hwnd):
         return False
     if not _is_visible(hwnd) or u.IsIconic(hwnd):
@@ -353,11 +354,18 @@ def _window_healthy(win, require_fg: bool = False) -> bool:
 
 def _force_foreground(hwnd) -> bool:
     '''把微信窗口恢复显示并置前台（不重启任何进程）。
-    【快速通道】刚点过托盘恢复时直接返回，不再 ShowWindow/
-    SetForegroundWindow——2026-11-26 实测恢复后再切窗口立刻又白屏。'''
-    if _just_recovered():
-        return True   # 落点校验仍由 _point_on_wechat 兜底，不会误点其它程序
+    【快速通道 2026-11-26 修订】恢复后不重复 ShowWindow/ALT trick（会再白屏），
+    但必须先确认窗口【可见且非最小化】——否则双击若没真正恢复，窗口仍是隐藏
+    状态，直接点置顶必然落空。可见就不再切；不可见才做最小必要恢复。'''
     u = _u()
+    if _just_recovered():
+        # 双击恢复后窗口应已显示：可见且非最小化就直接放行，不再切窗口
+        if u.IsWindow(hwnd) and _is_visible(hwnd) and not u.IsIconic(hwnd):
+            return u.GetForegroundWindow() == hwnd
+        # 未真正恢复——做最小必要恢复，不能带着隐藏窗口去点击
+        u.ShowWindow(hwnd, 9)      # SW_RESTORE
+        time.sleep(1.0)
+        return u.GetForegroundWindow() == hwnd
     if not u.IsWindow(hwnd):
         return False
     if u.IsIconic(hwnd) or not _is_visible(hwnd):
@@ -380,9 +388,12 @@ def _force_foreground(hwnd) -> bool:
 # 托盘从左到右：微信(1663) / 安全软件(1700) / 显示器 / 音量 / 输入法…
 _TRAY_WECHAT_ICON = (1663, 1058)
 
-# 【托盘恢复快速通道】2026-11-26 用户反馈：点两下托盘图标恢复后，必须马上
-# 点置顶会话发送；期间任何 ShowWindow/SetForegroundWindow/重连/健康校验都会
-# 让微信立刻再次白屏。故点托盘后记时间戳，短时间内所有切换窗口动作全部短路。
+# 【托盘恢复快速通道】2026-11-26 修订：
+# - 托盘图标是显示/隐藏 toggle，必须用【快速双击】(间隔0.1s，系统合并为一次
+#   双击操作)才能恢复；旧的 0.6s 两次独立单击=两次 toggle，会把窗口切回隐藏，
+#   导致「点击置顶落点不在微信窗口内」发送失败。
+# - 快速通道只用于跳过「切窗口」（避免再白屏），但窗口可见/前台仍须校验：
+#   双击恢复后窗口应已显示在前台，若没有则说明恢复失败，不能假装在前台去点击。
 _TRAY_RECOVER_AT = 0.0
 _TRAY_RECOVER_WINDOW = 20.0        # 秒：覆盖恢复→点击→粘贴→发送→校验的完整链路
 
@@ -392,20 +403,29 @@ def _just_recovered() -> bool:
     return (time.monotonic() - _TRAY_RECOVER_AT) < _TRAY_RECOVER_WINDOW
 
 
+def _clear_tray_recovery() -> None:
+    '''发送结束后清除快速通道标记，避免污染下一次发送。'''
+    global _TRAY_RECOVER_AT
+    _TRAY_RECOVER_AT = 0.0
+
+
 def _click_tray_wechat() -> None:
-    '''点击屏幕右下角托盘微信图标两下（用户经验：白屏时点两下即恢复）。
+    '''【快速双击】屏幕右下角托盘微信图标（一次双击操作，间隔 0.1s）。
     只点托盘图标，不碰微信进程，也不点任务栏应用图标。
-    点击后开启快速通道：后续发送步骤不得再切窗口。'''
+    2026-11-26 修订：旧版 0.6s 间隔的两次单击会被识别为两次 toggle，
+    把窗口切回隐藏——这是「点图标把微信关了/落点失败」的根因。'''
     global _TRAY_RECOVER_AT
     u = _u()
     u.SetCursorPos(*_TRAY_WECHAT_ICON)
-    time.sleep(0.3)
-    for _ in range(2):
-        u.mouse_event(2, 0, 0, 0, 0)   # LEFTDOWN
-        u.mouse_event(4, 0, 0, 0, 0)   # LEFTUP
-        time.sleep(0.6)
+    time.sleep(0.2)
+    u.mouse_event(2, 0, 0, 0, 0)   # LEFTDOWN
+    u.mouse_event(4, 0, 0, 0, 0)   # LEFTUP
+    time.sleep(0.1)                # 双击间隔 <0.5s，系统合并为一次双击
+    u.mouse_event(2, 0, 0, 0, 0)   # LEFTDOWN
+    u.mouse_event(4, 0, 0, 0, 0)   # LEFTUP
+    time.sleep(1.5)                # 等微信渲染恢复
     _TRAY_RECOVER_AT = time.monotonic()
-    log.info('已点托盘微信图标两下，进入快速通道：后续直接点置顶发送，不再切窗口')
+    log.info('已快速双击托盘微信图标，进入快速通道：后续跳过切窗口动作')
 
 
 def _restore_and_focus(win) -> bool:
@@ -718,6 +738,7 @@ def _post_send_cleanup() -> None:
     if not _dismiss_browser_alert():
         time.sleep(2.0)
         _dismiss_browser_alert()
+    _clear_tray_recovery()   # 清除快速通道标记，避免污染下一次发送
     _minimize_wechat()
 
 
