@@ -577,11 +577,11 @@ def _title_matches(hwnd, group: str) -> bool:
 
 
 # ---------------------------------------------------------------- 会话导航
-# 置顶会话列表项点击位置（相对窗口 796x648 基准；x 取会话列表横向中心）
-# 2026-11-26 用户改为「目标群置顶，脚本直接点置顶项」——不再搜索群名，
-# 避免搜索浮层误点「店长进群怎么打招呼」等网络推荐词。
+# 置顶会话第一项点击位置（相对窗口 796x648 基准）
+# 2026-11-26 用户要求：目标群由用户置顶，脚本【只点列表第一项】发送，
+# 绝不遍历其它会话、绝不搜索群名。标题不匹配就立即中止，不错发、不乱点。
 _PINNED_CHAT_X = 195
-_PINNED_CHAT_YS = (97, 168, 236, 304)   # 置顶区前几项（含多个置顶群的情况）
+_PINNED_CHAT_Y = 97
 
 
 def _enter_chat(win, group: str) -> tuple[bool, str]:
@@ -602,19 +602,15 @@ def _enter_chat(win, group: str) -> tuple[bool, str]:
         _tap_vk(0x1B, pause=0.2)               # 收起可能残留的浮层
         time.sleep(0.3)
 
-        # 直接点置顶会话列表项，逐项用标题模板校验，命中目标群即停
-        entered = False
-        for ry in _PINNED_CHAT_YS:
-            if not _click_rel(win, _PINNED_CHAT_X, ry):
-                continue
-            time.sleep(1.2)
-            if _title_matches(hwnd, group):
-                entered = True
-                break
-        if entered:
+        # 只点置顶会话【第一项】——用户已把目标群置顶，不遍历、不搜索。
+        if not _click_rel(win, _PINNED_CHAT_X, _PINNED_CHAT_Y):
+            last_err = '点击置顶会话第一项失败（落点不在微信窗口内）'
+            continue
+        time.sleep(1.2)
+        if _title_matches(hwnd, group):
             return True, ''
-        last_err = (f'置顶会话列表中未找到标题匹配「{group}」的群，'
-                    '已取消发送（请确认目标群已置顶）')
+        last_err = (f'置顶第一项不是「{group}」，已取消发送'
+                    '（请把目标群置顶到会话列表第一位）')
         _tap_vk(0x1B, pause=0.2)
     return False, last_err
 
