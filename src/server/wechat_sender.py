@@ -384,7 +384,7 @@ _TRAY_WECHAT_ICON = (1663, 1058)
 # 点置顶会话发送；期间任何 ShowWindow/SetForegroundWindow/重连/健康校验都会
 # 让微信立刻再次白屏。故点托盘后记时间戳，短时间内所有切换窗口动作全部短路。
 _TRAY_RECOVER_AT = 0.0
-_TRAY_RECOVER_WINDOW = 12.0        # 秒：覆盖恢复→点击→粘贴→发送的完整链路
+_TRAY_RECOVER_WINDOW = 20.0        # 秒：覆盖恢复→点击→粘贴→发送→校验的完整链路
 
 
 def _just_recovered() -> bool:
