@@ -641,6 +641,64 @@ def _enter_chat(win, group: str) -> tuple[bool, str]:
     return False, last_err
 
 
+# ---------------------------------------------------------------- 发送后收尾
+def _minimize_wechat() -> None:
+    '''日报发送成功后把微信主窗口最小化（SW_MINIMIZE=6）。
+    只操作窗口显示状态，绝不关闭/重启微信进程。'''
+    try:
+        u = _u()
+        for hwnd in _find_main_hwnds():
+            if _is_visible(hwnd) and not u.IsIconic(hwnd):
+                r = _rect(hwnd)
+                if r.right - r.left > 200:      # 跳过 160x28 的异常收缩小窗
+                    u.ShowWindow(hwnd, 6)       # SW_MINIMIZE
+                    log.info('微信窗口已最小化（发送后收尾）')
+                    return
+    except Exception as exc:
+        log.warning('微信最小化失败（不影响发送结果）：%s', exc)
+
+
+def _dismiss_browser_alert() -> bool:
+    '''关闭 Edge 浏览器页面上的 JS alert 确认框（"此页面显示"弹窗）。
+    用 UI Automation 精确定位弹窗容器下的「确定」按钮，只点这一种弹窗，
+    不触碰网页里的其它按钮。返回是否确实关掉了一个弹窗。
+    （Edge 失焦时 alert 的确定按钮不暴露在 UIA 树，需先置前激活。）'''
+    try:
+        from pywinauto import Desktop
+        for win in Desktop(backend='uia').windows():
+            title = win.window_text()
+            if 'Edge' not in title and '浏览器' not in title:
+                continue
+            _u().ShowWindow(win.handle, 9)     # SW_RESTORE（若被压缩）
+            _u().SetForegroundWindow(win.handle)
+            time.sleep(0.6)
+            for pane in win.descendants(control_type='Pane'):
+                if pane.window_text() != '此页面显示':
+                    continue
+                for btn in pane.descendants(control_type='Button'):
+                    if btn.window_text() == '确定':
+                        btn.click_input()
+                        log.info('已关闭浏览器 alert 确认框（发送后收尾）')
+                        return True
+    except Exception as exc:
+        log.warning('关闭浏览器弹窗失败（不影响发送结果）：%s', exc)
+    return False
+
+
+def _post_send_cleanup() -> None:
+    '''发送成功后的收尾：
+    1. 先关浏览器 alert——网页是在微信发完后轮询到结果才弹「✅ 已发送」
+       确认框的，脚本返回那一刻弹窗可能刚出现或还在路上，稍等再关；
+    2. 再最小化微信窗口。'''
+    # 前端 timer 每 2s 轮询一次，alert 通常在发完后 2~4s 弹出；
+    # 等 3s 后关一次，若弹窗迟到再隔 2s 补关一次；从未出现弹窗则不重复置前 Edge。
+    time.sleep(3.0)
+    if not _dismiss_browser_alert():
+        time.sleep(2.0)
+        _dismiss_browser_alert()
+    _minimize_wechat()
+
+
 # ---------------------------------------------------------------- 对外接口
 def send_file_to_chat(group_name: str, file_path: str) -> dict:
     '''把文件发送到会话列表【置顶第一项】（2026-11-26 最新逻辑）。
@@ -756,6 +814,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
                 time.sleep(0.1); _ctrl_v()
                 log.info('微信发送完成（第 %d 次尝试，已验证聊天区变化）：'
                          '群「%s」← %s', attempt, group, Path(file_path).name)
+                _post_send_cleanup()
                 return {'ok': True, 'message': f'已发送到微信「{group}」'}
             last_error = '点击发送后聊天区无变化（可能未发出，请人工确认）'
             log.warning('%s：群「%s」', last_error, group)
