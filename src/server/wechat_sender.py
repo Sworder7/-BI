@@ -672,9 +672,12 @@ def _minimize_wechat() -> None:
 
 
 def _dismiss_browser_alert() -> bool:
-    '''关闭 Edge 浏览器页面上的 JS alert 确认框（"此页面显示"弹窗）。
-    用 UI Automation 精确定位弹窗容器下的「确定」按钮，只点这一种弹窗，
-    不触碰网页里的其它按钮。返回是否确实关掉了一个弹窗。
+    '''关闭 Edge 浏览器页面上的 JS alert 确认框。
+    【2026-11-26 实测修正】
+    - 不再调用 SW_RESTORE：会把最大化的浏览器窗口还原成小窗（用户投诉）
+    - Edge 的 alert 不是 Pane，而是独立 Window 控件，标题形如
+      「127.0.0.1:5000 显示」/「此页面显示」，其下才有 Button「确定」
+    只点这类弹窗容器下的「确定」，不触碰网页里的其它按钮。
     （Edge 失焦时 alert 的确定按钮不暴露在 UIA 树，需先置前激活。）'''
     try:
         from pywinauto import Desktop
@@ -682,16 +685,22 @@ def _dismiss_browser_alert() -> bool:
             title = win.window_text()
             if 'Edge' not in title and '浏览器' not in title:
                 continue
-            _u().ShowWindow(win.handle, 9)     # SW_RESTORE（若被压缩）
+            # 只置前，不改变窗口大小/最大化和最小化状态
             _u().SetForegroundWindow(win.handle)
             time.sleep(0.6)
-            for pane in win.descendants(control_type='Pane'):
-                if pane.window_text() != '此页面显示':
+            for dlg in win.descendants():
+                try:
+                    dlg_title = dlg.window_text()
+                    ctrl_type = dlg.element_info.control_type
+                except Exception:
                     continue
-                for btn in pane.descendants(control_type='Button'):
+                if ctrl_type not in ('Window', 'Pane') or '显示' not in dlg_title:
+                    continue
+                for btn in dlg.descendants(control_type='Button'):
                     if btn.window_text() == '确定':
                         btn.click_input()
-                        log.info('已关闭浏览器 alert 确认框（发送后收尾）')
+                        log.info('已关闭浏览器 alert 确认框（发送后收尾）：%s',
+                                 dlg_title)
                         return True
     except Exception as exc:
         log.warning('关闭浏览器弹窗失败（不影响发送结果）：%s', exc)
