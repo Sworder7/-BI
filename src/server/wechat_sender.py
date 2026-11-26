@@ -7,7 +7,9 @@
    脚本只点击置顶第一项（不搜索群名、不遍历其它会话、不校验群名）
 3. 先清空输入框残留 → 文件放入剪贴板（CF_HDROP）→ 点输入框 → Ctrl+V
    → 点「发送」按钮 → 发送后再清空输入框
-4. 白屏时点屏幕右下角托盘微信图标两下自愈（不是任务栏图标！）
+4. 白屏时点屏幕右下角托盘微信图标两下自愈（不是任务栏图标！）；
+   【2026-11-26 用户反馈】恢复后必须【立即点置顶会话发送】，中间绝不再
+   切窗口（ShowWindow/SetForegroundWindow/重连/校验），否则立刻再次白屏
 5. 每步截图差分验证：粘贴后输入区无变化会重试，发送后聊天区无变化会重试
 
 安全红线（用户明确要求）：
@@ -306,7 +308,8 @@ def _shot(hwnd):
 
 def _shot_resilient(hwnd, win=None):
     '''带白屏自愈的截图：偶发空白时点托盘微信图标两下恢复后重试。
-    发送流程中的截图都走这里，避免白屏时整个发送中断。'''
+    发送流程中的截图都走这里，避免白屏时整个发送中断。
+    【2026-11-26】恢复后只重试截图，绝不重连窗口/切前台——那会立刻再次白屏。'''
     for i in range(3):
         try:
             return _shot(hwnd)
@@ -314,16 +317,7 @@ def _shot_resilient(hwnd, win=None):
             log.info('截图空白（%s），点右下角托盘微信图标自愈后重试(%d/3)…',
                      exc, i + 1)
             _click_tray_wechat()
-            time.sleep(2.5)
-            try:
-                new_win = _connect_wechat()
-                hwnd = new_win.handle
-                if win is not None:
-                    win.handle = hwnd
-            except Exception:
-                pass
-            _force_foreground(hwnd)
-            time.sleep(0.5)
+            time.sleep(2.0)
     raise OSError('托盘自愈后微信截图仍为空白')
 
 
@@ -335,7 +329,10 @@ def _shot_bw(hwnd):
 def _window_healthy(win, require_fg: bool = False) -> bool:
     '''窗口可见、非最小化、PrintWindow 截图有实际内容（替代旧版 UIA 树
     检查——微信 4.x 新版不暴露 UIA 控件树，旧检查会误判不健康）。
-    require_fg=True 时额外要求前台归属微信。'''
+    require_fg=True 时额外要求前台归属微信。
+    【快速通道】刚点过托盘恢复时跳过一切校验，直接交给点击步骤。'''
+    if _just_recovered():
+        return True
     hwnd = getattr(win, 'handle', win)
     u = _u()
     if not u.IsWindow(hwnd):
@@ -355,7 +352,11 @@ def _window_healthy(win, require_fg: bool = False) -> bool:
 
 
 def _force_foreground(hwnd) -> bool:
-    '''把微信窗口恢复显示并置前台（不重启任何进程）。'''
+    '''把微信窗口恢复显示并置前台（不重启任何进程）。
+    【快速通道】刚点过托盘恢复时直接返回，不再 ShowWindow/
+    SetForegroundWindow——2026-11-26 实测恢复后再切窗口立刻又白屏。'''
+    if _just_recovered():
+        return True   # 落点校验仍由 _point_on_wechat 兜底，不会误点其它程序
     u = _u()
     if not u.IsWindow(hwnd):
         return False
@@ -379,10 +380,23 @@ def _force_foreground(hwnd) -> bool:
 # 托盘从左到右：微信(1663) / 安全软件(1700) / 显示器 / 音量 / 输入法…
 _TRAY_WECHAT_ICON = (1663, 1058)
 
+# 【托盘恢复快速通道】2026-11-26 用户反馈：点两下托盘图标恢复后，必须马上
+# 点置顶会话发送；期间任何 ShowWindow/SetForegroundWindow/重连/健康校验都会
+# 让微信立刻再次白屏。故点托盘后记时间戳，短时间内所有切换窗口动作全部短路。
+_TRAY_RECOVER_AT = 0.0
+_TRAY_RECOVER_WINDOW = 12.0        # 秒：覆盖恢复→点击→粘贴→发送的完整链路
+
+
+def _just_recovered() -> bool:
+    '''是否刚点过托盘图标完成白屏恢复（快速通道窗口期内）。'''
+    return (time.monotonic() - _TRAY_RECOVER_AT) < _TRAY_RECOVER_WINDOW
+
 
 def _click_tray_wechat() -> None:
     '''点击屏幕右下角托盘微信图标两下（用户经验：白屏时点两下即恢复）。
-    只点托盘图标，不碰微信进程，也不点任务栏应用图标。'''
+    只点托盘图标，不碰微信进程，也不点任务栏应用图标。
+    点击后开启快速通道：后续发送步骤不得再切窗口。'''
+    global _TRAY_RECOVER_AT
     u = _u()
     u.SetCursorPos(*_TRAY_WECHAT_ICON)
     time.sleep(0.3)
@@ -390,33 +404,28 @@ def _click_tray_wechat() -> None:
         u.mouse_event(2, 0, 0, 0, 0)   # LEFTDOWN
         u.mouse_event(4, 0, 0, 0, 0)   # LEFTUP
         time.sleep(0.6)
+    _TRAY_RECOVER_AT = time.monotonic()
+    log.info('已点托盘微信图标两下，进入快速通道：后续直接点置顶发送，不再切窗口')
 
 
 def _restore_and_focus(win) -> bool:
-    '''把微信恢复到可交互状态：显示窗口 → 置前台 → 校验截图有内容。
-    白屏时按用户经验点屏幕右下角托盘微信图标两下自愈。
+    '''把微信恢复到可交互状态。
+    【2026-11-26 用户明确要求】白屏 → 只点右下角托盘图标两下 → 立即返回，
+    让调用方【马上点置顶会话发送】；此后绝不再 ShowWindow/SetForeground/
+    重连/截图校验——用户实测恢复后再切窗口会立刻再次白屏。
     任何情况下都不关闭/重启微信进程。'''
     hwnd = getattr(win, 'handle', win)
-    for i in range(4):
-        if _window_healthy(win):
-            return True
-        if i >= 1:                      # 第一次先尝试常规置前台，不行再点托盘
-            log.info('微信画面空白，点击右下角托盘微信图标两下自愈…')
-            _click_tray_wechat()
-            time.sleep(1.5)
-            # 托盘点击可能改变窗口状态，重新定位主窗口
-            try:
-                new_win = _connect_wechat()
-                hwnd = new_win.handle
-                win.handle = hwnd
-            except Exception:
-                pass
-        if not _force_foreground(hwnd):
-            time.sleep(1.0)
-        if _window_healthy(win):
-            return True
-        time.sleep(1.5)
-    return False
+    if _just_recovered():
+        return True                     # 快速通道：刚恢复，别再动窗口
+    if _window_healthy(win):
+        if _u().GetForegroundWindow() != hwnd:
+            _force_foreground(hwnd)     # 常规路径（非托盘恢复）才置前
+        return True
+    # 白屏：点托盘两下即返回，立即交给发送链路点置顶
+    log.info('微信画面空白，点击右下角托盘微信图标两下自愈…')
+    _click_tray_wechat()
+    time.sleep(1.2)
+    return True
 
 
 # ---------------------------------------------------------------- 键鼠输入
@@ -585,9 +594,7 @@ def _title_matches(hwnd, group: str) -> bool:
         # 点击会话后偶发白屏（新版微信 4.x 渲染问题）：点托盘图标两下自愈后重截
         log.info('标题校验截图空白（%s），点右下角托盘微信图标自愈后重试…', exc)
         _click_tray_wechat()
-        time.sleep(2.0)
-        _force_foreground(hwnd)
-        time.sleep(0.5)
+        time.sleep(2.0)      # 恢复后不切窗口，直接重截
         try:
             img = _shot_bw(hwnd)
         except Exception as exc2:
@@ -614,21 +621,27 @@ _PINNED_CHAT_Y = 97
 def _enter_chat(win, group: str) -> tuple[bool, str]:
     '''进入置顶会话：只点击左侧会话列表【第一项】，不做群名/标题校验。
     2026-11-26 用户明确要求：不需要校验是不是目标群，只保证发到置顶窗口。
-    目标群由用户手动置顶到第一位，脚本不搜索、不遍历、不判断群名。'''
+    目标群由用户手动置顶到第一位，脚本不搜索、不遍历、不判断群名。
+    若刚经过托盘白屏恢复，跳过所有切窗口/校验动作，立即点第一项。'''
     hwnd = getattr(win, 'handle', win)
     last_err = ''
     for _ in range(2):
-        if not _window_healthy(win) and not _restore_and_focus(win):
-            last_err = '微信窗口无法恢复，已取消本次尝试'
-            continue
-        if _u().GetForegroundWindow() != hwnd:
-            _force_foreground(hwnd)
-            time.sleep(0.5)
-        if _u().GetForegroundWindow() != hwnd:
-            last_err = '微信不在前台，已取消本次尝试'
-            continue
-        _tap_vk(0x1B, pause=0.2)               # 收起可能残留的浮层
-        time.sleep(0.3)
+        if _just_recovered():
+            # 【托盘恢复快速通道】立即点置顶：不校验健康、不查前台、
+            # 不按 ESC、不切任何窗口——用户实测再切窗口立刻又白屏。
+            log.info('托盘恢复快速通道：立即点击置顶会话第一项，不做切窗口动作')
+        else:
+            if not _window_healthy(win) and not _restore_and_focus(win):
+                last_err = '微信窗口无法恢复，已取消本次尝试'
+                continue
+            if _u().GetForegroundWindow() != hwnd:
+                _force_foreground(hwnd)
+                time.sleep(0.5)
+            if _u().GetForegroundWindow() != hwnd:
+                last_err = '微信不在前台，已取消本次尝试'
+                continue
+            _tap_vk(0x1B, pause=0.2)               # 收起可能残留的浮层
+            time.sleep(0.3)
 
         # 只点置顶会话【第一项】——不校验标题，点开就直接发
         if not _click_rel(win, _PINNED_CHAT_X, _PINNED_CHAT_Y):

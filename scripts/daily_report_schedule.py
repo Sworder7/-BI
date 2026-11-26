@@ -206,12 +206,10 @@ def _try_restore_shrunk_windows() -> bool:
     # 尺寸正常但仍白屏 → 点屏幕右下角托盘微信图标两下
     log('微信画面仍空白，点屏幕右下角托盘微信图标两下自愈…')
     _click_tray_wechat()
-    time.sleep(2.5)
-    try:
-        win = _connect_wechat()
-        return _window_healthy(win)
-    except Exception:
-        return False
+    time.sleep(1.2)
+    # 【2026-11-26 用户明确要求】恢复后立即交给发送链路点置顶会话，
+    # 不再重连/切窗口/截图校验——再切窗口微信立刻又白屏。
+    return True
 
 
 def ensure_wechat_ready() -> bool:
