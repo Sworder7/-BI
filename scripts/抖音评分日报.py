@@ -374,10 +374,14 @@ class _UI:
     全程优先按控件名+区域定位（比美团固定坐标更稳，不受窗口尺寸影响）。
     """
 
-    def __init__(self, cfg, biz_date):
+    def __init__(self, cfg, biz_date, reuse_task=True):
         self.cfg = cfg
         self.biz_date = biz_date
         self.compact = biz_date.replace('-', '')
+        # --force/--ui-only 重跑时关闭「复用下载列表里已完成任务」：
+        # 早上抓的报表该指标常为 0，中午出数后必须新建任务拿最新数据，
+        # 否则永远复用早上那份错误报表（2026-11-30 实测踩坑）。
+        self.reuse_task = reuse_task
         # 任务名必须唯一：报表集市不允许重名任务，重名会在「确定」时被校验拦截；
         # 文件名=任务名，仍包含 YYYYMMDD 供校验识别业务日期
         self.task_name = '%s_%s_%s' % (
@@ -506,8 +510,9 @@ class _UI:
         try:
             self._ensure_marketplace()
             # 复用检查：下载列表里同业务日期已有「已完成」任务时直接点下载，
-            # 不再重复创建（报表集市每日创建次数有限，重试无需再建任务）
-            if self._open_download_list():
+            # 不再重复创建（报表集市每日创建次数有限，重试无需再建任务）。
+            # --force/--ui-only 时跳过复用，强制新建任务拿出数后的最新数据。
+            if self.reuse_task and self._open_download_list():
                 hit = self._find_task_row(
                     '%s_%s_' % (cfg['task_prefix'], self.compact))
                 if hit:
@@ -1023,7 +1028,8 @@ class _UI:
             pass
 
 
-def acquire(cfg, biz_date, no_download=False, no_ui=False, ui_only=False):
+def acquire(cfg, biz_date, no_download=False, no_ui=False, ui_only=False,
+            force=False):
     if not ui_only:
         hit = find_existing(cfg, biz_date)
         if hit:
@@ -1032,7 +1038,8 @@ def acquire(cfg, biz_date, no_download=False, no_ui=False, ui_only=False):
         raise RuntimeError('下载目录中没有业务日期为 %s 的报表' % biz_date)
     if no_ui or not cfg['ui_enabled']:
         raise RuntimeError('未找到可复用报表，且界面下载未启用')
-    return _UI(cfg, biz_date).run(), 'downloaded'
+    # force 时不在下载列表复用旧任务，强制新建拿最新数据
+    return _UI(cfg, biz_date, reuse_task=not force).run(), 'downloaded'
 
 
 # ---------------------------------------------------------------- 存档 / 入库
@@ -1334,7 +1341,8 @@ def run_job(cfg, biz_date, trigger='schedule', no_download=False, no_ui=False,
 
         run_update(con, cfg, run_id, stage='acquire')
         try:
-            path, origin = acquire(cfg, biz_date, no_download, no_ui, ui_only)
+            path, origin = acquire(cfg, biz_date, no_download, no_ui, ui_only,
+                                   force=force)
         except Exception as e:
             raise JobError('download_failed', 'acquire', str(e))
         digest = sha256(path)
