@@ -7,8 +7,12 @@
 
 xlsx 要求：Sheet1 两列 —— A 列门店名（与 BI 系统门店名完全一致）、B 列储值目标（元）。
 按门店名精确匹配 stores 表写入目标；匹配不上的行会逐条列出，不影响其他行。
+计划月份从文件名「N月」识别（识别不到按当前月），写入 plan_month；只有当月
+计划才会参与完成率计算，旧月份计划在看板上显示「--」。
 '''
+import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +22,16 @@ from server.database import Database
 from app_paths import app_root  # noqa: E402
 
 DEFAULT_XLSX = (Path.home() / 'Desktop' / '11月门店会员储值目标.xlsx')
+
+
+def plan_month_from(filename):
+    '''从文件名「N月…」识别计划月份，识别不到按当前月份；跨年时取上一年。'''
+    today = date.today()
+    match = re.search(r'(\d{1,2})\s*月', Path(filename).stem)
+    month = int(match.group(1)) if match else today.month
+    year = today.year if month <= today.month else today.year - 1
+    return f'{year}-{month:02d}'
+
 
 # 目标表门店名 → BI 系统门店名的手工别名（自动匹配处理不了的差异在此登记）
 ALIASES = {
@@ -55,6 +69,8 @@ def main() -> int:
         print('没有读到任何目标数据（Sheet1 第 2 行起应有「门店/目标」两列）')
         return 1
 
+    plan_month = plan_month_from(xlsx_path)
+    print(f'储值计划月份：{plan_month}')
     db = Database(app_root() / 'data' / 'monitor.db')
     store_rows = db.stores()
     name_to_id = {s['store_name']: s['store_id'] for s in store_rows}
@@ -90,7 +106,7 @@ def main() -> int:
         if not store_id:
             store_id, note = fuzzy_match(name)
         if store_id:
-            db.set_recharge_target(store_id, target)
+            db.set_recharge_target(store_id, target, plan_month)
             matched += 1
             if note != '名称精确匹配':
                 print(f'近似匹配：{name} → {note}')

@@ -68,7 +68,8 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
     当日 = 最新营业日（当日累计值），昨日 = 其前一营业日；
     营收榜按当日累计营收降序，储值榜按当日累计储值降序，各取前 10 名。
     完成率与工作台明细表同源：营收榜取当日完成率（day_completion 快照）、
-    储值榜取储值完成率（completion 快照）。period_days 参数保留兼容，不再使用。
+    储值榜取储值完成率（completion 快照）；仅当月计划生效，计划未导入时
+    显示「--」。period_days 参数保留兼容，不再使用。
     '''
     conn = sqlite3.connect(db.db_path)
     conn.row_factory = sqlite3.Row
@@ -79,15 +80,19 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
             raise RuntimeError('数据库中没有营业数据，无法生成日报')
         prev = (date.fromisoformat(latest) - timedelta(days=1)).isoformat()
         # 目标完成率快照（每次抓取后 refresh_target_completions 重算持久化）
+        # 只有计划月份等于当前月份才取快照，旧月份计划在本月完成率列显示「--」
+        current_month = date.today().strftime('%Y-%m')
         rev_tg, chg_tg = {}, {}
         tables = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         if 'revenue_targets' in tables:
             rev_tg = {r['store_id']: r['day_completion'] for r in conn.execute(
-                'SELECT store_id, day_completion FROM revenue_targets')}
+                'SELECT store_id, day_completion, plan_month FROM revenue_targets'
+            ) if (r['plan_month'] or '') == current_month}
         if 'recharge_targets' in tables:
             chg_tg = {r['store_id']: r['completion'] for r in conn.execute(
-                'SELECT store_id, completion FROM recharge_targets')}
+                'SELECT store_id, completion, plan_month FROM recharge_targets'
+            ) if (r['plan_month'] or '') == current_month}
         q = ('''SELECT r.store_id, s.store_name, r.biz_date, r.revenue,
                        r.orders, r.avg_ticket, r.recharge, r.recharge_count,
                        r.metrics_json

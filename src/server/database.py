@@ -150,15 +150,17 @@ def _migrate(conn):
         for column, ddl in columns.items():
             if column not in existing:
                 conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}')
-    # 门店储值月度目标与完成率（目标由「11月门店会员储值目标.xlsx」导入脚本写入，
-    # completion 由每次抓取后 refresh_target_completions 计算快照并持久化）
+    # 门店储值月度目标与完成率（目标由导入脚本写入，completion 由每次抓取后
+    # refresh_target_completions 计算快照并持久化）
+    # plan_month：计划所属月份 YYYY-MM；与当前月份不一致时完成率显示「--」
     conn.execute('''CREATE TABLE IF NOT EXISTS recharge_targets (
         store_id   TEXT PRIMARY KEY,
         target     REAL NOT NULL DEFAULT 0,
         completion REAL,
+        plan_month TEXT DEFAULT '',
         updated_at TEXT DEFAULT ''
     )''')
-    # 门店营收月度目标与完成率（目标由「11月销售计划导入模板新(1).xls」导入脚本写入）
+    # 门店营收月度目标与完成率（目标由销售计划导入模板写入）
     # day_targets：逐日计划值 JSON（{"1": v1, ..., "31": v31}，供「当日完成率」用）
     conn.execute('''CREATE TABLE IF NOT EXISTS revenue_targets (
         store_id       TEXT PRIMARY KEY,
@@ -166,14 +168,20 @@ def _migrate(conn):
         day_targets    TEXT DEFAULT '',
         completion     REAL,
         day_completion REAL,
+        plan_month     TEXT DEFAULT '',
         updated_at     TEXT DEFAULT ''
     )''')
-    # 旧库（已存在 revenue_targets 表）补齐当日目标/当日完成率两列
+    # 旧库补齐当日目标/当日完成率/计划月份列
     rev_cols = {row[1] for row in conn.execute('PRAGMA table_info(revenue_targets)')}
     if 'day_targets' not in rev_cols:
         conn.execute("ALTER TABLE revenue_targets ADD COLUMN day_targets TEXT DEFAULT ''")
     if 'day_completion' not in rev_cols:
         conn.execute('ALTER TABLE revenue_targets ADD COLUMN day_completion REAL')
+    if 'plan_month' not in rev_cols:
+        conn.execute("ALTER TABLE revenue_targets ADD COLUMN plan_month TEXT DEFAULT ''")
+    chg_cols = {row[1] for row in conn.execute('PRAGMA table_info(recharge_targets)')}
+    if 'plan_month' not in chg_cols:
+        conn.execute("ALTER TABLE recharge_targets ADD COLUMN plan_month TEXT DEFAULT ''")
 
 
 def _migrate_intraday(conn):
@@ -966,10 +974,10 @@ class Database:
     _TARGET_TABLES = ('recharge_targets', 'revenue_targets')
 
     def _targets(self, table):
-        """门店月度目标：store_id → {'target': .., 'completion': ..}。"""
+        """门店月度目标：store_id → {'target', 'completion', 'plan_month'}。"""
         with self.connect() as conn:
             recs = conn.execute(
-                f'SELECT store_id, target, completion FROM {table}'
+                f'SELECT store_id, target, completion, plan_month FROM {table}'
             ).fetchall()
         return {r['store_id']: dict(r) for r in recs}
 
@@ -977,41 +985,46 @@ class Database:
         return self._targets('recharge_targets')
 
     def revenue_targets(self):
-        """营收目标：store_id → {'target','day_targets','completion','day_completion'}。"""
+        """营收目标：store_id → {'target','day_targets','completion','day_completion','plan_month'}。"""
         with self.connect() as conn:
             recs = conn.execute(
                 '''SELECT store_id, target, day_targets,
-                          completion, day_completion FROM revenue_targets'''
+                          completion, day_completion, plan_month
+                   FROM revenue_targets'''
             ).fetchall()
         return {r['store_id']: dict(r) for r in recs}
 
-    def _set_target(self, table, store_id, target):
+    def _set_target(self, table, store_id, target, plan_month=''):
         """写入/更新门店月度目标（导入脚本调用），完成率快照保持不变。"""
         with self.connect() as conn:
             conn.execute(
-                f'''INSERT INTO {table} (store_id, target, updated_at)
-                    VALUES (?, ?, ?)
+                f'''INSERT INTO {table} (store_id, target, plan_month, updated_at)
+                    VALUES (?, ?, ?, ?)
                     ON CONFLICT(store_id) DO UPDATE SET
-                        target=excluded.target, updated_at=excluded.updated_at''',
-                (store_id, round(float(target), 2), utc_now_str()))
+                        target=excluded.target,
+                        plan_month=excluded.plan_month,
+                        updated_at=excluded.updated_at''',
+                (store_id, round(float(target), 2), plan_month, utc_now_str()))
 
-    def set_recharge_target(self, store_id, target):
-        self._set_target('recharge_targets', store_id, target)
+    def set_recharge_target(self, store_id, target, plan_month=''):
+        self._set_target('recharge_targets', store_id, target, plan_month)
 
-    def set_revenue_target(self, store_id, target, day_targets=None):
+    def set_revenue_target(self, store_id, target, day_targets=None, plan_month=''):
         """写入/更新门店营收月度目标；day_targets 为逐日计划值 {日: 金额}（可空）。"""
         with self.connect() as conn:
             conn.execute(
-                '''INSERT INTO revenue_targets (store_id, target, day_targets, updated_at)
-                   VALUES (?, ?, ?, ?)
+                '''INSERT INTO revenue_targets
+                       (store_id, target, day_targets, plan_month, updated_at)
+                   VALUES (?, ?, ?, ?, ?)
                    ON CONFLICT(store_id) DO UPDATE SET
                        target=excluded.target,
                        day_targets=excluded.day_targets,
+                       plan_month=excluded.plan_month,
                        updated_at=excluded.updated_at''',
                 (store_id, round(float(target), 2),
                  json.dumps(day_targets or {}, ensure_ascii=False)
                  if day_targets else '',
-                 utc_now_str()))
+                 plan_month, utc_now_str()))
 
     def _month_sum_by_store(self, column, start_day, end_day):
         """各门店区间累计值（revenue / recharge），供完成率快照计算。"""
@@ -1029,9 +1042,11 @@ class Database:
         月度口径：本月 1 日至今天累计 ÷ 当月目标；
         当日口径（仅营收目标）：各店最新营业日累计营收 ÷ 该日计划值
         （day_targets 里按营业日的「日」取值）；
-        目标缺失或 ≤ 0 时完成率为 NULL（前端显示「--」），避免除零异常。"""
+        仅对 plan_month 等于当前月份的计划计算，旧月份计划不参与（快照清空，
+        前端显示「--」）。目标缺失或 ≤ 0 时完成率同样为 NULL。"""
         month_start = date.today().replace(day=1).isoformat()
         today = date.today().isoformat()
+        current_month = today[:7]
         sums = {
             'recharge_targets': self._month_sum_by_store(
                 'recharge', month_start, today),
@@ -1052,11 +1067,12 @@ class Database:
         with self.connect() as conn:
             for table, by_store in sums.items():
                 for row in conn.execute(
-                        f'SELECT store_id, target, completion FROM {table}'):
+                        f'SELECT store_id, target, completion, plan_month '
+                        f'FROM {table}'):
                     target = float(row['target'] or 0)
-                    if target <= 0:
-                        continue
-                    pct = round(by_store.get(row['store_id'], 0) / target, 4)
+                    pct = None
+                    if (row['plan_month'] or '') == current_month and target > 0:
+                        pct = round(by_store.get(row['store_id'], 0) / target, 4)
                     if row['completion'] == pct:
                         continue
                     conn.execute(
@@ -1065,7 +1081,7 @@ class Database:
                         (pct, utc_now_str(), row['store_id']))
             # 当日完成率快照（仅 revenue_targets）：最新营业日营收 ÷ 当日计划值
             for row in conn.execute(
-                    'SELECT store_id, day_targets, day_completion '
+                    'SELECT store_id, day_targets, day_completion, plan_month '
                     'FROM revenue_targets'):
                 day_map = {}
                 try:
@@ -1074,7 +1090,7 @@ class Database:
                     pass
                 info = latest_by_store.get(row['store_id'])
                 pct = None
-                if info and day_map:
+                if (row['plan_month'] or '') == current_month and info and day_map:
                     biz_date, revenue = info
                     dtarget = day_map.get(str(date.fromisoformat(biz_date).day))
                     if dtarget and float(dtarget) > 0:

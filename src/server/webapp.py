@@ -303,18 +303,25 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
         快照由每次抓取/同步入库后 db.refresh_target_completions 重算
         （本月1日至今累计 ÷ 当月目标）并持久化到 *_targets.completion，
-        此处只读快照。目标缺失或为 0 时完成率为 None（前端显示「--」）。"""
+        此处只读快照。仅计划月份等于当前月份的目标生效：当月计划未导入、
+        目标缺失或为 0 时完成率为 None（前端统一显示「--」）。"""
         if not rows:
             return
+        current_month = date.today().strftime('%Y-%m')
+
+        def current_plan(plan):
+            '''旧月份计划不算当月完成率，避免用上月计划显示本月进度。'''
+            return plan if plan and (plan.get('plan_month') or '') == current_month else None
+
         chg = db.recharge_targets()
         rev = db.revenue_targets()
         for row in rows:
             sid = row.get('store_id')
-            t = chg.get(sid)
+            t = current_plan(chg.get(sid))
             row['chg_target'] = (float(t['target'])
                                  if t and t.get('target') else None)
             row['chg_target_pct'] = t.get('completion') if t else None
-            t = rev.get(sid)
+            t = current_plan(rev.get(sid))
             row['rev_target'] = (float(t['target'])
                                  if t and t.get('target') else None)
             row['rev_target_pct'] = t.get('completion') if t else None

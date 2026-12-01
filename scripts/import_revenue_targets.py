@@ -10,6 +10,7 @@ B 列=门店名称、C 列=月份、D 列=月计划值。按门店名精确/近�
 写入目标；匹配不上的行逐条列出，不影响其他行。导入后立即刷新完成率快照。
 '''
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,6 +20,14 @@ from server.database import Database
 from app_paths import app_root  # noqa: E402
 
 DEFAULT_XLS = Path.home() / 'Desktop' / '11月销售计划导入模板新(1).xls'
+
+
+def plan_month_of(month):
+    '''把模板里的月份数字转成 YYYY-MM；比当前月大时按上一年处理（如 1 月导入去年 12 月计划）。'''
+    today = date.today()
+    year = today.year if month <= today.month else today.year - 1
+    return f'{year}-{month:02d}'
+
 
 # 目标表门店名 → BI 系统门店名的手工别名（自动匹配处理不了的差异在此登记）
 ALIASES = {
@@ -106,7 +115,8 @@ def main() -> int:
         if not store_id:
             store_id, note = fuzzy_match(name)
         if store_id:
-            db.set_revenue_target(store_id, target, day_targets)
+            db.set_revenue_target(store_id, target, day_targets,
+                                  plan_month_of(month))
             matched += 1
             if note != '名称精确匹配':
                 print(f'近似匹配：{name} → {note}')
