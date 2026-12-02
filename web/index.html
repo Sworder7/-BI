@@ -1466,6 +1466,8 @@
     countdown: 30,
     timer: null,
     hbTimer: null,
+    // 最近一次成功抓取时间：心跳发现变化即自动拉新数据，无需手动点刷新
+    lastFetchAt: null,
     stopped: false,
     cityMap: {},
     // 门店经营类型（biz_type）映射 + 明细表三态筛选：all → 直营 → 加盟 循环
@@ -3843,16 +3845,28 @@
   function pollStatusOnce() {
     if (state.stopped) return;
     var wasCrawling = !!state.crawlingNow;
+    var prevFetchAt = state.lastFetchAt;
     getJson("api/status").then(function (st) {
       if (state.linkError) {
         state.linkError = null;
         state.countdown = 0;
         loadAll();
+        return;
       }
       state.status = st || state.status;
       // 立即反映抓取进度/阶段变化；抓取开始或结束时重置心跳节奏
       renderStatus();
+      var fetchAt = state.status.last_fetch_at || null;
+      var justFinished = wasCrawling && !state.crawlingNow;
+      var fetchChanged = prevFetchAt !== null && !!fetchAt && fetchAt !== prevFetchAt;
+      state.lastFetchAt = fetchAt;
       if (!!state.crawlingNow !== wasCrawling) startHeartbeat();
+      // 抓取刚结束，或外部抓取任务写入了新的成功日志：立即拉新数据。
+      // 原先只按 next_run_at 倒计时刷新，抓完也要等下次计划时间，必须手动点刷新。
+      if (justFinished || fetchChanged) {
+        state.countdown = 0;
+        loadAll();
+      }
     }).catch(function (err) {
       if (state.linkError) return;
       state.linkError = { kind: err.kind || "network", message: err.message };
@@ -3862,6 +3876,11 @@
 
   /* ---------- 事件 ---------- */
   document.getElementById("btn-refresh").addEventListener("click", function () { loadAll(); });
+
+  // 手机切后台会节流定时器；回到前台立刻补一次，避免看到抓取前的旧数据
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && !state.stopped) loadAll();
+  });
 
   document.getElementById("banner-retry").addEventListener("click", function () {
     if (this.disabled) return;
