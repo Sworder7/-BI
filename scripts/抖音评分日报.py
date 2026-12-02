@@ -86,7 +86,7 @@ def load_config():
     return {
         'timezone': g.get('timezone', 'Asia/Shanghai'),
         'utc_offset_hours': g.getfloat('utc_offset_hours', 8),
-        'run_time': g.get('run_time', '09:25'),
+        'run_time': g.get('run_time', '12:00'),
         'download_dir': path('download_dir', '%USERPROFILE%\\Downloads'),
         'report_glob': p.get('report_glob', '*门店评分*.xlsx'),
         'archive_dir': path('archive_dir', 'data\\rating_archive_douyin'),
@@ -800,7 +800,7 @@ class _UI:
         self._dump_date_debug()
         raise RuntimeError(
             '统计周期无法覆盖 %s（日历中该日期为禁用态，抖音平台通常尚未出数，'
-            '待 12:50 补抓自动重试；留档截图见 logs）' % self.biz_date)
+            '待 16:30 补抓自动重试；留档截图见 logs）' % self.biz_date)
 
     def _dialog_open(self):
         """弹窗是否仍开着（以「任务命名」标签 + 弹窗内输入框为准，避免幽灵节点误判）。"""

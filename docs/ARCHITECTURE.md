@@ -191,7 +191,7 @@ web/index.html（加载即 fetch /api/status、/api/overview、/api/series …�
 ### 4. 评分日报链（每日自动，scripts/ 独立进程）
 
 ```
-Windows 任务计划 09:00 / 12:30（美团）、09:25 / 12:50（抖音）
+Windows 任务计划 09:00 / 12:30（美团）、12:00 / 16:30 / 19:30（抖音）
  └─ python scripts/评分日报.py（或 抖音评分日报.py）
      ├─ load_config()          读同名 .ini（路径/校验/下载参数）
      ├─ run_job(cfg, biz_date=昨天, trigger='schedule')
@@ -362,7 +362,7 @@ alerter.emit_alert(db, level, rule, store_id, store_name, biz_date, message, val
 
 #### `scripts/抖音评分日报.py`（1184 行）+ `抖音评分日报.ini` —— 抖音
 - 数据源：抖音来客「生意经·报表集市」，`_UI` 类封装控件级界面自动化（主要按控件定位，坐标兜底），下载任务最长等 600s。
-- 与美团脚本错峰：09:25/12:50 触发（避免两个模块抢 Edge 前台）。
+- 与美团脚本错峰：12:00/16:30/19:30 触发（美团为 09:00/12:30，避免两个模块抢 Edge 前台）。
 
 #### `scripts/回填评分.py`（198 行）
 - 手动运行的历史 xlsx 批量回填工具：`read_xlsx → norm → to_float → main` 循环写库。
