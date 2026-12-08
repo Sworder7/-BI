@@ -4296,14 +4296,14 @@
         reviewList.innerHTML = '<div class="review-empty">近7天暂无差评内容</div>';
         return;
       }
-      // 最新一天（数据里最近的评价日期）单独标记，和 7 天内更早的区分开
+      // 仅数据里最近一天（T-1，如今天8号则为7号）的差评算「新增」，和 7 天内更早的区分开
       var latestDay = "";
       rows.forEach(function (rv) {
         var d = (rv.review_time || "").slice(0, 10);
         if (d > latestDay) latestDay = d;
       });
       reviewSub.textContent = (storeName || "") + " · " + platLabel +
-        " · 共 " + rows.length + " 条 · 最新 " + latestDay;
+        " · 共 " + rows.length + " 条 · 新增差评 " + latestDay;
       var html = "";
       rows.forEach(function (rv) {
         var starCls = rv.star === 1 ? "" : (rv.star === 2 ? " s2" : " s3");
@@ -4312,7 +4312,7 @@
         var isLatest = (rv.review_time || "").slice(0, 10) === latestDay;
         html += '<div class="review-item' + (isLatest ? ' is-latest' : '') + '">' +
           '<div class="review-meta">' +
-            (isLatest ? '<span class="review-latest">最新</span>' : '') +
+            (isLatest ? '<span class="review-latest">新增</span>' : '') +
             '<span class="review-star' + starCls + '">' + escHtml(rv.star) + '星</span>' +
             '<span class="review-plat">' + rvPlat + "</span>" +
             '<span class="review-nick">' + escHtml(rv.nickname || "匿名") + "</span>" +
@@ -4370,6 +4370,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.5.2', date: '2026-12-08', tag: 'opt', title: '新增差评标记', items: [
+      '差评弹窗中最近一天（T-1，如今天8号则7号）的评价标记由「最新」改为「新增」，语义明确为新增差评。',
+      '弹窗副标题同步显示「新增差评 + 日期」。'
+    ]},
     { v: 'v2.5.1', date: '2026-12-08', tag: 'opt', title: '最新差评标记', items: [
       '差评弹窗中最新一天的评价加「最新」标记与高亮，与近7天内更早的差评区分开。',
       '弹窗副标题显示最新评价日期。'
