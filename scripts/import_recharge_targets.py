@@ -36,6 +36,7 @@ def plan_month_from(filename):
 # 目标表门店名 → BI 系统门店名的手工别名（自动匹配处理不了的差异在此登记）
 ALIASES = {
     '十尾鲜上海亚乐城店': '十尾鲜上海松江亚乐城店',
+    '十尾鲜昆山招商花园城店': '十尾鲜昆山招商花园里店',
 }
 
 
@@ -52,9 +53,17 @@ def main() -> int:
 
     wb = load_workbook(str(xlsx_path), data_only=True, read_only=True)
     ws = wb[wb.sheetnames[0]]
+    # 表头自动定位：找含「门店」的列，目标列取其右侧第一列。
+    # 兼容旧版（A=门店/B=目标）与 12 月新版（A=区域/B=门店/C=会员目标）。
+    header = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
+    name_col = next((i for i, v in enumerate(header)
+                     if v and '门店' in str(v)), 0)
+    target_col = name_col + 1
+    print(f'表头定位：门店列={name_col + 1}，目标列={target_col + 1}')
     entries = []
-    for row in ws.iter_rows(min_row=2, max_col=2, values_only=True):
-        name, target = row[0], row[1]
+    for row in ws.iter_rows(min_row=2, max_col=target_col + 1, values_only=True):
+        name = row[name_col] if len(row) > name_col else None
+        target = row[target_col] if len(row) > target_col else None
         name = (str(name).strip() if name is not None else '')
         if not name:
             continue
