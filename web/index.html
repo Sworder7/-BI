@@ -1215,9 +1215,9 @@
               <th class="sortable" data-key="total_revenue">窗口期营业额<span class="arrow" id="arrow-total_revenue"></span></th>
               <th class="sortable" data-key="rev_day_pct" title="当日完成率 = 当天（各店最新营业日）累计营收 ÷ 该店当日计划值（来自当月销售计划逐日目标）；当月计划未导入或目标为 0 显示「--」">当日<br>完成率<span class="arrow" id="arrow-rev_day_pct"></span></th>
               <th class="sortable" data-key="recharge" title="点击按会员储值排序，再次点击切换升序/降序">会员储值<span class="arrow" id="arrow-recharge"></span></th>
+              <th class="sortable" data-key="online_pct">线上占比<span class="arrow" id="arrow-online_pct"></span></th>
               <th class="sortable" data-key="meituan_mom" title="昨日美团实收与上周同日对比（如周三对比上周三）；近7天窗口则对比窗口首日（如24日vs18日）：涨红跌绿、持平默认色；基准缺失或为 0 显示「--」">美团环比<span class="th-date" id="th-mt-ref">--</span><span class="arrow" id="arrow-meituan_mom"></span></th>
               <th class="sortable" data-key="douyin_mom" title="昨日抖音实收与上周同日对比（如周三对比上周三）；近7天窗口则对比窗口首日（如24日vs18日）：涨红跌绿、持平默认色；基准缺失或为 0 显示「--」">抖音环比<span class="th-date" id="th-dy-ref">--</span><span class="arrow" id="arrow-douyin_mom"></span></th>
-              <th class="sortable" data-key="online_pct">线上占比<span class="arrow" id="arrow-online_pct"></span></th>
               <th class="sortable" data-key="rating_meituan" title="美团平台门店评分，5 分制；与昨日评分对比：升红降绿">美团分<span class="arrow" id="arrow-rating_meituan"></span></th>
               <th class="sortable" data-key="rating_dianping" title="大众点评门店评分，5 分制；与昨日评分对比：升红降绿">点评分<span class="arrow" id="arrow-rating_dianping"></span></th>
               <th class="sortable" data-key="rating_douyin" title="抖音平台门店评分，5 分制；与昨日评分对比：升红降绿">抖音分<span class="arrow" id="arrow-rating_douyin"></span></th>
@@ -3196,13 +3196,13 @@
         "<td" + (zeroChg ? ' class="recharge-cell"' : "") + ">" +
           (s.recharge ? fmtMoney(s.recharge)
             : (zeroChg ? fmtMoney(0) : '<span class="muted">0</span>')) + "</td>" +
+        "<td>" + onlinePct + "</td>" +
         '<td class="' + momCls(ydayMtMom(s)) + '" title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
           ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + '">' +
           momText(ydayMtMom(s)) + "</td>" +
         '<td class="' + momCls(ydayDyMom(s)) + '" title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
           ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + '">' +
           momText(ydayDyMom(s)) + "</td>" +
-        "<td>" + onlinePct + "</td>" +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="douyin">--</td>' +
@@ -3319,11 +3319,11 @@
       "<td>" + fmtMoney(totalRev) + "</td>" +
       '<td title="整体口径：' + dayCount + ' 家有当日目标门店的当日累计营收 ' + fmtMoney(dayDoneSum) + ' ÷ 当日目标合计 ' + fmtMoney(dayTargetSum) + '">' + footDay + "</td>" +
       "<td>" + fmtMoney(totalRecharge) + "</td>" +
+      '<td title="列内 ' + agg.op.length + ' 家有值门店线上占比的平均">' + footOnline + "</td>" +
       '<td class="' + momCls(mtFoot.mom) + '" title="美团环比合计：两日均有数据的可比门店 ' + mtFoot.pairCount + '/' + rows.length + ' 家">' +
         momText(mtFoot.mom) + "</td>" +
       '<td class="' + momCls(dyFoot.mom) + '" title="抖音环比合计：两日均有数据的可比门店 ' + dyFoot.pairCount + '/' + rows.length + ' 家">' +
         momText(dyFoot.mom) + "</td>" +
-      '<td title="列内 ' + agg.op.length + ' 家有值门店线上占比的平均">' + footOnline + "</td>" +
       '<td title="列内 ' + agg.mtr.length + ' 家有值门店评分的平均">' + footMtr + "</td>" +
       '<td title="列内 ' + agg.dpr.length + ' 家有值门店评分的平均">' + footDpr + "</td>" +
       '<td title="列内 ' + agg.dyr.length + ' 家有值门店评分的平均">' + footDyr + "</td>" +
