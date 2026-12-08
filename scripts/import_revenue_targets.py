@@ -34,6 +34,12 @@ ALIASES = {
     '十尾鲜上海亚乐城店': '十尾鲜上海松江亚乐城店',
 }
 
+# 源表月计划值有误、需按逐日计划之和修正的门店（确认后登记，避免重导入回退）。
+# 12月表「十尾鲜常熟永旺梦乐城店」月计划填 480000，逐日合计 563000，按后者为准。
+TARGET_OVERRIDES = {
+    '十尾鲜常熟永旺梦乐城': 563000.0,
+}
+
 
 def main() -> int:
     xls_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_XLS
@@ -115,6 +121,10 @@ def main() -> int:
         if not store_id:
             store_id, note = fuzzy_match(name)
         if store_id:
+            override = TARGET_OVERRIDES.get(name)
+            if override is not None and abs(override - target) > 0.01:
+                print(f'月计划修正：{name} {target:,.0f} → {override:,.0f}（按逐日计划合计）')
+                target = override
             db.set_revenue_target(store_id, target, day_targets,
                                   plan_month_of(month))
             matched += 1
