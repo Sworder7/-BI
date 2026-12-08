@@ -7,9 +7,9 @@
 计算规则：
   1. 剔除分类为「内置类」「单点小食类」的记录；
   2. 分类为「锅底类」的记录，按实售数量 ×1 计入；
-  3. 其他分类中，只有名称（或描述）含「含锅底」的记录才计入：
+  3. 其他分类中，只有菜名含「含锅底」（且不含「不含锅底」）的记录才计入：
      其中「双人套餐」×2、「三人套餐」×3、「四人套餐」×4，其余 ×1；
-     套餐名称（或描述）未写「含锅底」的一律不计入，也不按 ×1 计入；
+     菜名未写「含锅底」或写明「不含锅底」的一律不计入，也不按 ×1 计入；
   4. 其余记录不计入。上述计入项求和即为该门店当日客流。
 
 用法：
@@ -70,15 +70,19 @@ def ensure_runtime_deps():
         print('[deps] 自动补装失败：%s' % exc, flush=True)
 
 
-def fetch_dish_rows(crawler, biz_date, store_id, keep_xml=None):
-    """调用报表 6.6.2（菜类+菜品、合并做法），返回菜品明细行列表。"""
-    param = (f'menustarttime={biz_date}&menuendtime={biz_date}&ppid=1&jyms=&qyid=&qyids=&mdtype='
+def fetch_dish_rows(crawler, biz_date, store_id, keep_xml=None, end_date=None):
+    """调用报表 6.6.2（菜类+菜品、合并做法），返回菜品明细行列表。
+
+    end_date 不传时按单日查询；传入后按 [biz_date, end_date] 区间汇总。
+    """
+    end_date = end_date or biz_date
+    param = (f'menustarttime={biz_date}&menuendtime={end_date}&ppid=1&jyms=&qyid=&qyids=&mdtype='
              f'&mdid={store_id}&mdsid={store_id}&ywlx=&syid=&fssid=&fsid=&tableCategory=&cdid='
              f'&dishesType=3&dishesno=&recc=&checkOut=1&coefficient=')
     params = [
         {'Name': 'parameter', 'Value': param},
         {'Name': 'startDate', 'Value': biz_date},
-        {'Name': 'endDate', 'Value': biz_date},
+        {'Name': 'endDate', 'Value': end_date},
         {'Name': 'timeInterval', 'Value': '3'},   # 3=菜类+菜品
         {'Name': 'mode', 'Value': '1'},           # 1=合并做法
         {'Name': 'coefficient', 'Value': '0'},
@@ -155,7 +159,9 @@ def decide(row):
         return 0, '剔除分类：%s' % cat, False
     if POT_CATEGORY.rstrip('类') in cat or cat == POT_CATEGORY:
         return 1, '锅底类 · 实售数量×1', True
-    # 关键前提：套餐名（或描述）必须写明「含锅底」才计入
+    # 关键前提：套餐名（或描述）必须写明「含锅底」才计入；写明「不含锅底」的一律不算
+    if '不含锅底' in name:
+        return 0, '名称写明不含锅底（未计入）', False
     if POT_IN_NAME not in name:
         return 0, '名称未含锅底（未计入）', False
     for keyword, factor in PACKAGE_RULES:
@@ -192,6 +198,8 @@ def calculate(rows):
 def main():
     ap = argparse.ArgumentParser(description='报表6.6.2 菜品销售 · 来客数试算')
     ap.add_argument('--date', help='业务日期 YYYY-MM-DD，默认昨天')
+    ap.add_argument('--start', help='区间起始日期 YYYY-MM-DD（与 --end 联用，整段一次汇总）')
+    ap.add_argument('--end', help='区间结束日期 YYYY-MM-DD')
     ap.add_argument('--store', default=DEFAULT_STORE, help='门店名（包含匹配）')
     ap.add_argument('--store-id', help='门店ID，给定后优先使用')
     ap.add_argument('--json', action='store_true', help='只输出 JSON')
@@ -199,7 +207,12 @@ def main():
     args = ap.parse_args()
 
     ensure_runtime_deps()
-    biz_date = args.date or (date.today() - timedelta(days=1)).isoformat()
+    if args.start and not args.end:
+        raise SystemExit('指定了 --start 时必须同时指定 --end')
+    if args.end and not args.start:
+        raise SystemExit('指定了 --end 时必须同时指定 --start')
+    biz_date = args.start or args.date or (date.today() - timedelta(days=1)).isoformat()
+    end_date = args.end
     app_cfg = load_config(BASE / 'src' / 'config.ini')
     crawler = PzcateringCrawler(app_cfg.site)
 
@@ -211,9 +224,11 @@ def main():
     if not store:
         raise SystemExit('未找到门店：%s' % (args.store_id or args.store))
 
-    rows = fetch_dish_rows(crawler, biz_date, store.store_id, args.keep_xml)
+    rows = fetch_dish_rows(crawler, biz_date, store.store_id, args.keep_xml, end_date)
     result = calculate(rows)
-    result.update({'biz_date': biz_date, 'store_id': store.store_id,
+    result.update({'biz_date': '%s ~ %s' % (biz_date, end_date) if end_date else biz_date,
+                   'start_date': biz_date, 'end_date': end_date or biz_date,
+                   'store_id': store.store_id,
                    'store_name': store.store_name,
                    'report': '6.6.2 菜品销售统计表（菜类+菜品 · 合并做法）',
                    'dish_rows': len(rows)})
