@@ -44,6 +44,32 @@ import xml.etree.ElementTree as ET
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE, '抖音评分日报.ini')
 M = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+
+
+def ensure_runtime_deps():
+    """WorkBuddy 内置 Python 升级会重置 site-packages，自动补回缺失依赖。"""
+    need = []
+    try:
+        import pywinauto  # noqa: F401
+    except ImportError:
+        need.append('pywinauto')
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        need.append('Pillow')
+    if not need:
+        return
+    try:
+        subprocess.run(
+            [sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
+             '--quiet'] + need,
+            check=True, timeout=240,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        import pywinauto  # noqa: F401
+        import PIL  # noqa: F401
+    except Exception as exc:
+        print('[deps] 自动补装失败：%s；请手动执行 python -m pip install %s'
+              % (exc, ' '.join(need)), flush=True)
 NS = {'m': M[1:-1]}
 
 # 与 BI 程序内置 import_file 相同的门店归一化口径（同《评分日报.py》）
@@ -1460,4 +1486,5 @@ def main():
 
 
 if __name__ == '__main__':
+    ensure_runtime_deps()
     main()
