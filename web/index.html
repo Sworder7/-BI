@@ -551,7 +551,6 @@
   #store-table thead th[data-key="mid_bad_count"],
   #store-table thead th[data-key="rating_douyin"],
   #store-table thead th[data-key="douyin_mid_bad"],
-  #store-table thead th[data-key="latest_guests"],
   #store-table thead th[data-key="latest_spend"],
   #store-table thead th[data-key="chg_target_pct"],
   #store-table thead th[data-key="rev_target_pct"],
@@ -563,8 +562,7 @@
   #store-table tbody td:nth-child(16),
   #store-table tbody td:nth-child(17),
   #store-table tbody td:nth-child(18),
-  #store-table tbody td:nth-child(19),
-  #store-table tbody td:nth-child(20) { padding-left: 3px; padding-right: 3px; }
+  #store-table tbody td:nth-child(19) { padding-left: 3px; padding-right: 3px; }
   /* 带涨跌箭头的列：右侧预留箭头位（单元格 3px 内边距 + 22px 箭头位 = 25px），
      表头/合计行同步留 25px，保证数字与字段名严格共用同一条右对齐线 */
   #store-table thead th[data-key="rating_meituan"],
@@ -575,20 +573,19 @@
   #store-table thead th[data-key="latest_spend"] { padding-right: 25px; }
   /* 合计行同样预留：与上方同列数字保持同一右对齐线
      （colspan=2 合计 + 天气 + 环比 + 昨日营业额 + 窗口期营业额 + 当日完成率 + 会员储值
-      + 美团环比 + 抖音环比 + 线上占比后，带箭头列对应第 12~16 格；
-      新增「当前客流数」为第 17 格，第 18~19 格完成率无箭头，第 20 格为告警） */
+      + 美团环比 + 抖音环比 + 线上占比后，带箭头列对应第 12~15 格；
+      第 16 格客单价，第 17~18 格完成率无箭头，第 19 格为告警） */
   #store-table tfoot td:nth-child(12),
   #store-table tfoot td:nth-child(13),
   #store-table tfoot td:nth-child(14),
-  #store-table tfoot td:nth-child(15),
-  #store-table tfoot td:nth-child(16) { padding-left: 3px; padding-right: 25px; }
+  #store-table tfoot td:nth-child(15) { padding-left: 3px; padding-right: 25px; }
   /* 合计行与上方列数据逐列对齐：环比芯片（第 4 格）列数据左对齐，合计芯片同步左对齐；
      完成率列合计与数据行同用 3px 内边距；告警合计按芯片文字右缘对齐 */
   #store-table tfoot td:nth-child(4) { text-align: left; }
   #store-table tfoot td:nth-child(7),
-  #store-table tfoot td:nth-child(17),
-  #store-table tfoot td:nth-child(18) { padding-right: 3px; }
-  #store-table tfoot td:nth-child(20) { padding-right: 12px; }
+  #store-table tfoot td:nth-child(16),
+  #store-table tfoot td:nth-child(17) { padding-right: 3px; }
+  #store-table tfoot td:nth-child(19) { padding-right: 12px; }
   #store-table thead th.sortable:hover { color: var(--cyan); text-shadow: 0 0 10px rgba(56, 225, 255, .5); }
   #store-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56, 225, 255, .55); }
   #store-table tfoot td { padding: 8px 5px; }
@@ -1226,7 +1223,6 @@
               <th class="sortable" data-key="rating_douyin" title="抖音平台门店评分，5 分制；与昨日评分对比：升红降绿">抖音分<span class="arrow" id="arrow-rating_douyin"></span></th>
               <th class="sortable" data-key="mid_bad_count" title="美团新中差评：美团+点评合并口径的新增中差评数，随评分日报每日自动回填；与上一统计日比较：上涨显示绿色、下降显示红色、持平默认">美团<br>新中差评<span class="arrow" id="arrow-mid_bad_count"></span></th>
               <th class="sortable" data-key="douyin_mid_bad" title="抖音新中差评：抖音来客报表集市的新增中差评数，随抖音评分每日自动回填；与上一统计日比较：上涨显示绿色、下降显示红色、持平默认">抖音<br>新中差评<span class="arrow" id="arrow-douyin_mid_bad"></span></th>
-              <th class="sortable" data-key="latest_guests" title="客流数：随营业额抓取，从报表 6.6.2 菜品销售明细按锅底/含锅底套餐口径折算的所选业务日客流">客流数<span class="arrow" id="arrow-latest_guests"></span></th>
               <th class="sortable" data-key="latest_spend" title="客单价：客流数对应业务日的实收营业额 ÷ 客流数，取一位小数；低于 50 显示绿色、高于 50 显示红色、等于 50 显示白色；右下角小箭头较前一日客单价：涨红跌绿">客单价<span class="arrow" id="arrow-latest_spend"></span></th>
               <th class="sortable" data-key="chg_target_pct" title="月储值完成率 = 本月1日至今累计储值金额 ÷ 门店当月储值目标；当月计划未导入或目标为 0 显示「--」">月储值<br>完成率<span class="arrow" id="arrow-chg_target_pct"></span></th>
               <th class="sortable" data-key="rev_target_pct" title="月营收完成率 = 本月1日至今累计营收 ÷ 门店当月营收目标（销售计划导入模板）；当月计划未导入或目标为 0 显示「--」">月营收<br>完成率<span class="arrow" id="arrow-rev_target_pct"></span></th>
@@ -1478,7 +1474,7 @@
   var SORT_KEYS = ["store_name", "total_revenue", "rev_day_pct", "meituan_mom",
                    "douyin_mom", "online_pct", "rating_meituan", "rating_dianping",
                    "mid_bad_count", "rating_douyin", "douyin_mid_bad",
-                   "latest_guests", "latest_spend", "chg_target_pct", "rev_target_pct",
+                   "latest_spend", "chg_target_pct", "rev_target_pct",
                    "recharge", "latest_revenue", "mom"];
 
   var state = {
@@ -3212,8 +3208,6 @@
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="douyin">--</td>' +
         '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="mt">--</td>' +
         '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="douyin">--</td>' +
-        '<td class="guest-cell" title="' + escapeHtml(s.latest_date || "") + ' 报表6.6.2折算客流（随营业额抓取更新）">' +
-          (s.latest_guests ? fmtInt(s.latest_guests) : '<span class="muted">0</span>') + "</td>" +
         '<td class="spend-cell" title="' + spendTip + '">' +
           (spendVal === null || spendVal === undefined
             ? '<span class="muted">--</span>'
@@ -3335,7 +3329,6 @@
       '<td title="列内 ' + agg.dyr.length + ' 家有值门店评分的平均">' + footDyr + "</td>" +
       '<td title="当前筛选范围列内求和（' + agg.mtnC + ' 家有数据）">' + footMtn + "</td>" +
       '<td title="当前筛选范围列内求和（' + agg.dynC + ' 家有数据）">' + footDyn + "</td>" +
-      '<td title="当前筛选范围最新业务日客流合计">' + fmtInt(totalGuests) + "</td>" +
       '<td title="整体口径：当前筛选范围最新业务日实收合计 ÷ 客流合计（<50绿 / >50红 / =50白）">' +
         (function () {
           var revSum = rows.reduce(function (acc, s) { return acc + (s.latest_revenue || 0); }, 0);
