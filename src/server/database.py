@@ -313,6 +313,24 @@ class Database:
                 updated += 1
             return updated
 
+    def apply_guests(self, biz_date, guests_by_store):
+        """把报表 6.6.2 折算的客流写回既有营业记录，返回更新条数。
+
+        guests_by_store: {store_id: 客流数}；该营业日有营业额记录但报表未返回
+        明细的门店按 0 处理，避免旧值残留。仅更新 guests 字段，不动营业额/订单。
+        """
+        with self.connect() as conn:
+            ids = {r['store_id'] for r in conn.execute(
+                'SELECT store_id FROM revenue_records WHERE biz_date = ?', (biz_date,))}
+            updated = 0
+            for sid in ids:
+                conn.execute(
+                    'UPDATE revenue_records SET guests = ?'
+                    ' WHERE store_id = ? AND biz_date = ?',
+                    (int(guests_by_store.get(sid, 0) or 0), sid, biz_date))
+                updated += 1
+            return updated
+
     def insert_fetch_log(self, started_at, finished_at, status, mode, records, message):
         with self.connect() as conn:
             conn.execute(

@@ -67,6 +67,36 @@ def _set_progress(progress: Optional[int] = None, stage: Optional[str] = None,
         crawl_progress['running'] = running
 
 
+def _refresh_traffic(cfg: AppConfig, db: Database, dates: list,
+                     on_stage: Optional[Callable[[str, int], None]] = None) -> dict:
+    '''按营业日抓取报表 6.6.2 折算客流并写回 revenue_records.guests。
+
+    一次报表即可拉取全部门店当天菜品明细；失败只记日志，不影响营业额抓取。
+    '''
+    from scraper.crawler import PzcateringCrawler
+    from scraper.traffic import fetch_traffic_day
+
+    crawler = PzcateringCrawler(cfg.site)
+    name_to_id = {s.store_name: s.store_id for s in crawler.fetch_stores()}
+    result = {'stores': 0, 'updated': 0, 'failures': []}
+    days = sorted(set(dates))
+    for idx, day in enumerate(days):
+        try:
+            by_name = fetch_traffic_day(crawler, day)
+            mapping = {name_to_id[name]: int(value)
+                       for name, value in by_name.items() if name in name_to_id}
+            result['updated'] += db.apply_guests(day, mapping)
+            result['stores'] += len(mapping)
+            log.info('客流抓取 %s：%d 家门店，合计 %d 人',
+                     day, len(mapping), sum(mapping.values()))
+        except Exception as exc:
+            result['failures'].append(f'{day}: {exc}')
+            log.warning('客流抓取失败 %s：%s', day, exc)
+        if on_stage:
+            on_stage(f'客流 {idx + 1}/{len(days)} 天', 90 + int((idx + 1) * 3 / max(1, len(days))))
+    return result
+
+
 def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
                     trigger: str = '手动') -> dict:
     '''执行一次完整抓取周期；抓取失败时记录日志并抛出异常。
@@ -109,8 +139,17 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
         log.error('抓取结束（失败）：耗时 %s 秒，%s',
                   _elapsed(started), message)
         raise RuntimeError(message)
-    _set_progress(stage='营业额入库', progress=93)
+    _set_progress(stage='营业额入库', progress=90)
     stats = db.upsert_revenue(rows)
+    traffic = {'stores': 0, 'updated': 0, 'failures': []}
+    if mode != 'mock':
+        _set_progress(stage='客流抓取', progress=92)
+        try:
+            traffic = _refresh_traffic(
+                cfg, db, [r.biz_date for r in rows],
+                on_stage=lambda stage, pct: _set_progress(stage=stage, progress=pct))
+        except Exception as exc:
+            log.warning('客流抓取阶段失败（不影响营业额）：%s', exc)
     latest_date = max((r.biz_date for r in rows), default='')
     _save_snapshot(db, rows, latest_date)
     db.record_crawl_snapshot(rows, batch_ts=started, source='crawl')
@@ -138,11 +177,15 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
                                 if r.recharge is not None})
     message = (f'新增 {stats["inserted"]} 条，更新 {stats["updated"]} 条，'
                f'触发告警 {len(alerts)} 条')
+    if traffic['updated']:
+        message += f'，客流更新 {traffic["updated"]} 条'
     if recharge_dates_ok:
         amt = sum(r.recharge or 0 for r in rows if r.recharge is not None)
         message += f'，充值 {len(recharge_dates_ok)} 天合计 {amt:,.2f} 元'
     if failures:
         message += f'，失败 {len(failures)} 条（如：{failures[0][:80]}）'
+    if traffic['failures']:
+        message += f'，客流失败 {len(traffic["failures"])} 天（如：{traffic["failures"][0][:80]}）'
     db.insert_fetch_log(started, utc_now_str(), 'success', mode, len(rows), message)
     finished = utc_now_str()
     log.info('抓取结束：%d 条记录（%s 模式），耗时 %s 秒，%s',
@@ -155,6 +198,7 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
         'updated': stats['updated'],
         'alerts': len(alerts),
         'failures': len(failures),
+        'traffic_updated': traffic['updated'],
         'latest_date': latest_date,
     }
     _notify_hooks(result)
@@ -210,6 +254,12 @@ def run_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
         db.insert_fetch_log(started, utc_now_str(), 'failed', cfg.site.mode, 0, message)
         raise RuntimeError(message)
     stats = db.upsert_revenue(rows)
+    traffic = {'stores': 0, 'updated': 0, 'failures': []}
+    try:
+        traffic = _refresh_traffic(cfg, db, [r.biz_date for r in rows],
+                                   on_stage=lambda stage, pct: None)
+    except Exception as exc:
+        log.warning('回填客流抓取失败（不影响营业额）：%s', exc)
     latest_date = max((r.biz_date for r in rows), default='')
     _save_snapshot(db, rows, latest_date)
     db.record_crawl_snapshot(rows, batch_ts=started, source='backfill')
