@@ -4296,20 +4296,24 @@
         reviewList.innerHTML = '<div class="review-empty">近7天暂无差评内容</div>';
         return;
       }
-      // 仅数据里最近一天（T-1，如今天8号则为7号）的差评算「新增」，和 7 天内更早的区分开
-      var latestDay = "";
-      rows.forEach(function (rv) {
-        var d = (rv.review_time || "").slice(0, 10);
-        if (d > latestDay) latestDay = d;
-      });
+      // 新增判定基准 = 当前日期的前一天（T-1），与数据里最新日期无关。
+      // 例：今天8号，只有7号的评价才算新增；即便最近评价是6号也不能算。
+      var today = new Date();
+      today.setDate(today.getDate() - 1);
+      var newDay = today.getFullYear() + "-" +
+        ("0" + (today.getMonth() + 1)).slice(-2) + "-" +
+        ("0" + today.getDate()).slice(-2);
+      var newCount = rows.filter(function (rv) {
+        return (rv.review_time || "").slice(0, 10) === newDay;
+      }).length;
       reviewSub.textContent = (storeName || "") + " · " + platLabel +
-        " · 共 " + rows.length + " 条 · 新增差评 " + latestDay;
+        " · 共 " + rows.length + " 条 · 新增差评(" + newDay + ") " + newCount + " 条";
       var html = "";
       rows.forEach(function (rv) {
         var starCls = rv.star === 1 ? "" : (rv.star === 2 ? " s2" : " s3");
         var rvPlat = rv.platform === "dianping" ? "点评" :
           (rv.platform === "meituan" ? "美团" : "抖音");
-        var isLatest = (rv.review_time || "").slice(0, 10) === latestDay;
+        var isLatest = (rv.review_time || "").slice(0, 10) === newDay;
         html += '<div class="review-item' + (isLatest ? ' is-latest' : '') + '">' +
           '<div class="review-meta">' +
             (isLatest ? '<span class="review-latest">新增</span>' : '') +
@@ -4370,6 +4374,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.5.3', date: '2026-12-08', tag: 'fix', title: '新增差评判定修正', items: [
+      '新增判定改为「当前日期前一天（T-1）」，与数据里最新评价日期无关。例：今天8号，只有7号评价才算新增；即便最近评价是6号也不会被误标。',
+      '副标题显示新增基准日期与新增条数。'
+    ]},
     { v: 'v2.5.2', date: '2026-12-08', tag: 'opt', title: '新增差评标记', items: [
       '差评弹窗中最近一天（T-1，如今天8号则7号）的评价标记由「最新」改为「新增」，语义明确为新增差评。',
       '弹窗副标题同步显示「新增差评 + 日期」。'
