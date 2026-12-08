@@ -1,7 +1,7 @@
 '''日报生成模块：读取当前门店数据，渲染营收/储值 TOP10 快报图片。
 
 - 数据口径：「当日」= 最新营业日（当日累计实收/储值，榜单按当日值降序排名）；
-  「昨日」= 最新营业日的前一营业日
+  「上周当日」= 最新营业日往前推 7 天（同一星期几）的营业日
 - 版式：表头带生成时间戳；不展示整体门店汇总；
   营收 TOP10 列为 排名/门店/当日营收/昨日营收/当日完成率
   （按当日累计营收降序；当日完成率 = 当日营收 ÷ 当日计划值，
@@ -65,7 +65,7 @@ def report_dir(save_dir: str = '') -> Path:
 def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
     '''读取当日/昨日的营收、储值 TOP10（含目标完成率），供绘图使用。
 
-    当日 = 最新营业日（当日累计值），昨日 = 其前一营业日；
+    当日 = 最新营业日（当日累计值），上周当日 = 往前推 7 天（同一星期几）的营业日；
     营收榜按当日累计营收降序，储值榜按当日累计储值降序，各取前 10 名。
     完成率与工作台明细表同源：营收榜取当日完成率（day_completion 快照）、
     储值榜取储值完成率（completion 快照）；仅当月计划生效，计划未导入时
@@ -78,7 +78,8 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
             'SELECT MAX(biz_date) FROM revenue_records').fetchone()[0]
         if not latest:
             raise RuntimeError('数据库中没有营业数据，无法生成日报')
-        prev = (date.fromisoformat(latest) - timedelta(days=1)).isoformat()
+        # 上周当日 = 最新营业日往前推 7 天（同一星期几），用于环比对比
+        prev = (date.fromisoformat(latest) - timedelta(days=7)).isoformat()
         # 目标完成率快照（每次抓取后 refresh_target_completions 重算持久化）
         # 只有计划月份等于当前月份才取快照，旧月份计划在本月完成率列显示「--」
         current_month = date.today().strftime('%Y-%m')
@@ -201,8 +202,8 @@ def generate_daily_report(db, save_dir: str = '',
         d.text((X_TAIL, y2 + 10), tail_label, font=f_head, fill='#FFFFFF')
         return y2 + 50
 
-    # 营收表：排名 / 门店 / 当日营收 / 昨日营收 / 当日完成率（按当日营收降序）
-    cur_label, day_label, tail_label = '当日营收', '昨日营收', '当日完成率'
+    # 营收表：排名 / 门店 / 当日营收 / 上周环比 / 当日完成率（按当日营收降序）
+    cur_label, day_label, tail_label = '当日营收', '上周环比', '当日完成率'
     y = TITLE_H
     yy = head_cells('营收 TOP10', '#0E5DA8')
     for i, r in enumerate(rev_top):
@@ -217,8 +218,8 @@ def generate_daily_report(db, save_dir: str = '',
                font=f_num, fill='#475266')
         yy += ROW_H
 
-    # 储值表：排名 / 门店 / 当日储值 / 昨日储值 / 储值完成率（按当日储值降序）
-    cur_label, day_label, tail_label = '当日储值', '昨日储值', '储值完成率'
+    # 储值表：排名 / 门店 / 当日储值 / 上周环比 / 储值完成率（按当日储值降序）
+    cur_label, day_label, tail_label = '当日储值', '上周环比', '储值完成率'
     y = yy + GAP - 10
     yy = head_cells('储值 TOP10', '#C2410C')
     for i, r in enumerate(chg_top):
@@ -234,7 +235,7 @@ def generate_daily_report(db, save_dir: str = '',
         yy += ROW_H
 
     d.text((MARGIN, H - 62),
-           '数据来源：十尾鲜 BI 工作台 · 营业日报 · 当日营收/储值 = 当日累计实收，昨日 = 前一营业日',
+           '数据来源：十尾鲜 BI 工作台 · 门店实时榜 · 当日营收/储值 = 当日累计实收，上周环比 = 上周同一星期几',
            font=f_footer, fill='#8A93A3')
     d.text((MARGIN, H - 34),
            '当日完成率 = 当日营收 ÷ 当日目标；储值完成率 = 本月累计储值 ÷ 当月目标',
