@@ -943,7 +943,8 @@ class Database:
         if need_prev:
             span = sorted(need_prev.values())
             for rec in self.query_records(span[0], span[-1]):
-                prev_by_store[(rec.get('store_id'), rec.get('biz_date'))] = rec['revenue']
+                prev_by_store[(rec.get('store_id'), rec.get('biz_date'))] = (
+                    rec['revenue'], rec.get('guests', 0) or 0)
         levels = self.store_alert_levels(7)
         rows = []
         for sid, recs in grouped.items():
@@ -951,9 +952,13 @@ class Database:
             total = sum(r['revenue'] for r in recs)
             orders = sum(r['orders'] for r in recs)
             mom = None
-            prev_rev = prev_by_store.get((sid, need_prev.get(sid)), 0)
+            prev_rev, prev_guests = prev_by_store.get((sid, need_prev.get(sid)), (0, 0))
             if prev_rev > 0:
                 mom = round((latest['revenue'] - prev_rev) / prev_rev, 4)
+            # 客单价：与客流数同一业务日的实收 ÷ 客流，一位小数；客流为 0 时为空
+            latest_guests = latest.get('guests', 0) or 0
+            latest_spend = round(latest['revenue'] / latest_guests, 1) if latest_guests > 0 else None
+            prev_spend = round(prev_rev / prev_guests, 1) if prev_guests > 0 else None
             chan = {group: 0 for group in CHANNEL_GROUPS}
             chan[CHANNEL_OTHER] = 0
             for rec in recs:
@@ -974,7 +979,9 @@ class Database:
                 'total_orders': orders,
                 'avg_ticket': round(total / orders, 1) if orders else 0,
                 'latest_orders': latest['orders'],
-                'latest_guests': latest.get('guests', 0) or 0,
+                'latest_guests': latest_guests,
+                'latest_spend': latest_spend,
+                'prev_spend': prev_spend,
                 'meituan_revenue': round(chan['美团'], 2),
                 'douyin_revenue': round(chan['抖音'], 2),
                 'member_revenue': round(chan['会员预存实收'], 2),
