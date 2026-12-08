@@ -38,6 +38,32 @@ CONFIG_PATH = os.path.join(BASE, '评分日报.ini')
 M = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 NS = {'m': M[1:-1]}
 
+
+def ensure_runtime_deps():
+    """WorkBuddy 内置 Python 升级会重置 site-packages，自动补回缺失依赖。"""
+    need = []
+    try:
+        import pywinauto  # noqa: F401
+    except ImportError:
+        need.append('pywinauto')
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        need.append('Pillow')
+    if not need:
+        return
+    try:
+        subprocess.run(
+            [sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
+             '--quiet'] + need,
+            check=True, timeout=240,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        import pywinauto  # noqa: F401
+        import PIL  # noqa: F401
+    except Exception as exc:
+        print('[deps] 自动补装失败：%s；请手动执行 python -m pip install %s'
+              % (exc, ' '.join(need)), flush=True)
+
 # 与 BI 程序内置 import_file 相同的门店归一化口径
 MANUAL = {
     '城北万象城店': '52', '大运城店': '59', '上海方圆荟店': '68',
@@ -727,7 +753,9 @@ def persist(con, cfg, biz_date, val, run_id, report_name, report_file, digest):
 
     con.execute('BEGIN')
     try:
-        con.execute('DELETE FROM rating_daily_scores WHERE biz_date=?', (biz_date,))
+        # 只清本脚本负责的平台，避免覆盖同日抖音评分（抖音脚本按 platform 精确删除）
+        con.execute("DELETE FROM rating_daily_scores WHERE biz_date=? "
+                    "AND platform IN ('meituan','dianping')", (biz_date,))
         con.executemany(
             'INSERT INTO rating_daily_scores '
             '(biz_date,store_id,store_name,city,platform,rating,review_count,'
@@ -1035,4 +1063,5 @@ def main():
 
 
 if __name__ == '__main__':
+    ensure_runtime_deps()
     main()
