@@ -1,14 +1,13 @@
-'''日报生成模块：读取当前门店数据，渲染营收/储值 TOP10 快报图片。
+'''日报生成模块：读取门店数据，渲染宋式美学营收/储值十强快报图片。
 
 - 数据口径：「当日」= 最新营业日（当日累计实收/储值，榜单按当日值降序排名）；
-  「上周当日」= 最新营业日往前推 7 天（同一星期几）的营业日
-- 版式：表头带生成时间戳；不展示整体门店汇总；
-  营收 TOP10 列为 排名/门店/当日营收/昨日营收/当日完成率
-  （按当日累计营收降序；当日完成率 = 当日营收 ÷ 当日计划值，
-   与工作台明细表「当日完成率」同源，取 revenue_targets.day_completion 快照）
-  储值 TOP10 列为 排名/门店/当日储值/昨日储值/储值完成率
-  （按当日累计储值降序；储值完成率 = 本月累计储值 ÷ 当月目标，
-   与工作台明细表同源，取 recharge_targets.completion 快照）
+  「上周环比」= 最新营业日往前推 7 天（同一星期几）的营业日
+  营收榜列为 排名/门店/当日营收/上周环比/当日完成率
+  （当日完成率 = 当日营收 ÷ 当日计划值，取 revenue_targets.day_completion 快照）
+  储值榜列为 排名/门店/当日储值/上周环比/当月完成率
+  （当月完成率 = 本月累计储值 ÷ 当月目标，取 recharge_targets.completion 快照）
+- 版式：宣纸底 + 花鸟暗纹 + 品牌 logo + 小篆印 + 双榜 + 品牌口号；
+  素材在 assets/report/（随代码入库），字体按候选列表回退，缺失时降级默认字体
 - 保存位置：默认桌面「日报」文件夹（不存在自动创建；桌面路径经注册表解析，
   兼容 OneDrive 重定向），也可用配置 [report] save_dir 覆盖
 - 生成结果：门店快报_<营业日期>.png
@@ -23,16 +22,32 @@ from scraper.logging_setup import get_logger
 
 log = get_logger('report')
 
-W = 1020
-MARGIN = 48
-ROW_H = 58
-TITLE_H = 118
-GAP = 36
-FOOTER_H = 90
-HEAD_H = 70
+# 宋式版式：画布与配色
+W, H = 1080, 1956
+BG = '#F4E3CE'
+INK = '#26221E'
+INK2 = '#6B6257'
+CINNABAR = '#A0342A'
+GOLD = '#9A8455'
+LINE = '#CBBCA4'
+LINE_SOFT = '#DCCEB6'
 
-_FONT_PATH = r'C:\Windows\Fonts\msyh.ttc'
-_FONT_BOLD = r'C:\Windows\Fonts\msyhbd.ttc'
+# 素材目录（随代码入库，不依赖桌面/临时路径）
+_ASSETS = Path(__file__).resolve().parent / 'assets' / 'report'
+_BG_SRC = _ASSETS / 'paper_bg.png'
+_LOGO_SRC = _ASSETS / 'logo.png'
+_ZHUAN_SRC = _ASSETS / 'seal.ttf'          # 中山王篆（OFL 可商用）
+_BIRDFLOWER_SRC = _ASSETS / 'birdflower_overlay.png'
+
+# 系统字体：思源宋体 Heavy / 宋体 / 楷体；缺失时按 fallback 逐个回退
+_SERIF_CANDIDATES = [
+    r'C:\Windows\Fonts\Source Han Serif SC Heavy (TrueType).ttf',
+    r'C:\Windows\Fonts\simsun.ttc',
+]
+_SONG_CANDIDATES = [r'C:\Windows\Fonts\simsun.ttc', r'C:\Windows\Fonts\msyh.ttc']
+_KAI_CANDIDATES = [r'C:\Windows\Fonts\simkai.ttf', r'C:\Windows\Fonts\simsun.ttc']
+
+CN_NUM = '〇一二三四五六七八九'
 
 
 # ---------------------------------------------------------------- 目录解析
@@ -133,116 +148,225 @@ def _load_top10(db: Database, period_days: int = 30) -> dict:  # noqa: F821
 
 
 # ---------------------------------------------------------------- 绘图
+def _pick_font(candidates, size):
+    '''按候选顺序返回第一个可用字体，全部缺失时回退 PIL 默认字体。'''
+    from PIL import ImageFont
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
 def generate_daily_report(db, save_dir: str = '',
                           period_days: int = 30) -> Path:
-    '''生成日报图片并保存到 save_dir（默认桌面「日报」），返回图片路径。
+    '''生成宋式美学日报图片并保存到 save_dir（默认桌面「日报」），返回图片路径。
 
-    period_days：保留兼容参数，不再使用（榜单已改为当日累计口径）。'''
-    from PIL import Image, ImageDraw, ImageFont
+    宋式版式：宣纸底纹 + 花鸟暗纹 + 品牌 logo + 小篆印 + 营收/储值双榜 + 品牌口号。
+    period_days：保留兼容参数，不再使用（榜单已改为当日/上周同期累计口径）。'''
+    from PIL import Image, ImageDraw
 
-    def font(size, bold=False):
-        return ImageFont.truetype(_FONT_BOLD if bold else _FONT_PATH, size)
+    def F(path, size):
+        from PIL import ImageFont
+        return ImageFont.truetype(path, size)
+
+    def cn_digits(s):
+        return ''.join(CN_NUM[int(c)] for c in s)
+
+    def year_cn(s):
+        y, m, dd = s[:4], int(s[5:7]), int(s[8:])
+        return f'{cn_digits(y)}年{cn_digits(str(m))}月{cn_digits(str(dd))}日'
+
+    def time_cn(t):
+        return f'{cn_digits(f"{t.hour:02d}")}时{cn_digits(f"{t.minute:02d}")}分'
+
+    def short(name):
+        return name.replace('十尾鲜', '').replace('·', '')
+
+    def money(v):
+        return f'{v:,.2f}'
 
     data = _load_top10(db, period_days)
     latest = data['latest']
-    rev_top, chg_top = data['revenue_top'], data['recharge_top']
+    rev, chg = data['revenue_top'], data['recharge_top']
+    now = datetime.now()
 
-    H = (TITLE_H + HEAD_H + ROW_H * 10 + GAP
-         + HEAD_H + ROW_H * 10 + FOOTER_H)
-    img = Image.new('RGB', (W, H), '#F5F7FA')
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, W, 12], fill='#0E5DA8')
+    # ---------- 底：宣纸背景 + 花鸟暗纹 ----------
+    bg = Image.open(_BG_SRC).convert('RGBA').resize((W, H), Image.LANCZOS)
+    canvas = Image.new('RGB', (W, H), BG)
+    canvas.paste(bg, (0, 0), bg)
+    if _BIRDFLOWER_SRC.exists():
+        overlay = Image.open(_BIRDFLOWER_SRC).convert('RGBA').resize(
+            (W, H), Image.LANCZOS)
+        canvas.paste(overlay, (0, 0), overlay)
+    d = ImageDraw.Draw(canvas)
 
-    f_title = font(40, True)
-    f_date = font(24)
-    f_head = font(22, True)
-    f_rank = font(22, True)
-    f_name = font(22)
-    f_num = font(22)
-    f_footer = font(18)
+    # ---------- 装饰辅助 ----------
+    def vline(x, y0, y1, color=CINNABAR, w=2):
+        d.line([x, y0, x, y1], fill=color, width=w)
 
-    d.text((MARGIN, 40), '十尾鲜门店快报', font=f_title, fill='#1A2233')
-    date_cn = f'{latest[:4]}年{int(latest[5:7])}月{int(latest[8:])}日'
-    stamp = datetime.now().strftime('%m-%d %H:%M')
-    d.text((MARGIN + 320, 56), date_cn, font=f_date, fill='#6B7688')
-    d.text((MARGIN + 560, 56), f'生成于 {stamp}', font=f_date, fill='#9AA3B2')
+    def center_text(cx, y, text, font, fill):
+        bb = d.textbbox((0, 0), text, font=font)
+        tw = bb[2] - bb[0]
+        d.text((cx - tw / 2, y), text, font=font, fill=fill)
+        return tw
 
-    MEDAL_COLOR = ('#D97706', '#6B7688', '#B45309')
+    def diamond(cx, cy, r=5, color=GOLD):
+        d.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r),
+                   (cx - r, cy)], fill=color)
 
-    def row_bg(y, i):
-        if i % 2 == 0:
-            d.rounded_rectangle([MARGIN, y, W - MARGIN, y + ROW_H - 12], 10,
-                                fill='#FFFFFF')
+    def seal(x, y, size, text, color=CINNABAR, seal_font=None):
+        '''阴文方印：朱底、米色字。seal_font 可指定篆体。'''
+        d.rounded_rectangle([x, y, x + size, y + size], radius=3, fill=color)
+        d.rectangle([x + 5, y + 5, x + size - 5, y + size - 5],
+                    outline=BG, width=2)
+        if seal_font:
+            f = F(seal_font, int(size * 0.50))
+            for i, ch in enumerate(text[:2]):
+                bb = d.textbbox((0, 0), ch, font=f)
+                gw, gh = bb[2] - bb[0], bb[3] - bb[1]
+                tx = x + size / 2 - (bb[0] + gw / 2)
+                ty = y + size * (0.28 if i == 0 else 0.68) - bb[1] - gh / 2
+                d.text((tx, ty), ch, font=f, fill=BG,
+                       stroke_width=1, stroke_fill=BG)
         else:
-            d.rounded_rectangle([MARGIN, y, W - MARGIN, y + ROW_H - 12], 10,
-                                fill='#FFFFFF', outline='#EEF1F6')
+            f = _pick_font(_SERIF_CANDIDATES, int(size * 0.44))
+            if len(text) == 2:
+                center_text(x + size / 2, y + size * 0.12, text[0], f, BG)
+                center_text(x + size / 2, y + size * 0.52, text[1], f, BG)
+            else:
+                center_text(x + size / 2, y + size * 0.28, text, f, BG)
 
-    def rank_color(i):
-        return MEDAL_COLOR[i] if i < 3 else '#475266'
+    X0, X1 = 92, W - 92
 
-    def row_common(y, i, name):
-        row_bg(y, i)
-        d.text((MARGIN + 28, y + 12), f'{i + 1}', font=f_rank,
-               fill=rank_color(i))
-        d.text((MARGIN + 96, y + 12), name.replace('十尾鲜·', ''),
-               font=f_name, fill='#1A2233')
+    # ---------- 外框 ----------
+    d.rectangle([34, 34, W - 34, H - 34], outline=LINE, width=2)
+    d.rectangle([42, 42, W - 42, H - 42], outline=LINE_SOFT, width=1)
+    for cx, cy in [(34, 34), (W - 34, 34), (34, H - 34), (W - 34, H - 34)]:
+        diamond(cx, cy, 5, GOLD)
 
-    # 两张榜单共用的 5 列横向定位（排名/门店/当前/昨日/完成率）
-    X_CUR, X_DAY, X_TAIL = MARGIN + 415, MARGIN + 645, MARGIN + 800
+    # ---------- 版头：右上 logo + 左上小篆印 + 居中大标题 ----------
+    logo = Image.open(_LOGO_SRC).convert('RGBA')
+    logo.thumbnail((250, 76), Image.LANCZOS)
+    canvas.paste(logo, (X1 - logo.width, 70), logo)
+    d = ImageDraw.Draw(canvas)
 
-    def head_cells(title, head_fill):
-        d.text((MARGIN, y), title, font=font(26, True), fill=head_fill)
-        y2 = y + 40
-        d.rounded_rectangle([MARGIN, y2, W - MARGIN, y2 + 46], 10,
-                            fill=head_fill)
-        d.text((MARGIN + 24, y2 + 10), '排名', font=f_head, fill='#FFFFFF')
-        d.text((MARGIN + 96, y2 + 10), '门店', font=f_head, fill='#FFFFFF')
-        d.text((X_CUR, y2 + 10), cur_label, font=f_head, fill='#FFFFFF')
-        d.text((X_DAY, y2 + 10), day_label, font=f_head, fill='#FFFFFF')
-        d.text((X_TAIL, y2 + 10), tail_label, font=f_head, fill='#FFFFFF')
-        return y2 + 50
+    if _ZHUAN_SRC.exists():
+        seal(X0 + 4, 72, 62, '拾味', seal_font=str(_ZHUAN_SRC))
+    else:
+        seal(X0 + 4, 72, 62, '拾味')
 
-    # 营收表：排名 / 门店 / 当日营收 / 上周环比 / 当日完成率（按当日营收降序）
-    cur_label, day_label, tail_label = '当日营收', '上周环比', '当日完成率'
-    y = TITLE_H
-    yy = head_cells('营收 TOP10', '#0E5DA8')
-    for i, r in enumerate(rev_top):
-        row_common(yy, i, r['store_name'])
-        d.text((X_CUR, yy + 12), f"¥{r['day']:,.2f}",
-               font=f_num, fill='#0E5DA8')
-        d.text((X_DAY, yy + 12), f"¥{r['prev']:,.2f}",
-               font=f_num, fill='#1A2233')
-        dp = r.get('day_pct')
-        d.text((X_TAIL, yy + 12),
-               f"{dp * 100:.1f}%" if dp is not None else '--',
-               font=f_num, fill='#475266')
-        yy += ROW_H
+    center_text(W / 2, 158, '门店实时榜单',
+                _pick_font(_SERIF_CANDIDATES, 76), INK)
+    center_text(W / 2, 262, 'SHI WEI XIAN  ·  LIVE RANKING',
+                _pick_font(_SONG_CANDIDATES, 17), GOLD)
 
-    # 储值表：排名 / 门店 / 当日储值 / 上周环比 / 储值完成率（按当日储值降序）
-    cur_label, day_label, tail_label = '当日储值', '上周环比', '储值完成率'
-    y = yy + GAP - 10
-    yy = head_cells('储值 TOP10', '#C2410C')
-    for i, r in enumerate(chg_top):
-        row_common(yy, i, r['store_name'])
-        d.text((X_CUR, yy + 12), f"¥{r['day']:,.2f}",
-               font=f_num, fill='#C2410C')
-        d.text((X_DAY, yy + 12), f"¥{r['prev']:,.2f}",
-               font=f_num, fill='#1A2233')
-        cp = r.get('chg_pct')
-        d.text((X_TAIL, yy + 12),
-               f"{cp * 100:.1f}%" if cp is not None else '--',
-               font=f_num, fill='#475266')
-        yy += ROW_H
+    sep_y = 300
+    d.line([X0, sep_y, W / 2 - 92, sep_y], fill=LINE, width=1)
+    d.line([X0, sep_y + 4, W / 2 - 92, sep_y + 4], fill=LINE_SOFT, width=1)
+    diamond(W / 2, sep_y + 2, 7, CINNABAR)
+    diamond(W / 2 - 22, sep_y + 2, 4, GOLD)
+    diamond(W / 2 + 22, sep_y + 2, 4, GOLD)
+    d.line([W / 2 + 92, sep_y, X1, sep_y], fill=LINE, width=1)
+    d.line([W / 2 + 92, sep_y + 4, X1, sep_y + 4], fill=LINE_SOFT, width=1)
 
-    d.text((MARGIN, H - 62),
-           '数据来源：十尾鲜 BI 工作台 · 门店实时榜 · 当日营收/储值 = 当日累计实收，上周环比 = 上周同一星期几',
-           font=f_footer, fill='#8A93A3')
-    d.text((MARGIN, H - 34),
-           '当日完成率 = 当日营收 ÷ 当日目标；储值完成率 = 本月累计储值 ÷ 当月目标',
-           font=f_footer, fill='#8A93A3')
+    date_str = year_cn(latest) + '　' + time_cn(now) + '　实时'
+    fd = _pick_font(_KAI_CANDIDATES, 24)
+    bb = d.textbbox((0, 0), date_str, font=fd)
+    tw = bb[2] - bb[0]
+    cy = 350
+    d.line([150, cy + 17, W / 2 - tw / 2 - 22, cy + 17], fill=LINE, width=1)
+    diamond(W / 2 - tw / 2 - 12, cy + 17, 4, GOLD)
+    d.text((W / 2 - tw / 2, cy), date_str, font=fd, fill=INK2)
+    diamond(W / 2 + tw / 2 + 12, cy + 17, 4, GOLD)
+    d.line([W / 2 + tw / 2 + 22, cy + 17, W - 150, cy + 17],
+           fill=LINE, width=1)
+
+    # ---------- 榜单 ----------
+    COL_RANK = X0 + 6
+    COL_NAME = X0 + 92
+    RIGHT_CUR = X1 - 340
+    RIGHT_PRE = X1 - 140
+    RIGHT_PCT = X1
+    ROW_H = 56
+    HEAD_Y0 = 430
+
+    def section(y_top, cn_title, en_title, rows, cur_label, pre_label,
+                pct_label, pct_key, accent):
+        vline(X0, y_top, y_top + 46, CINNABAR, 3)
+        f_title = _pick_font(_SERIF_CANDIDATES, 40)
+        d.text((X0 + 20, y_top - 2), cn_title, font=f_title, fill=INK)
+        bb = d.textbbox((0, 0), cn_title, font=f_title)
+        d.text((X0 + 26 + (bb[2] - bb[0]), y_top + 16), en_title,
+               font=_pick_font(_SONG_CANDIDATES, 15), fill=GOLD)
+
+        hy = y_top + 62
+        fh = _pick_font(_SERIF_CANDIDATES, 21)
+        d.text((COL_RANK, hy), '序', font=fh, fill=accent)
+        d.text((COL_NAME, hy), '门店', font=fh, fill=accent)
+
+        def rtext(x, t):
+            bb = d.textbbox((0, 0), t, font=fh)
+            d.text((x - (bb[2] - bb[0]), hy), t, font=fh, fill=accent)
+
+        rtext(RIGHT_CUR, cur_label)
+        rtext(RIGHT_PRE, pre_label)
+        rtext(RIGHT_PCT, pct_label)
+        d.line([X0, hy + 36, X1, hy + 36], fill=accent, width=2)
+
+        f_rank = _pick_font(_SERIF_CANDIDATES, 24)
+        f_name = _pick_font(_SONG_CANDIDATES, 23)
+        f_num = _pick_font(_SERIF_CANDIDATES, 23)
+        ry = hy + 40
+        for i, r in enumerate(rows):
+            cy2 = ry + i * ROW_H
+            if i % 2 == 0:
+                d.rectangle([X0, cy2, X1, cy2 + ROW_H - 4], fill='#EFE2CD')
+            rank_color = CINNABAR if i < 3 else INK2
+            d.text((COL_RANK, cy2 + 10), f'{i + 1:02d}',
+                   font=f_rank, fill=rank_color)
+            d.text((COL_NAME, cy2 + 12), short(r['store_name']),
+                   font=f_name, fill=INK)
+
+            def rnum(x, t, color):
+                bb = d.textbbox((0, 0), t, font=f_num)
+                d.text((x - (bb[2] - bb[0]), cy2 + 11), t,
+                       font=f_num, fill=color)
+
+            rnum(RIGHT_CUR, money(r['day']), accent)
+            rnum(RIGHT_PRE, money(r['prev']), INK2)
+            pct = r.get(pct_key)
+            rnum(RIGHT_PCT, f'{pct * 100:.1f}%' if pct is not None else '—',
+                 INK)
+            d.line([X0, cy2 + ROW_H - 4, X1, cy2 + ROW_H - 4],
+                   fill=LINE_SOFT, width=1)
+        return ry + len(rows) * ROW_H
+
+    y1 = section(HEAD_Y0, '营收十强', 'REVENUE  TOP 10', rev,
+                 '当日营收', '上周环比', '当日完成率', 'day_pct', INK)
+    y2 = section(y1 + 58, '储值十强', 'RECHARGE  TOP 10', chg,
+                 '当日储值', '上周环比', '当月完成率', 'chg_pct', CINNABAR)
+
+    # ---------- 版底：横排品牌口号 ----------
+    fy = y2 + 30
+    d.line([X0 + 40, fy, X1 - 40, fy], fill=LINE, width=1)
+    d.line([X0 + 40, fy + 4, X1 - 40, fy + 4], fill=LINE_SOFT, width=1)
+
+    f_slogan = _pick_font(_KAI_CANDIDATES, 32)
+    s1, s2 = '十尾一锅鲜', '梦回宋时宴'
+    w1 = d.textbbox((0, 0), s1, font=f_slogan)[2]
+    w2 = d.textbbox((0, 0), s2, font=f_slogan)[2]
+    gap = 46
+    total = w1 + gap + w2
+    sx = W / 2 - total / 2
+    sy = fy + 24
+    d.text((sx, sy), s1, font=f_slogan, fill=INK)
+    diamond(sx + w1 + gap / 2, sy + 22, 5, GOLD)
+    d.text((sx + w1 + gap, sy), s2, font=f_slogan, fill=INK)
 
     out_dir = report_dir(save_dir)
     out = out_dir / f'门店快报_{latest}.png'
-    img.save(out)
-    log.info('日报已生成：%s', out)
+    canvas.save(out)
+    log.info('宋式日报已生成：%s', out)
     return out
