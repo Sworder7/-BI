@@ -258,10 +258,13 @@
   .review-list { overflow-y: auto; padding: 6px 24px 18px; }
   .review-item { padding: 14px 0; border-bottom: 1px solid var(--border); }
   .review-item:last-child { border-bottom: none; }
+  .review-item.is-latest { background: rgba(56,225,255,.07); border-left: 3px solid var(--cyan); margin-left: -12px; padding-left: 12px; padding-right: 8px; border-radius: 0 6px 6px 0; }
+  .review-latest { font-size: calc(11px * var(--fs-scale)); font-weight: 700; color: #06212b; background: var(--cyan); border-radius: 4px; padding: 1px 6px; }
   .review-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 7px; }
   .review-star { font-size: calc(12px * var(--fs-scale)); font-weight: 700; padding: 2px 8px; border-radius: 5px; background: rgba(255,77,109,.14); color: #ff8098; }
   .review-star.s2 { background: rgba(245,165,36,.16); color: #f7b955; }
   .review-star.s3 { background: rgba(120,180,255,.14); color: #8ab6ff; }
+  .review-plat { font-size: calc(11px * var(--fs-scale)); color: #9fd8ff; border: 1px solid rgba(120,200,255,.28); border-radius: 4px; padding: 1px 6px; }
   .review-nick { font-size: calc(12px * var(--fs-scale)); color: var(--cyan); }
   .review-time { font-size: calc(11px * var(--fs-scale)); color: var(--text-2); margin-left: auto; }
   .review-text { font-size: calc(13px * var(--fs-scale)); color: var(--text); line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
@@ -4293,14 +4296,25 @@
         reviewList.innerHTML = '<div class="review-empty">近7天暂无差评内容</div>';
         return;
       }
+      // 最新一天（数据里最近的评价日期）单独标记，和 7 天内更早的区分开
+      var latestDay = "";
+      rows.forEach(function (rv) {
+        var d = (rv.review_time || "").slice(0, 10);
+        if (d > latestDay) latestDay = d;
+      });
       reviewSub.textContent = (storeName || "") + " · " + platLabel +
-        " · 共 " + rows.length + " 条";
+        " · 共 " + rows.length + " 条 · 最新 " + latestDay;
       var html = "";
       rows.forEach(function (rv) {
         var starCls = rv.star === 1 ? "" : (rv.star === 2 ? " s2" : " s3");
-        html += '<div class="review-item">' +
+        var rvPlat = rv.platform === "dianping" ? "点评" :
+          (rv.platform === "meituan" ? "美团" : "抖音");
+        var isLatest = (rv.review_time || "").slice(0, 10) === latestDay;
+        html += '<div class="review-item' + (isLatest ? ' is-latest' : '') + '">' +
           '<div class="review-meta">' +
+            (isLatest ? '<span class="review-latest">最新</span>' : '') +
             '<span class="review-star' + starCls + '">' + escHtml(rv.star) + '星</span>' +
+            '<span class="review-plat">' + rvPlat + "</span>" +
             '<span class="review-nick">' + escHtml(rv.nickname || "匿名") + "</span>" +
             '<span class="review-time">' + escHtml(rv.review_time || "") + "</span>" +
           "</div>" +
@@ -4330,7 +4344,7 @@
       var sid = td.getAttribute("data-mid-store");
       var plat = td.getAttribute("data-mid-platform");
       var name = td.getAttribute("data-mid-name");
-      var apiPlat = plat === "douyin" ? "douyin" : "meituan";
+      var apiPlat = plat === "douyin" ? "douyin" : "mt";
       openReviewOverlay(sid, apiPlat, name);
     });
   }
@@ -4344,7 +4358,7 @@
     { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
     { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
-    { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。抖音差评内容每日从抖音来客导出入库，点击数字可查看明细。' },
+    { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
     { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。' },
     { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头。' },
     { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
@@ -4356,6 +4370,15 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.5.1', date: '2026-12-08', tag: 'opt', title: '最新差评标记', items: [
+      '差评弹窗中最新一天的评价加「最新」标记与高亮，与近7天内更早的差评区分开。',
+      '弹窗副标题显示最新评价日期。'
+    ]},
+    { v: 'v2.5.0', date: '2026-12-08', tag: 'new', title: '美团/点评差评内容', items: [
+      '「美团新中差评」弹窗现同时展示美团 + 大众点评两个平台的近7天差评，每条标注来源平台。',
+      '新增评价下载导出抓取（全门店 82 家，按平台/日期筛选），本地筛 1-3 星入库；已回填 12-01~12-07 共 82 条。',
+      '/api/reviews 支持 mt 口径（美团+点评）与多平台查询。'
+    ]},
     { v: 'v2.4.0', date: '2026-12-08', tag: 'new', title: '差评内容弹窗', items: [
       '点击明细表「美团新中差评 / 抖音新中差评」数字，弹窗展示该门店近7天差评内容（星级、昵称、时间、正文、商家回复）。',
       '新增抖音差评内容抓取：评价管理页导出评价→本地筛 1-3 星→映射门店入库，每日 17:00 定时更新。',

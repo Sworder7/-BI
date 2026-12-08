@@ -385,7 +385,10 @@ class Database:
             return inserted
 
     def recent_reviews(self, store_id, platform=None, days=7):
-        """查询某门店近 N 天的差评明细，按评价时间倒序。"""
+        """查询某门店近 N 天的差评明细，按评价时间倒序。
+
+        platform 可为单一平台字符串或列表（美团列需同时展示 meituan+dianping）。
+        """
         since = (date.today() - timedelta(days=days - 1)).isoformat()
         with self.connect() as conn:
             sql = ('SELECT store_id, platform, star, content, nickname,\n'
@@ -394,8 +397,13 @@ class Database:
                    ' WHERE store_id=? AND review_time >= ?')
             args = [str(store_id), since]
             if platform:
-                sql += ' AND platform=?'
-                args.append(platform)
+                if isinstance(platform, (list, tuple)):
+                    if platform:
+                        sql += ' AND platform IN (%s)' % ','.join('?' * len(platform))
+                        args.extend(platform)
+                else:
+                    sql += ' AND platform=?'
+                    args.append(platform)
             sql += ' ORDER BY review_time DESC'
             return [dict(r) for r in conn.execute(sql, args)]
 

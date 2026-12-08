@@ -1,0 +1,427 @@
+# -*- coding: utf-8 -*-
+"""十尾鲜 BI · 美团/大众点评差评内容抓取（美团经营宝「顾客评价 → 评价下载」）
+
+与《抖音评价内容.py》互补：抖音走「抖音来客导出评价 xlsx -> 解析入库」；
+本脚本走美团经营宝「顾客评价 -> 评价下载」：
+  保持平台(美团/点评两个都勾)、门店(全选82家)默认
+  -> 日历选 T-7 ~ T-1（当天数据次日才完整）
+  -> 查询 -> 下载数据 -> 下载列表等「下载成功」-> 点下载
+  -> 解析 xlsx（精确星级分、平台列）-> 筛 1-3 星 -> 映射 store_id -> 入库
+
+命令：
+  python 美团点评评价内容.py run [--days 7] [--dry-run]     # 自动导出并入库
+  python 美团点评评价内容.py import --file XLSX [--platform meituan|dianping] [--days 7]
+"""
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import date, datetime, timedelta
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(BASE) if os.path.isdir(os.path.join(BASE, 'src')) else \
+    r'D:\十尾鲜BI\shixian-bi'
+SRC_DIR = os.path.join(ROOT, 'src')
+PORTAL_URL = ('https://ecom.meituan.com/meishi/?cate=6103'
+              '#https://ecom.meituan.com/emis/evaluation/poi')
+
+MANUAL = {
+    '城北万象城店': '52', '大运城店': '59', '上海方圆荟店': '68',
+    '嘉定宝龙店': '79', '前湾印象城店': '78', '新街口大洋百货店': '4',
+    '启东吾悦广场店': '36', '江桥万达店': '44', '温州平阳店': '47',
+    '上海松江大橘邻里店': '43', '上海招商花园店': '31',
+    '温州乐清天元广场店': '42', '上海华泾龙湖店': '51',
+    '启东吕四店': '49', '海安中央广场店': '29',
+    '无锡八佰伴中心店': '2', '昆山招商花园里店': '32',
+    '科教城北广场店': '75', '万象天地店': '53', '浒关大润发店': '69',
+}
+
+
+def ensure_runtime_deps():
+    import importlib.util
+    need = []
+    for mod, pkg in [('pywinauto', 'pywinauto'), ('PIL', 'Pillow'),
+                     ('openpyxl', 'openpyxl')]:
+        if importlib.util.find_spec(mod) is None:
+            need.append(pkg)
+    if not need:
+        return
+    try:
+        subprocess.run([sys.executable, '-m', 'pip', 'install',
+                        '--disable-pip-version-check', '--quiet'] + need,
+                       check=True, timeout=300,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except Exception as exc:
+        print('[deps] 自动补装失败：%s；请手动 pip install %s'
+              % (exc, ' '.join(need)), flush=True)
+
+
+def log(msg):
+    print('%s | %s' % (datetime.now().strftime('%H:%M:%S'), msg), flush=True)
+
+
+def load_db_path():
+    env = os.environ.get('BI_DB_PATH')
+    if env:
+        return os.path.normpath(os.path.expandvars(env))
+    return os.path.join(SRC_DIR, 'data', 'monitor.db')
+
+
+def norm_name(s):
+    t = str(s or '')
+    for w in ('十尾鲜自助小火锅', '十尾鲜', '自助小火锅'):
+        t = t.replace(w, '')
+    # 去掉套餐/团购尾巴（|、【、[ 之后），但保留门店名外的（）括号
+    t = re.split(r'[|｜【\[]', t)[0]
+    return re.sub(r'[（）()\s·、，,]', '', t)
+
+
+def build_name_map(con):
+    name_map = {}
+    for sid, sname, city in con.execute('SELECT store_id,store_name,city FROM stores'):
+        nk = norm_name(sname)
+        if not nk:
+            continue
+        if nk not in name_map:
+            name_map[nk] = (sid, sname, city or '')
+        elif str(sid)[:1].isdigit() and not str(name_map[nk][0])[:1].isdigit():
+            name_map[nk] = (sid, sname, city or '')
+    return name_map
+
+
+def match_store(poi, name_map):
+    core = norm_name(poi)
+    hits = [v for nk, v in name_map.items()
+            if core and nk and (core in nk or nk in core)]
+    if len(hits) == 1:
+        return hits[0]
+    for key, sid in MANUAL.items():
+        if key in str(poi):
+            for v in name_map.values():
+                if v[0] == sid:
+                    return v
+    return None
+
+
+# ---------------------------------------------------------------- xlsx 导入
+def parse_star(v):
+    m = re.search(r'(\d(?:\.\d)?)', str(v or ''))
+    return float(m.group(1)) if m else None
+
+
+def parse_xlsx(path, days=7, platform=None):
+    """解析美团/点评「评价下载」导出的 xlsx（全门店，含精确星级分）。
+
+    实测列（2026-12-08）：评价时间/评价ID/评价门店/平台/星级分/评价详情/
+    用户昵称/最新回复内容/最新回复时间 等 30 列。platform=None 时按文件内
+    「平台」列自动拆分（美团/点评），否则只保留指定平台。
+    """
+    import openpyxl
+    import warnings
+    warnings.filterwarnings('ignore')
+    wb = openpyxl.load_workbook(path, data_only=True)
+    ws = wb.active
+    header = [str(c.value or '').strip() for c in ws[1]]
+    idx = {h: i for i, h in enumerate(header)}
+    need = ['评价时间', '评价门店', '星级分', '评价详情']
+    missing = [c for c in need if c not in idx]
+    if missing:
+        raise RuntimeError('导出文件缺少列：%s（实际表头：%s）' % (missing, header))
+
+    import sqlite3
+    con = sqlite3.connect(load_db_path())
+    name_map = build_name_map(con)
+    con.close()
+
+    since = (date.today() - timedelta(days=days - 1)).isoformat()
+    result, unmatched = {}, set()
+    for values in ws.iter_rows(min_row=2, values_only=True):
+        def g(col):
+            i = idx.get(col)
+            return values[i] if i is not None and i < len(values) else None
+
+        plat = str(g('平台') or '').strip()
+        plat = 'dianping' if plat == '点评' else ('meituan' if plat == '美团' else '')
+        if not plat or (platform and plat != platform):
+            continue
+        star = parse_star(g('星级分'))
+        if star is None or star > 3:
+            continue
+        rtime = str(g('评价时间') or '').strip().replace('/', '-')
+        if rtime[:10] < since:
+            continue
+        store_name = str(g('评价门店') or '').strip()
+        hit = match_store(store_name, name_map)
+        if not hit:
+            unmatched.add(store_name)
+            continue
+        rid = str(g('评价ID') or '').strip()
+        row = {
+            'store_id': hit[0], 'store_name': store_name,
+            'review_id': rid or '%s_%s_%s' % (plat, rtime, str(g('用户昵称') or '')[:12]),
+            'star': star, 'content': str(g('评价详情') or '').strip(),
+            'nickname': str(g('用户昵称') or '').strip(), 'review_time': rtime,
+            'reply_content': str(g('最新回复内容') or '').strip(),
+            'reply_time': str(g('最新回复时间') or '').strip(),
+            'images': '', 'source': '%s_export' % plat,
+        }
+        result.setdefault(plat, []).append(row)
+    wb.close()
+    if unmatched:
+        log('警告：%d 个门店未匹配：%s'
+            % (len(unmatched), ', '.join(sorted(unmatched)[:8])))
+    return result
+
+
+# ---------------------------------------------------------------- 导出自动化
+DOWNLOAD_URL = ('https://ecom.meituan.com/meishi/?cate=6103'
+                '#https://ecom.meituan.com/2564/meishi/evolution/download?noArrow=true')
+
+
+class ReviewExporter:
+    """借用已登录 Edge，走「评价下载」全门店导出流程，返回落盘 xlsx 路径。
+
+    实测要点（2026-12-08）：
+      - 平台「美团/点评」默认两个都勾，不要动；
+      - 门店默认「已选择82家门店」全选，不要动；
+      - 日期框是只读的，必须点日历选起止日（set_edit_text 不生效）；
+      - 导出异步任务需到「下载列表」等「下载成功」后点该行「下载」。
+    """
+
+    def __init__(self, days=7, download_dir=None):
+        from pywinauto import Desktop
+        self.Desktop = Desktop
+        self.days = days
+        self.download_dir = download_dir or os.path.expanduser(r'~\Downloads')
+        self.win = None
+
+    def _edge(self):
+        wins = [w for w in self.Desktop(backend='uia').windows()
+                if 'Edge' in w.window_text()]
+        if not wins:
+            raise RuntimeError('未找到已打开的 Edge 窗口（需保持美团经营宝登录）')
+        self.win = wins[0]
+        return self.win
+
+    def _focus(self):
+        self.win.set_focus()
+        time.sleep(0.4)
+
+    def _find(self, text, exact=False, ct=None):
+        out = []
+        for e in self.win.descendants():
+            try:
+                t = (e.window_text() or '').strip()
+                c = e.element_info.control_type
+                ok = (t == text) if exact else (text in t)
+                if ok and (ct is None or c == ct):
+                    out.append(e)
+            except Exception:
+                pass
+        return out
+
+    def _click(self, text, exact=False, ct=None, index=0):
+        els = self._find(text, exact=exact, ct=ct)
+        if not els:
+            raise RuntimeError('未找到元素：%s' % text)
+        els[min(index, len(els) - 1)].click_input()
+        time.sleep(0.8)
+
+    def _dismiss_tips(self):
+        """关掉「温馨提示：浏览器升级」弹窗（可能反复出现）。"""
+        for _ in range(6):
+            btn = self._find('我已知晓', exact=True, ct='Button')
+            if not btn:
+                break
+            btn[0].click_input()
+            time.sleep(0.5)
+
+    def _goto(self, url):
+        addr = [e for e in self.win.descendants(control_type='Edit')
+                if e.rectangle().top < 80][0]
+        addr.set_edit_text(url)
+        addr.type_keys('{ENTER}')
+        time.sleep(6)
+        self.win = self._edge()
+        self._dismiss_tips()
+
+    def _month_panels(self):
+        """日历双月面板：返回 [(year, month, left_x), ...] 按 x 排序。"""
+        out = []
+        for e in self.win.descendants():
+            try:
+                t = (e.window_text() or '').strip()
+                m = re.match(r'^(\d{4})年\s*(\d{1,2})月$', t)
+                if m:
+                    out.append((int(m.group(1)), int(m.group(2)), e.rectangle().left))
+            except Exception:
+                pass
+        return sorted(out, key=lambda x: x[2])
+
+    def _click_day(self, d):
+        """在日历面板中点击指定日期（按月份标题的 x 归属消歧）。"""
+        panels = self._month_panels()
+        target = next((p for p in panels if p[0] == d.year and p[1] == d.month), None)
+        cands = []
+        for e in self.win.descendants(control_type='Button'):
+            if (e.window_text() or '').strip() != str(d.day):
+                continue
+            r = e.rectangle()
+            if r.top < 300:      # 排除页面正文数字
+                continue
+            if target is None or abs(r.left - target[2]) < 260:
+                cands.append(e)
+        if not cands:
+            raise RuntimeError('日历中未找到日期 %s（面板：%s）' % (d, panels))
+        cands[0].click_input()
+        time.sleep(0.5)
+
+    def _pick_dates(self, start, end):
+        """打开日历，选起止日（T-7 ~ T-1，当天数据次日才完整）。"""
+        edits = [e for e in self.win.descendants(control_type='Edit')
+                 if 1100 < e.rectangle().left < 1400
+                 and 200 < e.rectangle().top < 300]
+        if len(edits) < 2:
+            raise RuntimeError('未找到评价时间日期框')
+        edits[0].click_input()          # 弹出日历
+        time.sleep(1.2)
+        # 目标月若不在面板，点上一月箭头翻页（最多 3 次）
+        for _ in range(3):
+            panels = self._month_panels()
+            if any(y == start.year and m == start.month for y, m, _ in panels):
+                break
+            arrows = self._find('‹', exact=True) or self._find('上一月')
+            if not arrows:
+                break
+            arrows[0].click_input()
+            time.sleep(0.6)
+        self._click_day(start)
+        self._click_day(end)
+        time.sleep(0.5)
+        edits2 = [e for e in self.win.descendants(control_type='Edit')
+                  if 1100 < e.rectangle().left < 1400
+                  and 200 < e.rectangle().top < 300]
+        got = [e.window_text() for e in edits2]
+        log('评价时间已选：%s ~ %s（界面：%s）' % (start, end, got))
+
+    def _new_xlsx(self, before):
+        after = set(glob.glob(os.path.join(self.download_dir, '*.xlsx')))
+        new = after - before
+        return max(new, key=os.path.getmtime) if new else None
+
+    def run(self):
+        self._edge()
+        self._focus()
+        log('打开美团经营宝评价管理页')
+        self._goto(PORTAL_URL)
+        # 切到「评价下载」tab
+        tab = self._find('评价下载', exact=True, ct='Button')
+        if not tab:
+            raise RuntimeError('未找到「评价下载」tab')
+        tab[0].click_input()
+        time.sleep(2)
+        self._dismiss_tips()
+        # 平台默认两勾、门店默认全选，均不动；只设日期
+        end = date.today() - timedelta(days=1)          # T+1 口径
+        start = end - timedelta(days=self.days - 1)
+        self._pick_dates(start, end)
+        # 查询确认条数
+        self._click('查询', exact=True, ct='Button')
+        time.sleep(4)
+        self._dismiss_tips()
+        # 提交导出
+        before = set(glob.glob(os.path.join(self.download_dir, '*.xlsx')))
+        self._click('下载数据', exact=True)
+        log('导出任务已提交，等待生成…')
+
+        # 到下载列表等「下载成功」并点该行「下载」
+        self._goto(DOWNLOAD_URL)
+        deadline = time.time() + 480
+        target_row = None
+        while time.time() < deadline:
+            time.sleep(8)
+            for e in self.win.descendants(control_type='DataItem'):
+                t = (e.window_text() or '').strip()
+                if '评价下载' in t and start.strftime('%Y.%m.%d') in t:
+                    target_row = e.rectangle().top
+                    break
+            if target_row is not None:
+                break
+            self._click('刷新状态', exact=True, ct='Button') if self._find(
+                '刷新状态', exact=True, ct='Button') else None
+        if target_row is None:
+            raise RuntimeError('导出任务超时未生成')
+        log('导出任务已生成，等待状态「下载成功」…')
+        deadline = time.time() + 240
+        while time.time() < deadline:
+            time.sleep(6)
+            ok = [e for e in self.win.descendants(control_type='DataItem')
+                  if (e.window_text() or '').strip() == '下载成功'
+                  and abs(e.rectangle().top - target_row) < 45]
+            if ok:
+                break
+        else:
+            raise RuntimeError('导出任务未变为「下载成功」')
+        dl = [e for e in self.win.descendants(control_type='DataItem')
+              if (e.window_text() or '').strip() == '下载'
+              and abs(e.rectangle().top - target_row) < 45]
+        if not dl:
+            raise RuntimeError('未找到该任务的「下载」按钮')
+        dl[0].click_input()
+        log('已点击下载，等待 xlsx 落盘…')
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            path = self._new_xlsx(before)
+            if path and os.path.getsize(path) > 1000:
+                log('导出文件已下载：%s' % os.path.basename(path))
+                return path
+            time.sleep(3)
+        raise RuntimeError('导出文件未落盘')
+
+
+def do_import(xlsx, platform, days):
+    grouped = parse_xlsx(xlsx, days, platform=platform)
+    if not grouped:
+        log('没有符合条件的中差评记录')
+        return 0
+    sys.path.insert(0, SRC_DIR)
+    from server.database import Database
+    db = Database(load_db_path())
+    total = 0
+    for plat, rows in grouped.items():
+        n = db.apply_reviews(plat, rows, days=days)
+        log('写入 review_details：%d 条（%s，近 %d 天中差评）' % (n, plat, days))
+        total += n
+    return total
+
+
+def main():
+    ensure_runtime_deps()
+    ap = argparse.ArgumentParser(description='美团/点评差评内容抓取与入库')
+    sub = ap.add_subparsers(dest='cmd')
+    r = sub.add_parser('run', help='走浏览器读取评价列表并入库')
+    r.add_argument('--days', type=int, default=7)
+    r.add_argument('--dry-run', action='store_true')
+    im = sub.add_parser('import', help='仅解析已有 xlsx 入库')
+    im.add_argument('--file', required=True)
+    im.add_argument('--platform', choices=('meituan', 'dianping'),
+                    help='只导入指定平台；不填则按文件内「平台」列自动拆分')
+    im.add_argument('--days', type=int, default=7)
+    args = ap.parse_args()
+
+    if args.cmd == 'import':
+        return do_import(args.file, getattr(args, 'platform', None), args.days)
+
+    days = getattr(args, 'days', 7)
+    xlsx = ReviewExporter(days=days).run()
+    if getattr(args, 'dry_run', False):
+        log('dry-run：导出文件 %s' % xlsx)
+        return 0
+    return do_import(xlsx, None, days)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

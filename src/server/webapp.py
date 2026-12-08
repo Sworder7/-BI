@@ -532,13 +532,16 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
     def api_reviews():
         """某门店近 N 天的差评内容（点击明细表差评数字时弹窗展示）。
 
-        参数：store_id（必填）、platform（douyin/meituan，可选）、days（默认7）。
-        数据源 review_details，由抖音评价内容日报每日定时刷新。
+        参数：store_id（必填）、platform（douyin/meituan/dianping/mt，可选）、days（默认7）。
+        mt = 美团列口径，同时返回 meituan + dianping 两个平台。
+        数据源 review_details，由评价内容日报每日定时刷新。
         """
         sid = (request.args.get('store_id') or '').strip()
         if not sid:
             return jsonify(ok=False, message='缺少 store_id'), 400
         platform = (request.args.get('platform') or '').strip() or None
+        if platform == 'mt':
+            platform = ['meituan', 'dianping']
         try:
             days = max(1, min(90, int(request.args.get('days') or 7)))
         except ValueError:
