@@ -220,6 +220,28 @@ class Database:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
             _migrate(conn)
+            # 评价内容明细（差评弹窗数据源）：与评分/差评数量表独立，
+            # 由抖音评价导出日报每日定时刷新，美团后续接入同表。
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS review_details (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    store_id      TEXT NOT NULL,
+                    platform      TEXT NOT NULL,
+                    review_id     TEXT,
+                    star          INTEGER,
+                    content       TEXT,
+                    nickname      TEXT,
+                    review_time   TEXT,
+                    reply_content TEXT,
+                    reply_time    TEXT,
+                    images        TEXT,
+                    source        TEXT DEFAULT '',
+                    fetched_at    TEXT NOT NULL,
+                    UNIQUE (store_id, platform, review_id)
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_review_store_time '
+                         'ON review_details(store_id, platform, review_time)')
 
     @contextmanager
     def connect(self):
@@ -330,6 +352,52 @@ class Database:
                     (int(guests_by_store.get(sid, 0) or 0), sid, biz_date))
                 updated += 1
             return updated
+
+    def apply_reviews(self, platform, rows, days=7):
+        """写入某平台的差评明细（仅 1-3 星），替换该平台的近 N 天窗口数据。
+
+        rows: [{store_id, review_id, star, content, nickname, review_time,
+                reply_content, reply_time, images, source}, ...]
+        删除范围限定 platform + 近 days 天（按 review_time 过滤），
+        避免按平台全删时误删窗口外的历史评价。
+        """
+        fetched_at = utc_now_str()
+        with self.connect() as conn:
+            since = (date.today() - timedelta(days=days - 1)).isoformat()
+            conn.execute(
+                'DELETE FROM review_details WHERE platform=? AND review_time >= ?',
+                (platform, since))
+            inserted = 0
+            for r in rows:
+                if not r.get('store_id'):
+                    continue
+                conn.execute(
+                    'INSERT OR REPLACE INTO review_details\n'
+                    ' (store_id, platform, review_id, star, content, nickname,\n'
+                    '  review_time, reply_content, reply_time, images, source, fetched_at)\n'
+                    ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (str(r['store_id']), platform, r.get('review_id'),
+                     r.get('star'), r.get('content'), r.get('nickname'),
+                     r.get('review_time'), r.get('reply_content'),
+                     r.get('reply_time'), r.get('images'),
+                     r.get('source', ''), fetched_at))
+                inserted += 1
+            return inserted
+
+    def recent_reviews(self, store_id, platform=None, days=7):
+        """查询某门店近 N 天的差评明细，按评价时间倒序。"""
+        since = (date.today() - timedelta(days=days - 1)).isoformat()
+        with self.connect() as conn:
+            sql = ('SELECT store_id, platform, star, content, nickname,\n'
+                   '       review_time, reply_content, reply_time, images\n'
+                   '  FROM review_details\n'
+                   ' WHERE store_id=? AND review_time >= ?')
+            args = [str(store_id), since]
+            if platform:
+                sql += ' AND platform=?'
+                args.append(platform)
+            sql += ' ORDER BY review_time DESC'
+            return [dict(r) for r in conn.execute(sql, args)]
 
     def insert_fetch_log(self, started_at, finished_at, status, mode, records, message):
         with self.connect() as conn:

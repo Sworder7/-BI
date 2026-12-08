@@ -237,6 +237,38 @@
     border: 1px solid var(--border-hi); box-shadow: var(--glow);
   }
 
+  /* 差评内容弹窗 */
+  td.mid-clickable { cursor: pointer; }
+  td.mid-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
+  .review-dialog {
+    width: 100%; max-width: 720px; max-height: 86vh; padding: 0;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .review-head {
+    padding: 20px 24px 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  }
+  .review-head h3 { margin: 0 0 4px; font-size: calc(17px * var(--fs-scale)); font-weight: 600; color: var(--text); }
+  .review-head .review-sub { font-size: calc(12px * var(--fs-scale)); color: var(--text-2); }
+  .review-close {
+    appearance: none; border: 1px solid var(--border); background: transparent; color: var(--text-2);
+    border-radius: 7px; width: 30px; height: 30px; cursor: pointer; font-size: calc(17px * var(--fs-scale)); line-height: 1; flex: 0 0 auto;
+  }
+  .review-close:hover { color: var(--text); border-color: var(--border-hi); }
+  .review-list { overflow-y: auto; padding: 6px 24px 18px; }
+  .review-item { padding: 14px 0; border-bottom: 1px solid var(--border); }
+  .review-item:last-child { border-bottom: none; }
+  .review-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 7px; }
+  .review-star { font-size: calc(12px * var(--fs-scale)); font-weight: 700; padding: 2px 8px; border-radius: 5px; background: rgba(255,77,109,.14); color: #ff8098; }
+  .review-star.s2 { background: rgba(245,165,36,.16); color: #f7b955; }
+  .review-star.s3 { background: rgba(120,180,255,.14); color: #8ab6ff; }
+  .review-nick { font-size: calc(12px * var(--fs-scale)); color: var(--cyan); }
+  .review-time { font-size: calc(11px * var(--fs-scale)); color: var(--text-2); margin-left: auto; }
+  .review-text { font-size: calc(13px * var(--fs-scale)); color: var(--text); line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+  .review-reply { margin-top: 8px; padding: 8px 12px; border-left: 2px solid var(--border-hi); background: rgba(56,225,255,.05); border-radius: 0 6px 6px 0; font-size: calc(12px * var(--fs-scale)); color: var(--text-2); line-height: 1.6; }
+  .review-reply b { color: var(--cyan); font-weight: 600; }
+  .review-empty { padding: 40px 20px; text-align: center; color: var(--text-2); font-size: calc(13px * var(--fs-scale)); }
+
   /* ---------- 提示条 ---------- */
   .banner {
     margin-top: 14px; padding: 11px 16px;
@@ -1372,6 +1404,22 @@
     <p>定时抓取与网页服务已停止，可以关闭本页面。恢复运行请在项目目录执行 run.py，或双击启动工作台.bat。</p>
     <div class="actions">
       <button class="dbtn" id="btn-done-ok" type="button">知道了</button>
+    </div>
+  </div>
+</div>
+
+<!-- 差评内容弹窗 -->
+<div class="overlay hidden" id="review-overlay">
+  <div class="dialog review-dialog" role="dialog" aria-modal="true" aria-labelledby="review-title">
+    <div class="review-head">
+      <div>
+        <h3 id="review-title">近7天差评内容</h3>
+        <div class="review-sub" id="review-sub"></div>
+      </div>
+      <button class="review-close" id="review-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="review-list" id="review-list">
+      <div class="review-empty">加载中…</div>
     </div>
   </div>
 </div>
@@ -3243,8 +3291,8 @@
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
         '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="douyin">--</td>' +
-        '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="mt">--</td>' +
-        '<td class="mid" data-mid-store="' + s.store_id + '" data-mid-platform="douyin">--</td>' +
+        '<td class="mid mid-clickable" data-mid-store="' + s.store_id + '" data-mid-platform="mt" data-mid-name="' + escapeHtml(s.store_name) + '" title="点击查看近7天差评内容（美团+点评）">--</td>' +
+        '<td class="mid mid-clickable" data-mid-store="' + s.store_id + '" data-mid-platform="douyin" data-mid-name="' + escapeHtml(s.store_name) + '" title="点击查看近7天差评内容（抖音）">--</td>' +
         "<td" + (s.chg_target_pct !== null && s.chg_target_pct !== undefined
           ? (s.chg_target_pct < theory
               ? ' class="chg-below" title="本月1日至今累计储值 ÷ 当月储值目标 ' + fmtMoney(s.chg_target) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，未达进度"'
@@ -4131,7 +4179,88 @@
     if (e.key === "Escape" && !confirmBox.classList.contains("hidden")) {
       confirmBox.classList.add("hidden");
     }
+    if (e.key === "Escape" && typeof closeReviewOverlay === "function") {
+      closeReviewOverlay();
+    }
   });
+
+  /* ---------- 差评内容弹窗 ---------- */
+  var reviewOverlay = document.getElementById("review-overlay");
+  var reviewList = document.getElementById("review-list");
+  var reviewTitle = document.getElementById("review-title");
+  var reviewSub = document.getElementById("review-sub");
+
+  function escHtml(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function closeReviewOverlay() {
+    if (reviewOverlay) reviewOverlay.classList.add("hidden");
+  }
+
+  function openReviewOverlay(storeId, platform, storeName) {
+    if (!reviewOverlay) return;
+    var platLabel = platform === "douyin" ? "抖音" : "美团+点评";
+    reviewTitle.textContent = "近7天差评内容";
+    reviewSub.textContent = (storeName || "") + " · " + platLabel + " · 1-3星";
+    reviewList.innerHTML = '<div class="review-empty">加载中…</div>';
+    reviewOverlay.classList.remove("hidden");
+    var url = "/api/reviews?store_id=" + encodeURIComponent(storeId) +
+      "&platform=" + encodeURIComponent(platform) + "&days=7";
+    fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data || !data.ok) {
+        reviewList.innerHTML = '<div class="review-empty">加载失败：' +
+          escHtml((data && data.message) || "未知错误") + "</div>";
+        return;
+      }
+      var rows = data.reviews || [];
+      if (!rows.length) {
+        reviewList.innerHTML = '<div class="review-empty">近7天暂无差评内容</div>';
+        return;
+      }
+      reviewSub.textContent = (storeName || "") + " · " + platLabel +
+        " · 共 " + rows.length + " 条";
+      var html = "";
+      rows.forEach(function (rv) {
+        var starCls = rv.star === 1 ? "" : (rv.star === 2 ? " s2" : " s3");
+        html += '<div class="review-item">' +
+          '<div class="review-meta">' +
+            '<span class="review-star' + starCls + '">' + escHtml(rv.star) + '星</span>' +
+            '<span class="review-nick">' + escHtml(rv.nickname || "匿名") + "</span>" +
+            '<span class="review-time">' + escHtml(rv.review_time || "") + "</span>" +
+          "</div>" +
+          '<div class="review-text">' + escHtml(rv.content || "（无文字内容）") + "</div>";
+        if (rv.reply_content) {
+          html += '<div class="review-reply"><b>商家回复：</b>' +
+            escHtml(rv.reply_content) + "</div>";
+        }
+        html += "</div>";
+      });
+      reviewList.innerHTML = html;
+    }).catch(function (err) {
+      reviewList.innerHTML = '<div class="review-empty">加载失败：' +
+        escHtml(err && err.message ? err.message : err) + "</div>";
+    });
+  }
+
+  if (reviewOverlay) {
+    document.getElementById("review-close").addEventListener("click", closeReviewOverlay);
+    reviewOverlay.addEventListener("click", function (e) {
+      if (e.target === reviewOverlay) closeReviewOverlay();
+    });
+    // 事件委托：表格重绘后仍有效
+    document.getElementById("tbody").addEventListener("click", function (e) {
+      var td = e.target.closest ? e.target.closest("td.mid-clickable") : null;
+      if (!td) return;
+      var sid = td.getAttribute("data-mid-store");
+      var plat = td.getAttribute("data-mid-platform");
+      var name = td.getAttribute("data-mid-name");
+      var apiPlat = plat === "douyin" ? "douyin" : "meituan";
+      openReviewOverlay(sid, apiPlat, name);
+    });
+  }
 
   function clearPresetActive() {
     document.querySelectorAll("#range-presets button").forEach(function (b) { b.classList.remove("active"); });

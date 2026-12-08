@@ -1,0 +1,466 @@
+# -*- coding: utf-8 -*-
+"""十尾鲜 BI · 抖音差评内容抓取（抖音来客「评价管理」→ 导出评价）
+
+与《抖音评分日报.py》互补：评分日报只抓数量评分，本脚本抓评价**文字内容**，
+供看板点击「抖音新中差评」弹窗展示该门店近 7 天所有差评（1-3 星）。
+
+流程（1920x1080 最大化 Edge 实测，2026-12-08）：
+  复用已登录 Edge 的评价管理页 -> 点「导出」->「导出评价」
+  -> 选近 7 天日期范围 -> 导出（异步任务）-> 导出记录页等「生成成功」
+  -> 点「下载」-> Edge Office 预览点「下载文件」-> 落盘 xlsx
+  -> 解析（仅保留 1-3 星中差评）-> 映射 BI store_id -> 写入 review_details 表
+
+登录 Cookie 应用绑定无法离线读取，只能借用已登录的 Edge 界面操作。
+每日定时运行（比评分日报晚，避开抢前台）；同一窗口重复抓取按主键幂等覆盖。
+
+命令：
+  python 抖音评价内容.py run [--days 7] [--db PATH] [--file XLSX] [--dry-run]
+  python 抖音评价内容.py import --file XLSX [--days 7]   # 仅解析入库，不操作浏览器
+"""
+import argparse
+import configparser
+import glob
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import date, datetime, timedelta
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+# 仓库根：从 scripts/ 运行时是上级；从产线目录运行时用固定仓库路径。
+ROOT = os.path.dirname(BASE) if os.path.isdir(os.path.join(BASE, 'src')) else \
+    r'D:\十尾鲜BI\shixian-bi'
+SRC_DIR = os.path.join(ROOT, 'src')
+CONFIG_PATH = os.path.join(BASE, '抖音评分日报.ini')
+PORTAL_URL = ('https://life.douyin.com/p/life_comment/management'
+              '?groupid=1789263227084953')
+EXPORT_RECORDS_URL = ('https://life.douyin.com/p/fulfillsettle/export_records/20101'
+                      '?groupid=1789263227084953')
+
+# 导出文件列 -> 含义（实测 20 列）
+COL_STORE = '门店名称'
+COL_STORE_ID = '门店ID'
+COL_NICK = '用户昵称'
+COL_TIME = '评价时间'
+COL_STAR = '推荐等级'
+COL_CONTENT = '文本内容'
+COL_IMAGES = '图片内容'
+COL_REPLY = '商家是否回复'
+COL_REPLY_CONTENT = '商家回复内容'
+COL_REPLY_TIME = '商家回复时间'
+
+MANUAL = {
+    '城北万象城店': '52', '大运城店': '59', '上海方圆荟店': '68',
+    '嘉定宝龙店': '79', '前湾印象城店': '78', '新街口大洋百货店': '4',
+    '启东吾悦广场店': '36', '江桥万达店': '44', '温州平阳店': '47',
+    '上海松江大橘邻里店': '43', '上海招商花园店': '31',
+    '温州乐清天元广场店': '42', '上海华泾龙湖店': '51',
+    '启东吕四店': '49', '海安中央广场店': '29',
+    '无锡八佰伴中心店': '2', '昆山招商花园里店': '32',
+    '科教城北广场店': '75', '万象天地店': '53', '浒关大润发店': '69',
+}
+
+
+def ensure_runtime_deps():
+    import importlib.util
+    need = []
+    for mod, pkg in [('pywinauto', 'pywinauto'), ('PIL', 'Pillow'),
+                     ('openpyxl', 'openpyxl')]:
+        if importlib.util.find_spec(mod) is None:
+            need.append(pkg)
+    if not need:
+        return
+    try:
+        subprocess.run([sys.executable, '-m', 'pip', 'install',
+                        '--disable-pip-version-check', '--quiet'] + need,
+                       check=True, timeout=300,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except Exception as exc:
+        print('[deps] 自动补装失败：%s；请手动 pip install %s'
+              % (exc, ' '.join(need)), flush=True)
+
+
+def log(msg):
+    print('%s | %s' % (datetime.now().strftime('%H:%M:%S'), msg), flush=True)
+
+
+def load_db_path():
+    """主库路径：src/data/monitor.db（junction 指向 exe 目录的真实库）。
+
+    评分日报 ini 的 db_path 是相对 exe 目录的，借用会解析到错误位置，
+    这里直接用项目根下的 src/data/monitor.db；可用环境变量覆盖。
+    """
+    env = os.environ.get('BI_DB_PATH')
+    if env:
+        return os.path.normpath(os.path.expandvars(env))
+    return os.path.join(SRC_DIR, 'data', 'monitor.db')
+
+
+def norm_name(s):
+    """门店名归一化：去品牌前缀/括号/标点，用于与 BI 门店名匹配。"""
+    t = str(s or '')
+    for w in ('十尾鲜自助小火锅', '十尾鲜', '自助小火锅'):
+        t = t.replace(w, '')
+    return re.sub(r'[（）()\s·、，,]', '', t)
+
+
+def build_name_map(con):
+    name_map = {}
+    for sid, sname, city in con.execute('SELECT store_id,store_name,city FROM stores'):
+        nk = norm_name(sname)
+        if not nk:
+            continue
+        if nk not in name_map:
+            name_map[nk] = (sid, sname, city or '')
+        elif str(sid)[:1].isdigit() and not str(name_map[nk][0])[:1].isdigit():
+            name_map[nk] = (sid, sname, city or '')
+    return name_map
+
+
+def match_store(poi, name_map):
+    core = norm_name(poi)
+    hits = [v for nk, v in name_map.items()
+            if core and nk and (core in nk or nk in core)]
+    if len(hits) == 1:
+        return hits[0]
+    for key, sid in MANUAL.items():
+        if key in str(poi):
+            for v in name_map.values():
+                if v[0] == sid:
+                    return v
+    return None
+
+
+# ---------------------------------------------------------------- xlsx 解析
+def parse_star(v):
+    """'5星'/'1星' -> int；空/非法 -> None。"""
+    m = re.search(r'(\d)\s*星', str(v or ''))
+    return int(m.group(1)) if m else None
+
+
+def parse_reviews(path, days=7):
+    """解析导出的评价 xlsx，返回近 days 天的中差评（1-3星）记录列表。"""
+    import openpyxl
+    wb = openpyxl.load_workbook(path, data_only=True)
+    ws = wb.active
+    header = [str(c.value or '').strip() for c in ws[1]]
+    idx = {h: i for i, h in enumerate(header)}
+    need = [COL_STORE, COL_STAR, COL_TIME, COL_CONTENT]
+    missing = [c for c in need if c not in idx]
+    if missing:
+        raise RuntimeError('导出文件缺少列：%s（实际表头：%s）'
+                           % (missing, header))
+
+    import sqlite3
+    con = sqlite3.connect(load_db_path())
+    name_map = build_name_map(con)
+    con.close()
+
+    since = (date.today() - timedelta(days=days - 1)).isoformat()
+    rows, unmatched = [], set()
+    for values in ws.iter_rows(min_row=2, values_only=True):
+        def g(col):
+            i = idx.get(col)
+            return values[i] if i is not None and i < len(values) else None
+
+        star = parse_star(g(COL_STAR))
+        if star is None or star > 3:      # 只保留 1-3 星中差评
+            continue
+        rtime = str(g(COL_TIME) or '').strip()
+        if rtime[:10] < since:            # 近 N 天窗口
+            continue
+        store_name = str(g(COL_STORE) or '').strip()
+        hit = match_store(store_name, name_map)
+        if not hit:
+            unmatched.add(store_name)
+            continue
+        sid = hit[0]
+        dy_id = str(g(COL_STORE_ID) or '').strip()
+        review_id = '%s_%s_%s' % (dy_id, rtime, norm_name(g(COL_NICK))[:12])
+        reply = str(g(COL_REPLY_CONTENT) or '').strip()
+        rows.append({
+            'store_id': sid,
+            'store_name': store_name,
+            'review_id': review_id,
+            'star': star,
+            'content': str(g(COL_CONTENT) or '').strip(),
+            'nickname': str(g(COL_NICK) or '').strip(),
+            'review_time': rtime,
+            'reply_content': reply if reply and reply != '-' else '',
+            'reply_time': str(g(COL_REPLY_TIME) or '').strip(),
+            'images': str(g(COL_IMAGES) or '').strip(),
+            'source': 'douyin_export',
+        })
+    if unmatched:
+        log('警告：%d 个门店未匹配到 BI 门店ID：%s'
+            % (len(unmatched), ', '.join(sorted(unmatched)[:8])))
+    return rows
+
+
+# ---------------------------------------------------------------- 浏览器自动化
+class ReviewExporter:
+    """借用已登录 Edge，走评价管理导出流程，返回落盘的 xlsx 路径。"""
+
+    def __init__(self, days=7, download_dir=None):
+        from pywinauto import Desktop
+        self.days = days
+        self.download_dir = download_dir or os.path.expanduser(r'~\Downloads')
+        self.Desktop = Desktop
+        self.win = None
+
+    def _edge(self):
+        wins = [w for w in self.Desktop(backend='uia').windows()
+                if 'Edge' in w.window_text()]
+        if not wins:
+            raise RuntimeError('未找到已打开的 Edge 窗口（需保持登录抖音来客）')
+        self.win = wins[0]
+        return self.win
+
+    def _focus(self):
+        self.win.set_focus()
+        time.sleep(0.4)
+
+    def _find(self, text, exact=False, ct=None):
+        out = []
+        for e in self.win.descendants():
+            try:
+                t = (e.window_text() or '').strip()
+                c = e.element_info.control_type
+                ok = (t == text) if exact else (text in t)
+                if ok and (ct is None or c == ct):
+                    out.append(e)
+            except Exception:
+                pass
+        return out
+
+    def _click(self, text, exact=False, ct=None, index=0):
+        els = self._find(text, exact=exact, ct=ct)
+        if not els:
+            raise RuntimeError('未找到元素：%s' % text)
+        el = els[min(index, len(els) - 1)]
+        try:
+            el.click_input()
+        except Exception:
+            r = el.rectangle()
+            import pywinauto
+            pywinauto.mouse.click(coords=((r.left + r.right) // 2,
+                                          (r.top + r.bottom) // 2))
+        time.sleep(0.8)
+        return el
+
+    def _new_xlsx(self, before):
+        after = set(glob.glob(os.path.join(self.download_dir, '*.xlsx')))
+        new = after - before
+        return max(new, key=os.path.getmtime) if new else None
+
+    def run(self):
+        import pywinauto
+        w = self._edge()
+        self._focus()
+        log('打开抖音来客评价管理页')
+        # 复用已打开的评价管理标签，没有则新开
+        tabs = [e.window_text() for e in w.descendants(control_type='TabItem')]
+        target = next((t for t in tabs if '抖音来客' in t), None)
+        if target:
+            tab = self._find(target, exact=True, ct='TabItem')[0]
+            tab.click_input()
+            time.sleep(1)
+        else:
+            subprocess.Popen([self._edge_exe(), PORTAL_URL],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(8)
+        self._focus()
+        w = self._edge()
+
+        # 滚到顶部
+        pywinauto.mouse.move(coords=(700, 400))
+        pywinauto.mouse.scroll(coords=(700, 400), wheel_dist=20)
+        time.sleep(1)
+
+        before = set(glob.glob(os.path.join(self.download_dir, '*.xlsx')))
+        log('点导出 → 导出评价')
+        self._click('导出', exact=True, ct='Button')
+        time.sleep(0.8)
+        self._click('导出评价')
+        time.sleep(1.2)
+        if not self._find('请选择要导出的评价范围'):
+            raise RuntimeError('导出对话框未打开')
+
+        # 选日期范围（近 N 天）：日期框是 Edit，点击弹日历后选起止日
+        start = date.today() - timedelta(days=self.days - 1)
+        end = date.today()
+        log('选择日期范围 %s ~ %s' % (start, end))
+        self._select_date_range(start, end)
+
+        log('提交导出任务')
+        self._click('导出', exact=True, ct='Button')
+        time.sleep(2)
+
+        # 等导出记录生成成功 → 下载
+        return self._wait_download(before)
+
+    def _edge_exe(self):
+        for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+                  r'C:\Program Files\Microsoft\Edge\Application\msedge.exe'):
+            if os.path.exists(p):
+                return p
+        return 'msedge.exe'
+
+    def _select_date_range(self, start, end):
+        """点击日期框，在双月日历中点击起止日。"""
+        import pywinauto
+        # 日期框：对话框内 Edit，值含'日期范围'
+        edits = [e for e in self.win.descendants(control_type='Edit')
+                 if 900 < e.rectangle().left < 1100
+                 and 350 < e.rectangle().top < 420]
+        if not edits:
+            raise RuntimeError('未找到日期输入框')
+        edits[0].click_input()
+        time.sleep(1)
+
+        # 日历：识别月份面板，找到 start/end 对应的日期文本控件并点击
+        # 抖音日历是双月视图，逐月翻到包含起始月的面板
+        for _ in range(3):
+            panels = self._month_panels()
+            if any(y == start.year and m == start.month for y, m in panels):
+                break
+            # 点上一月箭头
+            arrows = self._find('‹', exact=True) or self._find('上一月')
+            if arrows:
+                arrows[0].click_input()
+                time.sleep(0.6)
+            else:
+                break
+        self._click_day(start)
+        self._click_day(end)
+        time.sleep(0.5)
+
+    def _month_panels(self):
+        out = []
+        for e in self.win.descendants():
+            try:
+                t = (e.window_text() or '').strip()
+                m = re.match(r'^(\d{4})年\s*(\d{1,2})月$', t)
+                if m:
+                    out.append((int(m.group(1)), int(m.group(2))))
+            except Exception:
+                pass
+        return out
+
+    def _click_day(self, d):
+        """在日历里点击指定日期（按面板归属消歧）。"""
+        cands = []
+        for e in self.win.descendants(control_type='Text'):
+            if (e.window_text() or '').strip() != str(d.day):
+                continue
+            r = e.rectangle()
+            if r.top < 300:        # 排除页面正文里的数字
+                continue
+            cands.append(e)
+        for e in cands:
+            try:
+                e.click_input()
+                time.sleep(0.4)
+                return
+            except Exception:
+                pass
+        raise RuntimeError('日历中未找到日期 %s' % d)
+
+    def _wait_download(self, before, timeout=420):
+        """等导出记录生成成功，点下载，再在 Office 预览点下载文件。"""
+        import pywinauto
+        deadline = time.time() + timeout
+        last_status = ''
+        while time.time() < deadline:
+            time.sleep(8)
+            statuses = self._find('生成成功') + self._find('生成中')
+            cur = '生成成功' if self._find('生成成功') else ('生成中' if statuses else '')
+            if cur != last_status:
+                log('导出任务状态：%s' % (cur or '等待中'))
+                last_status = cur
+            if cur == '生成成功':
+                break
+        else:
+            raise RuntimeError('导出任务超时未完成')
+
+        dl = self._find('下载', exact=True)
+        if not dl:
+            raise RuntimeError('导出记录中未找到下载按钮')
+        dl[0].click_input()
+        time.sleep(4)
+
+        # Edge Office 预览：点「下载文件」才真正落盘
+        for _ in range(12):
+            btn = self._find('下载文件', exact=True, ct='Button')
+            if btn:
+                btn[0].click_input()
+                log('Office 预览中点击「下载文件」')
+                break
+            time.sleep(2)
+
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            path = self._new_xlsx(before)
+            if path and os.path.getsize(path) > 1000:
+                log('导出文件已下载：%s' % os.path.basename(path))
+                return path
+            time.sleep(2)
+        raise RuntimeError('导出文件未落盘')
+
+
+def do_import(xlsx, days):
+    rows = parse_reviews(xlsx, days)
+    if not rows:
+        log('没有符合条件的中差评记录')
+        return 0
+    sys.path.insert(0, SRC_DIR)
+    from server.database import Database
+    db = Database(load_db_path())
+    n = db.apply_reviews('douyin', rows, days=days)
+    log('写入 review_details：%d 条（抖音，近 %d 天中差评）' % (n, days))
+    return n
+
+
+def main():
+    ensure_runtime_deps()
+    ap = argparse.ArgumentParser(description='抖音差评内容抓取与入库')
+    sub = ap.add_subparsers(dest='cmd')
+
+    r = sub.add_parser('run', help='走浏览器导出并入库')
+    r.add_argument('--days', type=int, default=7)
+    r.add_argument('--file', help='直接用已下载文件（跳过浏览器）')
+    r.add_argument('--dry-run', action='store_true', help='只解析不入库')
+
+    im = sub.add_parser('import', help='仅解析已有 xlsx 入库')
+    im.add_argument('--file', required=True)
+    im.add_argument('--days', type=int, default=7)
+
+    args = ap.parse_args()
+    cmd = args.cmd or 'run'
+
+    if cmd == 'import':
+        return do_import(args.file, args.days)
+
+    xlsx = getattr(args, 'file', None)
+    if not xlsx:
+        xlsx = ReviewExporter(days=args.days).run()
+    rows = parse_reviews(xlsx, args.days)
+    log('解析到 %d 条近 %d 天中差评' % (len(rows), args.days))
+    if getattr(args, 'dry_run', False):
+        for x in rows[:10]:
+            log('  [%s星] %s | %s | %s'
+                % (x['star'], x['store_name'], x['review_time'], x['content'][:36]))
+        return 0
+    if not rows:
+        log('没有符合条件的中差评记录')
+        return 0
+    sys.path.insert(0, SRC_DIR)
+    from server.database import Database
+    n = Database(load_db_path()).apply_reviews('douyin', rows, days=args.days)
+    log('写入 review_details：%d 条' % n)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
