@@ -7,8 +7,9 @@
 计算规则：
   1. 剔除分类为「内置类」「单点小食类」的记录；
   2. 分类为「锅底类」的记录，按实售数量 ×1 计入；
-  3. 其他分类中，名称（或描述）含「双人套餐」×2、「三人套餐」×3、
-     「四人套餐」×4 计入；仅含「含锅底」字样的按 ×1 计入；
+  3. 其他分类中，只有名称（或描述）含「含锅底」的记录才计入：
+     其中「双人套餐」×2、「三人套餐」×3、「四人套餐」×4，其余 ×1；
+     套餐名称（或描述）未写「含锅底」的一律不计入，也不按 ×1 计入；
   4. 其余记录不计入。上述计入项求和即为该门店当日客流。
 
 用法：
@@ -41,12 +42,13 @@ DEFAULT_STORE = '十尾鲜常熟万达'
 EXCLUDE_CATEGORIES = ('内置类', '单点小食类', '单点小食')
 POT_CATEGORY = '锅底类'
 
-# 套餐人数折算（命中即按实售数量 ×N）
+# 套餐人数折算（必须先命中「含锅底」，再按实售数量 ×N）
 PACKAGE_RULES = (
     ('四人', 4),
     ('三人', 3),
     ('双人', 2),
 )
+POT_IN_NAME = '含锅底'
 
 
 def ensure_runtime_deps():
@@ -153,12 +155,13 @@ def decide(row):
         return 0, '剔除分类：%s' % cat, False
     if POT_CATEGORY.rstrip('类') in cat or cat == POT_CATEGORY:
         return 1, '锅底类 · 实售数量×1', True
+    # 关键前提：套餐名（或描述）必须写明「含锅底」才计入
+    if POT_IN_NAME not in name:
+        return 0, '名称未含锅底（未计入）', False
     for keyword, factor in PACKAGE_RULES:
         if keyword in name:
-            return factor, '%s套餐 · 实售数量×%d' % (keyword, factor), True
-    if '含锅底' in name:
-        return 1, '含锅底 · 实售数量×1', True
-    return 0, '不符合规则（未计入）', False
+            return factor, '含锅底·%s套餐 · 实售数量×%d' % (keyword, factor), True
+    return 1, '含锅底 · 实售数量×1', True
 
 
 def calculate(rows):
