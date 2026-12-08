@@ -269,6 +269,59 @@
   .review-reply b { color: var(--cyan); font-weight: 600; }
   .review-empty { padding: 40px 20px; text-align: center; color: var(--text-2); font-size: calc(13px * var(--fs-scale)); }
 
+  /* 版本日志弹窗（功能说明书 + 升级日志） */
+  .version-dialog {
+    width: 100%; max-width: 860px; max-height: 88vh; padding: 0;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .version-body { overflow-y: auto; padding: 4px 26px 24px; }
+  .version-section-title {
+    font-size: calc(15px * var(--fs-scale)); font-weight: 700; color: var(--cyan);
+    margin: 20px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border-hi);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .version-section-title .vtag {
+    font-size: calc(11px * var(--fs-scale)); font-weight: 500; color: var(--text-2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 7px;
+  }
+  .func-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; }
+  .func-item {
+    background: rgba(56,225,255,.04); border: 1px solid var(--border);
+    border-radius: 8px; padding: 11px 13px;
+  }
+  .func-item h4 { margin: 0 0 5px; font-size: calc(13px * var(--fs-scale)); color: var(--text); font-weight: 600; }
+  .func-item p { margin: 0; font-size: calc(11.5px * var(--fs-scale)); color: var(--text-2); line-height: 1.65; }
+  .changelog-list { border-left: 2px solid var(--border); margin-left: 6px; padding-left: 18px; }
+  .change-entry { position: relative; margin-bottom: 18px; }
+  .change-entry::before {
+    content: ''; position: absolute; left: -25px; top: 6px;
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--cyan); box-shadow: 0 0 8px rgba(56,225,255,.5);
+  }
+  .change-entry.older::before { background: var(--border-hi); box-shadow: none; }
+  .change-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .change-ver {
+    font-family: var(--mono); font-size: calc(13px * var(--fs-scale)); font-weight: 700;
+    color: var(--cyan); background: var(--primary-soft);
+    border: 1px solid var(--border-hi); border-radius: 5px; padding: 2px 9px;
+  }
+  .change-entry.older .change-ver { color: var(--text-2); background: transparent; }
+  .change-date { font-size: calc(11px * var(--fs-scale)); color: var(--text-2); }
+  .change-tag {
+    font-size: calc(10.5px * var(--fs-scale)); padding: 1px 7px; border-radius: 4px;
+    border: 1px solid var(--border); color: var(--text-2);
+  }
+  .change-tag.new { color: #7ee0b8; border-color: rgba(126,224,184,.4); background: rgba(126,224,184,.08); }
+  .change-tag.fix { color: #f7b955; border-color: rgba(247,185,85,.4); background: rgba(247,185,85,.08); }
+  .change-tag.style { color: #8ab6ff; border-color: rgba(138,182,255,.4); background: rgba(138,182,255,.08); }
+  .change-list { margin: 0; padding-left: 18px; }
+  .change-list li { font-size: calc(12px * var(--fs-scale)); color: var(--text-2); line-height: 1.7; margin-bottom: 2px; }
+  .version-note {
+    margin-top: 18px; padding: 10px 14px; border-radius: 8px;
+    background: var(--amber-soft); border: 1px solid rgba(245,165,36,.3);
+    font-size: calc(11.5px * var(--fs-scale)); color: var(--text-2); line-height: 1.6;
+  }
+
   /* ---------- 提示条 ---------- */
   .banner {
     margin-top: 14px; padding: 11px 16px;
@@ -1145,7 +1198,7 @@
       <div class="cluster-group btn-group">
         <button class="btn primary" id="btn-crawl" type="button">立即抓取</button>
         <button class="btn" id="btn-report" type="button" title="任意设备点此按钮：本机立即重新抓取→生成门店快报图（保存到桌面「日报」）→自动发送微信群">生成日报</button>
-        <button class="btn" id="btn-refresh" type="button">刷新数据</button>
+        <button class="btn" id="btn-version" type="button" title="查看看板功能说明书与版本升级日志">版本日志</button>
         <button class="btn danger" id="btn-shutdown" type="button">关闭服务</button>
       </div>
       <span class="pill user-pill" id="user-pill">
@@ -1421,6 +1474,20 @@
     <div class="review-list" id="review-list">
       <div class="review-empty">加载中…</div>
     </div>
+  </div>
+</div>
+
+<!-- 版本日志弹窗：功能说明书 + 版本升级日志 -->
+<div class="overlay hidden" id="version-overlay">
+  <div class="dialog version-dialog" role="dialog" aria-modal="true" aria-labelledby="version-title">
+    <div class="review-head">
+      <div>
+        <h3 id="version-title">版本日志</h3>
+        <div class="review-sub">十尾鲜门店数据 BI 监控系统 · 功能说明书与升级记录</div>
+      </div>
+      <button class="review-close" id="version-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="version-body" id="version-body"></div>
   </div>
 </div>
 
@@ -4015,7 +4082,10 @@
   }
 
   /* ---------- 事件 ---------- */
-  document.getElementById("btn-refresh").addEventListener("click", function () { loadAll(); });
+  // 「版本日志」按钮：打开功能说明书 + 版本升级日志弹窗
+  document.getElementById("btn-version").addEventListener("click", function () {
+    if (typeof openVersionOverlay === "function") openVersionOverlay();
+  });
 
   // 手机切后台会节流定时器；回到前台立刻补一次，避免看到抓取前的旧数据
   document.addEventListener("visibilitychange", function () {
@@ -4130,7 +4200,7 @@
   function markStopped() {
     state.stopped = true;
     stopPolling();
-    ["btn-refresh", "btn-crawl", "btn-shutdown"].forEach(function (id) {
+    ["btn-crawl", "btn-shutdown"].forEach(function (id) {
       document.getElementById(id).disabled = true;
     });
     document.getElementById("source-pill").className = "pill err";
@@ -4181,6 +4251,9 @@
     }
     if (e.key === "Escape" && typeof closeReviewOverlay === "function") {
       closeReviewOverlay();
+    }
+    if (e.key === "Escape" && typeof closeVersionOverlay === "function") {
+      closeVersionOverlay();
     }
   });
 
@@ -4259,6 +4332,122 @@
       var name = td.getAttribute("data-mid-name");
       var apiPlat = plat === "douyin" ? "douyin" : "meituan";
       openReviewOverlay(sid, apiPlat, name);
+    });
+  }
+
+  /* ---------- 版本日志：功能说明书 + 升级记录 ---------- */
+  var versionOverlay = document.getElementById("version-overlay");
+  var versionBody = document.getElementById("version-body");
+
+  // 看板功能说明书（按模块）
+  var GUIDE_SECTIONS = [
+    { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
+    { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容。' },
+    { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
+    { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。抖音差评内容每日从抖音来客导出入库，点击数字可查看明细。' },
+    { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。' },
+    { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头。' },
+    { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
+    { h: '评分日报', p: '美团/点评与抖音两张评分日报卡片，展示各门店评分、新增中差评数、回复情况，按业务日动态更新。' },
+    { h: '告警与抓取状态', p: '严重告警/预警/抓取状态三类分区，含周同比等规则（规则见 config.ini）；抓取状态显示最近抓取时间与下次抓取倒计时。' },
+    { h: '数据操作', p: '「立即抓取」手动触发最新数据抓取；「生成日报」先抓取再生成宋式门店实时榜单并自动发送微信群；抓取完成后页面自动刷新，无需手动操作。' },
+    { h: '局域网访问', p: '工作台运行于 http://192.168.1.45:5000，同一局域网设备可访问；生成日报与微信发送始终在 BI 服务所在本机执行。' }
+  ];
+
+  // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
+  var CHANGELOG = [
+    { v: 'v2.4.0', date: '2026-12-08', tag: 'new', title: '差评内容弹窗', items: [
+      '点击明细表「美团新中差评 / 抖音新中差评」数字，弹窗展示该门店近7天差评内容（星级、昵称、时间、正文、商家回复）。',
+      '新增抖音差评内容抓取：评价管理页导出评价→本地筛 1-3 星→映射门店入库，每日 17:00 定时更新。',
+      '新增 review_details 数据表与 /api/reviews 接口；美团数据源待接入。'
+    ]},
+    { v: 'v2.3.0', date: '2026-12-08', tag: 'new', title: '宋式门店实时榜单', items: [
+      '日报全面改版为宋式美学：宣纸底纹 + 花鸟暗纹 + 品牌 logo + 小篆印 + 品牌口号。',
+      '榜单对比列由「昨日」改为「上周环比」（上周同一星期几）；营收榜显示当日完成率、储值榜显示当月完成率。',
+      '素材随代码入库，字体缺失时自动回退。'
+    ]},
+    { v: 'v2.2.2', date: '2026-12-08', tag: 'style', title: '表格排版优化', items: [
+      '统一字号缩放系数，网页缩放时所有文字同比例变化、层级比例不变。',
+      '窗口期营业额与中差评表头改为每行三字两行；评分与中差评列紧凑化。',
+      '客单价列移至窗口期营业额右侧；列对齐逐列校准。'
+    ]},
+    { v: 'v2.2.1', date: '2026-12-08', tag: 'fix', title: '目标与口径修正', items: [
+      '导入 12 月会员储值目标与营收目标；修正常熟永旺梦乐城月计划为 563000。',
+      '完成率表头改名月储值完成率/月营收完成率；当月计划未出时显示「--」。'
+    ]},
+    { v: 'v2.2.0', date: '2026-12-08', tag: 'new', title: '客流与客单价', items: [
+      '按报表 6.6.2 折算客流（锅底/套餐含锅底按人数倍，排除不含锅底套餐）。',
+      '窗口期客流改 KPI 双数字展示，新增客单价列（阈值着色 + 前一日对比箭头）。',
+      '抓取后客流随营业额自动更新；移除明细表独立客流数列。'
+    ]},
+    { v: 'v2.1.0', date: '2026-12-05', tag: 'new', title: '评分日报与中差评', items: [
+      '新增中差评数两列与涨跌箭头，随评分日报入库并同步数据快照。',
+      '抖音评分日报新增中差评指标自动勾选与历史天数补写；主抓取改到中午 12:00。',
+      '评分/中差评/完成率按窗口日期取数，修复切日口径错位。'
+    ]},
+    { v: 'v2.0.0', date: '2026-12-01', tag: 'new', title: '日报与微信推送体系', items: [
+      '新增「生成日报」按钮：立即抓取→生成快报图→自动发送微信群，任意已登录设备可触发。',
+      '微信发送适配 4.x：只点置顶第一项、托盘白屏自愈、发送后收尾，杜绝误发与关闭微信。',
+      '日报改为当日累计口径，榜单按当日值降序；门店快报定时生成发送。'
+    ]},
+    { v: 'v1.3.0', date: '2026-11-25', tag: 'new', title: '筛选与门店优化', items: [
+      '今日储值为 0 门店绿显；门店类型三态筛选（全/直/加）与门店下拉类型标识。',
+      '闭店门店抓取源头跳过并前端隐藏；清理测试门店数据。'
+    ]},
+    { v: 'v1.2.0', date: '2026-11-18', tag: 'new', title: '渠道与口径升级', items: [
+      '美团/抖音实收列改为环比；近7天窗口改为截至昨天的连续7天并配套环比口径。',
+      '昨日营业额、环比、会员储值等列序重构；明细表合计行按列内有效值重算对齐。'
+    ]},
+    { v: 'v1.1.0', date: '2026-11-12', tag: 'new', title: '抓取稳定性与持久化', items: [
+      '会员充值抓取剥离为独立子进程，加单实例锁、阶段日志、失败重试与 token 释放。',
+      '新增 MySQL 定时同步与抓取后即时存档；启动提速、跨天自动滚动。',
+      '抓取状态实时展示，修复抓取期间页面每秒全量刷新导致的数据跳动。'
+    ]},
+    { v: 'v1.0.0', date: '2026-11-11', tag: 'new', title: '工作台初版', items: [
+      '反编译源码完整恢复，搭建 Flask + SQLite 的 BI 工作台与局域网访问。',
+      '营业数据定时抓取、门店全渠道明细、营业额趋势、区域分布、告警与天气展示。'
+    ]}
+  ];
+
+  function openVersionOverlay() {
+    if (!versionOverlay) return;
+    if (!versionBody.innerHTML || versionBody.innerHTML.indexOf('version-section-title') < 0) {
+      var html = '<div class="version-section-title">📖 功能说明书 <span class="vtag">看板全功能</span></div>';
+      html += '<div class="func-grid">';
+      GUIDE_SECTIONS.forEach(function (g) {
+        html += '<div class="func-item"><h4>' + escHtml(g.h) + '</h4><p>' + escHtml(g.p) + '</p></div>';
+      });
+      html += '</div>';
+      html += '<div class="version-section-title">🕘 版本升级日志 <span class="vtag">' +
+        CHANGELOG.length + ' 个版本</span></div>';
+      html += '<div class="changelog-list">';
+      CHANGELOG.forEach(function (c, i) {
+        var tagCls = c.tag === 'new' ? 'new' : (c.tag === 'fix' ? 'fix' : 'style');
+        var tagTxt = c.tag === 'new' ? '新增' : (c.tag === 'fix' ? '修复' : '优化');
+        html += '<div class="change-entry' + (i >= 3 ? ' older' : '') + '">' +
+          '<div class="change-head">' +
+            '<span class="change-ver">' + escHtml(c.v) + '</span>' +
+            '<span class="change-date">' + escHtml(c.date) + '</span>' +
+            '<span class="change-tag ' + tagCls + '">' + escHtml(c.title) + ' · ' + tagTxt + '</span>' +
+          '</div><ul class="change-list">';
+        c.items.forEach(function (it) { html += '<li>' + escHtml(it) + '</li>'; });
+        html += '</ul></div>';
+      });
+      html += '</div>';
+      html += '<div class="version-note">版本号规则：主版本.功能版本.修订号（如 v2.4.0）。新增功能递增功能号，仅修复/优化递增修订号；每次看板改动都会在此登记版本日志。</div>';
+      versionBody.innerHTML = html;
+    }
+    versionOverlay.classList.remove("hidden");
+  }
+
+  function closeVersionOverlay() {
+    if (versionOverlay) versionOverlay.classList.add("hidden");
+  }
+
+  if (versionOverlay) {
+    document.getElementById("version-close").addEventListener("click", closeVersionOverlay);
+    versionOverlay.addEventListener("click", function (e) {
+      if (e.target === versionOverlay) closeVersionOverlay();
     });
   }
 
