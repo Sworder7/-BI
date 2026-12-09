@@ -383,6 +383,7 @@
     border-radius: 7px; width: 30px; height: 30px; cursor: pointer; font-size: calc(17px * var(--fs-scale)); line-height: 1; flex: 0 0 auto;
   }
   .review-close:hover { color: var(--text); border-color: var(--border-hi); }
+  .ov-total-tools { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
   .review-list { overflow-y: auto; padding: 6px 24px 18px; }
   .review-item { padding: 14px 0; border-bottom: 1px solid var(--border); }
   .review-item:last-child { border-bottom: none; }
@@ -1749,9 +1750,17 @@
 <div class="overlay hidden" id="ov-total-overlay">
   <div class="dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="ov-total-title">
     <div class="review-head"><div><h3 id="ov-total-title">窗口期总营业额 · 整体数据</h3><div class="review-sub" id="ov-total-sub"></div></div>
-      <button class="review-close" id="ov-total-close" type="button" aria-label="关闭">×</button></div>
+      <div class="ov-total-tools">
+        <div class="seg" id="ov-total-days" role="group" aria-label="对比周期">
+          <button type="button" data-days="7" class="active">近7天</button>
+          <button type="button" data-days="30">近30天</button>
+          <button type="button" data-days="60">近60天</button>
+        </div>
+        <button class="review-close" id="ov-total-close" type="button" aria-label="关闭">×</button>
+      </div>
+    </div>
     <div class="report-body">
-      <div class="report-section"><div class="report-sec-title">近7天全门店营业额 vs 上周同期（按星期逐日对齐）</div>
+      <div class="report-section"><div class="report-sec-title" id="ov-total-sec-title">近7天全门店营业额 vs 前7天（按星期逐日对齐）</div>
         <div class="report-chart-wrap"><canvas id="chart-ov-total"></canvas></div>
         <div class="ov-note" id="ov-total-note"></div>
       </div>
@@ -2024,8 +2033,9 @@
     weather: {},
     // 近7天/前7天中差评统计（KPI 卡片 + 弹窗）
     reviewWeek: null,
-    // 近7天 vs 上周同期营业额对比（窗口期总营业额弹窗）
+    // 近N天 vs 前N天营业额对比（窗口期总营业额弹窗）；weekDays 为当前选中周期
     weekCompare: null,
+    weekDays: 7,
     ratings: {},
     ratingsMeta: null,
     // 昨日口径：date=昨日、prevDate=上周同一天（昨日-7天）；rev/prev 为营业额映射，
@@ -4352,8 +4362,8 @@
       softJson("geo/douyin_rating_daily.json"),
       // 近7天/前7天中差评条数（KPI 卡片 + 弹窗），按当前门店筛选
       softJson("api/review-week?store_id=" + encodeURIComponent(state.storeId)),
-      // 近7天 vs 上周同期全门店营业额（窗口期总营业额弹窗两条线），按门店筛选
-      softJson("api/week-compare?store_id=" + encodeURIComponent(state.storeId) + "&days=7")
+      // 近N天 vs 前N天全门店营业额（窗口期总营业额弹窗两条线），按门店筛选与当前周期
+      softJson("api/week-compare?store_id=" + encodeURIComponent(state.storeId) + "&days=" + state.weekDays)
     ]).then(function (results) {
       // 竞态防护：期间用户又切换了门店/日期/窗口期，本轮数据已过期，静默丢弃
       if (seq !== state.loadSeq) return;
@@ -5772,6 +5782,7 @@
 
   /* ---------- KPI 卡片独立弹窗：窗口期当前筛选门店的整体数据 ---------- */
   var ovChart = null;
+  var ovDaysSeq = 0; // 营业额弹窗周期切换竞态计数
   var OV_KEYS = ["stores", "total", "latest", "traffic", "recharge"];
 
   function ovRows() {
@@ -6076,27 +6087,45 @@
       ]);
     }
   }
+  function ovUpdateTotalSub() {
+    var wc = state.weekCompare || {};
+    var nd = wc.days || state.weekDays || 7;
+    var curLbl = "近" + nd + "天", prevLbl = "前" + nd + "天";
+    var el = document.getElementById("ov-total-sub");
+    if (!el) return;
+    el.textContent = ovScope() + " · " + curLbl + " " +
+      (wc.current_dates && wc.current_dates[0] || "") + " ~ " +
+      (wc.current_dates && wc.current_dates[wc.current_dates.length - 1] || "") +
+      " vs " + prevLbl + " " +
+      (wc.previous_dates && wc.previous_dates[0] || "") + " ~ " +
+      (wc.previous_dates && wc.previous_dates[wc.previous_dates.length - 1] || "");
+  }
   function ovRenderChart() {
     var wc = state.weekCompare || {};
+    var nd = wc.days || state.weekDays || 7;
     var labels = wc.labels || [];
     var cur = wc.current || [], prev = wc.previous || [];
+    var curLbl = "近" + nd + "天", prevLbl = "前" + nd + "天";
+    var titleEl = document.getElementById("ov-total-sec-title");
+    if (titleEl) titleEl.textContent = curLbl + "全门店营业额 vs " + prevLbl + "（按星期逐日对齐）";
     var el = document.getElementById("ov-total-note");
     if (el) {
       var momTxt = (wc.mom === null || wc.mom === undefined) ? "" :
-        "，近7天 " + momText(wc.mom) + "（" + (wc.mom > 0 ? "增" : "降") + "）";
+        "，" + curLbl + " " + momText(wc.mom) + "（" + (wc.mom > 0 ? "增" : "降") + "）";
       el.textContent = labels.length
-        ? "口径：近7天全门店每日营业额合计 vs 上周同期（同样星期逐日对齐）；近7天 " +
-          fmtTrendMoney(wc.current_total || 0) + " / 上周同期 " + fmtTrendMoney(wc.previous_total || 0) + momTxt + "。"
+        ? "口径：" + curLbl + "全门店每日营业额合计 vs " + prevLbl +
+          "（同样星期逐日对齐，截至 " + (wc.anchor || "--") + "，不含今日）；" + curLbl + " " +
+          fmtTrendMoney(wc.current_total || 0) + " / " + prevLbl + " " + fmtTrendMoney(wc.previous_total || 0) + momTxt + "。"
         : "暂无营业额趋势数据。";
     }
     if (!labels.length) return;
     if (ovChart) { ovChart.destroy(); ovChart = null; }
     var cfg = { type: "line",
       data: { labels: labels, datasets: [
-        { label: "近7天", data: cur, borderColor: "#38e1ff", backgroundColor: "rgba(56,225,255,.10)",
-          borderWidth: 2.8, pointRadius: 3, pointHoverRadius: 6, tension: .3, spanGaps: true, fill: true, order: 2 },
-        { label: "上周同期", data: prev, borderColor: "#ffffff", backgroundColor: "#ffffff",
-          borderWidth: 2, borderDash: [5, 4], pointRadius: 2, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: false, order: 1 }
+        { label: curLbl, data: cur, borderColor: "#38e1ff", backgroundColor: "rgba(56,225,255,.10)",
+          borderWidth: 2.8, pointRadius: labels.length > 30 ? 1.5 : 3, pointHoverRadius: 6, tension: .3, spanGaps: true, fill: true, order: 2 },
+        { label: prevLbl, data: prev, borderColor: "#ffffff", backgroundColor: "#ffffff",
+          borderWidth: 2, borderDash: [5, 4], pointRadius: labels.length > 30 ? 1 : 2, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: false, order: 1 }
       ] },
       options: {
         responsive: true, maintainAspectRatio: false,
@@ -6107,7 +6136,7 @@
             callbacks: { title: function (items) {
               var i = items[0] && items[0].dataIndex;
               var cd = (wc.current_dates || [])[i] || "", pd = (wc.previous_dates || [])[i] || "";
-              return cd + "  /  上周同期 " + pd;
+              return cd + "  /  " + prevLbl + " " + pd;
             }, label: function (c) {
               var v = c.parsed && c.parsed.y;
               return c.dataset.label + "：" + (v === null || v === undefined ? "--" : fmtTrendMoney(v));
@@ -6141,12 +6170,7 @@
         (rw0.prev7 === undefined ? "--" : rw0.prev7) + " 条";
       ovRenderTable("latest");
     } else if (key === "total") {
-      var wc0 = state.weekCompare || {};
-      document.getElementById("ov-total-sub").textContent =
-        ovScope() + " · 近7天 " + (wc0.current_dates && wc0.current_dates[0] || "") + " ~ " +
-        (wc0.current_dates && wc0.current_dates[wc0.current_dates.length - 1] || "") +
-        " vs 上周同期 " + (wc0.previous_dates && wc0.previous_dates[0] || "") + " ~ " +
-        (wc0.previous_dates && wc0.previous_dates[wc0.previous_dates.length - 1] || "");
+      ovUpdateTotalSub();
       ovRenderChart();
     } else ovRenderTable(key);
     el.classList.remove("hidden");
@@ -6167,6 +6191,30 @@
       openStoreReportOverlay(link.getAttribute("data-ov-store"), link.getAttribute("data-ov-name"));
     });
   });
+  // 营业额弹窗：近7/30/60天周期切换（重取两天对比数据后重绘，不影响看板其他数据）
+  var ovDaysEl = document.getElementById("ov-total-days");
+  if (ovDaysEl) {
+    ovDaysEl.addEventListener("click", function (e) {
+      var btn = e.target.closest && e.target.closest("button[data-days]");
+      if (!btn) return;
+      var days = parseInt(btn.getAttribute("data-days"), 10);
+      if (!days || days === state.weekDays) return;
+      var seq = ++ovDaysSeq;
+      ovDaysEl.querySelectorAll("button[data-days]").forEach(function (b) {
+        b.classList.toggle("active", b === btn);
+      });
+      var note = document.getElementById("ov-total-note");
+      if (note) note.textContent = "正在加载近" + days + "天数据…";
+      softJson("api/week-compare?store_id=" + encodeURIComponent(state.storeId) + "&days=" + days)
+        .then(function (d) {
+          if (seq !== ovDaysSeq) return; // 竞态保护：仅最后一次点击生效
+          state.weekDays = days;
+          if (d) state.weekCompare = d;
+          ovUpdateTotalSub();
+          ovRenderChart();
+        });
+    });
+  }
   // 门店档案编辑：编辑 → 行内输入 → 保存存档 / 取消
   var storesBodyEl = document.getElementById("ov-stores-body");
   if (storesBodyEl) {
@@ -6326,6 +6374,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.17.0', date: '2026-12-09', tag: 'new', title: '营业额弹窗周期校正与近30/60天切换', items: [
+      '「窗口期总营业额」弹窗周期校正：近N天不再包含今天，改为从昨天往前推N天（今天数据未抓完），上期按星期逐日对齐同步前移。',
+      '弹窗头部新增「近7天 / 近30天 / 近60天」切换按钮，按门店筛选实时重取并绘制两条曲线，标题、悬停与口径说明随周期动态更新。'
+    ]},
     { v: 'v2.16.0', date: '2026-12-09', tag: 'new', title: '营业额弹窗两周对比与环比口径修正', items: [
       '「窗口期总营业额」卡片弹窗图表改为两条线：近7天全门店每日营业曲线 + 上周同期（同样星期逐日对齐）曲线，悬停显示两组对应日期。',
       '环比口径修正：卡片「上期」仍为上期窗口数值，环比改为「上期 vs 上期的上周同期」（如 12-09 上期 12-08，环比算 12-08 vs 12-01），与看板「上周同日」口径一致；储值卡片同步改为本期/上期笔数与上周同期环比。'
