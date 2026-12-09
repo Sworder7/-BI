@@ -4637,13 +4637,13 @@
                 label: label + "实收（元）", data: revenue, yAxisID: "y",
                 borderColor: accent, backgroundColor: accent,
                 borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5,
-                tension: 0.3, spanGaps: true, fill: true
+                tension: 0.3, spanGaps: true, fill: false, order: 2
               },
               {
                 label: "环比（vs 7天前）", data: mom, yAxisID: "y1",
-                borderColor: "#ff7a90", backgroundColor: "#ff7a90",
-                borderWidth: 2, pointRadius: 2, pointHoverRadius: 5,
-                tension: 0.3, spanGaps: true, fill: false, borderDash: [5, 4]
+                borderColor: "#ff4d6d", backgroundColor: "#ff4d6d",
+                borderWidth: 2.8, pointRadius: 2.8, pointHoverRadius: 6,
+                tension: 0.3, spanGaps: true, fill: false, order: 1
               }
             ]
           },
@@ -4828,6 +4828,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.7.2', date: '2026-12-09', tag: 'fix', title: '环比走势图遮挡修复', items: [
+      '取消实收曲线的面积阴影填充，避免遮住环比折线。',
+      '环比线改为实线并加粗、提高颜色对比度，确保叠加在实收曲线上方清晰可见。'
+    ]},
     { v: 'v2.7.1', date: '2026-12-09', tag: 'new', title: '月进度详情弹窗', items: [
       '点击明细表「月储值完成率 / 月营收完成率」，弹窗以进度条对比实际完成与时间进度（储值为理论进度、营收为按逐日目标计算的应完成进度）。',
       '展示当月目标、累计完成、剩余金额、完成率、时间进度与差额，合计行同样可点击查看整体口径。'
