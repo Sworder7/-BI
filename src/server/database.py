@@ -1242,6 +1242,7 @@ class Database:
                 'mom': mom,
                 'total_orders': orders,
                 'avg_ticket': round(total / orders, 1) if orders else 0,
+                'total_guests': sum(r.get('guests', 0) or 0 for r in recs),
                 'latest_orders': latest['orders'],
                 'latest_guests': latest_guests,
                 'latest_spend': latest_spend,
