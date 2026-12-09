@@ -5276,16 +5276,45 @@
   function renderReportCards(s, j) {
     var revWeek = (j.revenue && j.revenue.week) || {};
     var rcWeek = (j.recharge && j.recharge.week) || {};
+    // 日环比改为「本周同日 vs 上周同日」（减 7 天），与明细表环比列口径一致，
+    // 不再用「最新日 vs 前一自然日」；基准值一并展示，便于核对。
+    var rv = (j.revenue && j.revenue.latest) || {};
+    var dayMom = rv.mom;
+    var momSub = "对比上周同日";
+    if (rv.date) {
+      var bd = new Date(rv.date + "T00:00:00");
+      bd.setDate(bd.getDate() - 7);
+      var p2 = function (n) { return (n < 10 ? "0" : "") + n; };
+      momSub = "上周同日 " + p2(bd.getMonth() + 1) + "-" + p2(bd.getDate());
+    }
+    if (rv.base_revenue !== null && rv.base_revenue !== undefined) {
+      momSub += " ¥" + Number(rv.base_revenue).toLocaleString("zh-CN", { maximumFractionDigits: 0 });
+    }
+    // 完成率与理论进度的差距：营收按逐日计划累计（rev_expected_pct），
+    // 储值无逐日计划，按当月天数线性推进（与明细表进度弹窗一致）。
+    var now = new Date();
+    var chgTheory = now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    function theorySub(pct, expected, target) {
+      var base = target ? "目标 " + fmtTrendMoney(target) : "未导入目标";
+      if (pct === null || pct === undefined || expected === null || expected === undefined) return base;
+      var gap = (pct - expected) * 100;
+      var cls = gap >= 0 ? "up" : "down";
+      var word = gap >= 0 ? "超过理论 " : "落后理论 ";
+      return base + " · " + word + '<span class="' + cls + '">' +
+             Math.abs(gap).toFixed(1) + "pp</span>";
+    }
     var cards = [
       { lbl: "最新日实收", val: fmtTrendMoney(s.latest_revenue || 0), sub: s.latest_date || "" },
-      { lbl: "日环比", val: fmtPct1(s.mom),
-        cls: (s.mom === null || s.mom === undefined) ? "" : (s.mom >= 0 ? "up" : "down"), sub: "对比前一日" },
+      { lbl: "日环比", val: fmtPct1(dayMom),
+        cls: (dayMom === null || dayMom === undefined) ? "" : (dayMom >= 0 ? "up" : "down"), sub: momSub },
       { lbl: "客单价", val: (s.latest_spend === null || s.latest_spend === undefined) ? "--" : s.latest_spend.toFixed(1), sub: "元/人" },
       { lbl: "线上占比", val: pctOrDash(s.online_pct), sub: "美团+抖音" },
       { lbl: "近7天营业额", val: fmtTrendMoney(revWeek.last7 || 0), sub: fmtWeekSub(revWeek) },
       { lbl: "近7天会员储值", val: fmtTrendMoney(rcWeek.last7 || 0), sub: fmtWeekSub(rcWeek) },
-      { lbl: "月营收完成率", val: pctOrDash(s.rev_target_pct), sub: s.rev_target ? "目标 " + fmtTrendMoney(s.rev_target) : "未导入目标" },
-      { lbl: "月储值完成率", val: pctOrDash(s.chg_target_pct), sub: s.chg_target ? "目标 " + fmtTrendMoney(s.chg_target) : "未导入目标" }
+      { lbl: "月营收完成率", val: pctOrDash(s.rev_target_pct),
+        sub: theorySub(s.rev_target_pct, s.rev_expected_pct, s.rev_target) },
+      { lbl: "月储值完成率", val: pctOrDash(s.chg_target_pct),
+        sub: theorySub(s.chg_target_pct, chgTheory, s.chg_target) }
     ];
     document.getElementById("report-cards").innerHTML = cards.map(function (c) {
       return '<div class="report-card"><div class="lbl">' + c.lbl + '</div>' +
@@ -5297,11 +5326,12 @@
   function renderReportIssues(j) {
     var s = j.summary || {}, issues = [];
     function add(level, text) { issues.push({ level: level, text: text }); }
-    var mom = s.mom;
+    // 与报告卡片「日环比」保持同一口径：上周同日（减 7 天），不用前一日
+    var mom = (j.revenue && j.revenue.latest && j.revenue.latest.mom);
     if (mom !== null && mom !== undefined) {
-      if (mom <= -0.15) add("bad", "营业额环比大幅下滑 " + fmtPct1(mom));
-      else if (mom <= -0.05) add("warn", "营业额环比下滑 " + fmtPct1(mom));
-      else if (mom >= 0.15) add("good", "营业额环比增长 " + fmtPct1(mom));
+      if (mom <= -0.15) add("bad", "营业额较上周同日大幅下滑 " + fmtPct1(mom));
+      else if (mom <= -0.05) add("warn", "营业额较上周同日下滑 " + fmtPct1(mom));
+      else if (mom >= 0.15) add("good", "营业额较上周同日增长 " + fmtPct1(mom));
     }
     var sp = s.latest_spend;
     if (sp !== null && sp !== undefined) {
@@ -5697,20 +5727,27 @@
   var GUIDE_SECTIONS = [
     { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
     { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线；点店名弹出门店综合数据报告；点「告警」列标记弹出该门店上周告警明细。' },
-    { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/近7天营业额与环比/近7天会员储值与环比/月营收与月储值完成率），其中近7天口径为最近7天合计并对比前7天；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细与该门店告警明细（级别/规则/业务日/消息）。数据来自 /api/store-report 聚合接口。' },
+    { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/近7天营业额与环比/近7天会员储值与环比/月营收与月储值完成率），其中日环比为本周同日对比上周同日（减7天，周三比上周三）并标注基准日期与金额；近7天口径为最近7天合计并对比前7天；月营收/月储值完成率标注超过或落后理论进度的百分点（营收按逐日计划、储值按当月天数线性）；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细与该门店告警明细（级别/规则/业务日/消息）。数据来自 /api/store-report 聚合接口。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
     { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。点击评分数字可查看该门店近15天三平台评分走势图；美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
     { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。点击月储值/月营收完成率弹出进度详情，展示目标、已完成、剩余、理论（应完成）进度与差额。' },
     { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头；点击客单价弹出独立弹窗，单条曲线展示近14天客单价走势。' },
     { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
     { h: '评分日报', p: '美团/点评与抖音两张评分日报卡片，展示各门店评分、新增中差评数、回复情况，按业务日动态更新。' },
-    { h: '告警与抓取状态', p: '严重告警/预警/抓取状态三类分区；抓取状态显示最近抓取时间与下次抓取倒计时。KPI「上周告警」按上一个完整自然周（周一至周日）统计，点击卡片弹窗查看当前筛选范围的上周告警明细（级别、规则中文名、门店、业务日、消息）；明细表「告警」列同样可点击，查看该门店上周告警内容。周环比规则：每周一算一次，对最近四个完整自然周按门店合计营业额做滚动环比；连续3周下跌、连续2周累计跌超阈值（默认20%）、最新周跌超阈值 → 预警。消息按日期从旧到新排列，每周金额后紧跟相对上周的跌幅（如「11-16~11-22 ¥4.8万 → 11-23~11-29 ¥3.5万（跌26.0%）」），不再使用「上上上周」等易混淆称呼；阈值见 config.ini。零营业额为每日检测。' },
+    { h: '告警与抓取状态', p: '严重告警/预警/抓取状态三类分区；抓取状态显示最近抓取时间与下次抓取倒计时。KPI「上周告警」按上一个完整自然周（周一至周日）统计，点击卡片弹窗查看当前筛选范围的上周告警明细（级别、规则中文名、门店、业务日、消息）；明细表「告警」列同样可点击，查看该门店上周告警内容。周环比规则：每周一算一次，对最近四个完整自然周按门店合计营业额做滚动环比；连续3周下跌、连续2周累计跌超阈值（默认20%）、最新周跌超阈值 → 预警；跌幅达到严重阈值（默认30%）则升级为「严重」。消息按日期从旧到新排列，每周金额后紧跟相对上周的跌幅（如「11-16~11-22 ¥4.8万 → 11-23~11-29 ¥3.5万（跌26.0%）」），不再使用「上上上周」等易混淆称呼；阈值见 config.ini。零营业额为每日检测。' },
     { h: '数据操作', p: '「立即抓取」手动触发最新数据抓取；「生成日报」先抓取再生成宋式门店实时榜单并自动发送微信群；抓取完成后页面自动刷新，无需手动操作。' },
     { h: '局域网访问', p: '工作台运行于 http://192.168.1.45:5000，同一局域网设备可访问；生成日报与微信发送始终在 BI 服务所在本机执行。' }
   ];
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.12.2', date: '2026-12-09', tag: 'fix', title: '告警严重分级：跌幅超30%', items: [
+      '周环比告警按跌幅分级：连续3周下跌取三周中最大单周跌幅、连续2周取两周累计跌幅、最新周取单周跌幅，达到 config.ini → [alert] wow_drop_critical（默认 30%）即升级为「严重」，否则为「预警」。历史告警已按新分级重建。'
+    ]},
+    { v: 'v2.12.1', date: '2026-12-09', tag: 'fix', title: '门店报告环比口径与进度差距', items: [
+      '门店综合数据报告「日环比」由「最新日 vs 前一日」改为「本周同日 vs 上周同日」（减 7 天，周三比上周三），与明细表环比列同口径，副标题展示上周同日日期与基准金额；问题诊断的营业额环比判断同步改口径。',
+      '月营收/月储值完成率卡片副标题新增与理论进度的差距：营收按逐日计划累计的应完成进度，储值按当月天数线性进度，分别显示「超过理论 X pp / 落后理论 X pp」。'
+    ]},
     { v: 'v2.12.0', date: '2026-12-09', tag: 'new', title: '告警文案与入口优化', items: [
       '告警消息改为按日期从旧到新排列，每周金额后紧跟相对上周的跌幅，去掉「上上周/上上上周/上上上上周」等绕口称呼；明细弹窗不再重复展示跌幅数值。',
       'KPI「近 7 天告警」改为「上周告警」，口径改为上一个完整自然周（按业务日过滤），卡片、弹窗与明细表告警标记保持同源。',
