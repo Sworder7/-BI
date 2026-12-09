@@ -648,6 +648,65 @@ class Database:
                   i.get('source', 'import')) for i in items])
         return len(items)
 
+    def channel_trend(self, store_id, platform, days=14, end=None):
+        """某门店近 N 天美团/抖音实收与环比走势（点击明细表环比数字时弹窗展示）。
+
+        口径与明细表环比列一致：实收来自 revenue_records.metrics_json 的支付渠道
+        分组，环比 =（当日实收 - 7 天前同星期实收）/ 7 天前实收；基准缺失或为 0
+        时不臆造 0%。横轴只保留窗口内有记录的日期，避免无数据日拉平曲线。
+        end 可指定截止业务日（前端传表格的昨日基准日），避免当天尚未抓取的
+        0 值记录混入曲线。返回 {'store_id', 'platform', 'channel_label', 'dates',
+        'series': {'revenue': [...], 'mom': [...]}, 'latest': {...}}
+        """
+        channel = {'meituan': '美团', 'mt': '美团',
+                   'douyin': '抖音', 'dy': '抖音'}.get(platform)
+        empty = {'store_id': str(store_id), 'platform': platform,
+                 'channel_label': channel or '', 'dates': [],
+                 'series': {'revenue': [], 'mom': []}, 'latest': {}}
+        if not channel:
+            return empty
+        end_date = date.today()
+        if end:
+            try:
+                end_date = date.fromisoformat(str(end)[:10])
+            except (TypeError, ValueError):
+                pass
+        # 多取 7 天作为环比基准（当日 vs 7 天前）
+        since = (end_date - timedelta(days=days + 6)).isoformat()
+        records = self.query_records(start=since, end=end_date.isoformat(),
+                                     store_id=store_id)
+        by_day = {}
+        for rec in records:
+            day = rec['biz_date']
+            by_day[day] = by_day.get(day, 0.0) + \
+                _channel_sums(_payments_of(rec)).get(channel, 0.0)
+        recent_start = (end_date - timedelta(days=days - 1)).isoformat()
+        dates = sorted(d for d in by_day if d >= recent_start)
+        if not dates:
+            return empty
+
+        def mom_of(day):
+            try:
+                base_day = (date.fromisoformat(day) - timedelta(days=7)).isoformat()
+            except (TypeError, ValueError):
+                return None
+            base = by_day.get(base_day)
+            cur = by_day.get(day)
+            if base is None or cur is None or base <= 0:
+                return None
+            return round((cur - base) / base, 4)
+
+        revenues = [round(by_day[d], 2) for d in dates]
+        moms = [mom_of(d) for d in dates]
+        latest_day = dates[-1]
+        return {
+            'store_id': str(store_id), 'platform': platform,
+            'channel_label': channel, 'dates': dates,
+            'series': {'revenue': revenues, 'mom': moms},
+            'latest': {'date': latest_day, 'revenue': revenues[-1],
+                       'mom': moms[-1]},
+        }
+
     def rating_trend(self, store_id, days=15):
         """某门店近 N 天三平台评分走势（点击明细表评分数字时弹窗展示）。
 
