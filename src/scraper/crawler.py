@@ -569,12 +569,24 @@ class PzcateringCrawler:
         finally:
             self._ar_release(token)
 
+    # 会员充值档位（报表「6.12.2」支付方式子块 TextBox25=单笔金额）
+    RECHARGE_TIERS = ('200', '300', '500', '598', 'other')
+
     @staticmethod
-    def _parse_recharge(xml_bytes: bytes) -> dict[str, dict[str, float]]:
-        '''解析会员充值汇总表 XML，返回 {门店名称: {count, amount, reward}}。
+    def _tier_of(amount: float) -> str:
+        '''单笔充值金额 → 档位；200/300/500/598 精确匹配，其余归「其他档」。'''
+        key = f'{amount:g}'
+        return key if key in PzcateringCrawler.RECHARGE_TIERS[:4] else 'other'
+
+    @classmethod
+    def _parse_recharge(cls, xml_bytes: bytes) -> dict[str, dict[str, float]]:
+        '''解析会员充值汇总表 XML，返回 {门店名称: {count, amount, reward, tiers}}。
 
         行结构：TextBox13=门店名称、TextBox3=充值笔数、TextBox11 连续三段
         「充值实收额 / 奖励金额 / 充值金额」，取最后一段为净充值金额。
+        档位来源：每门店在 Tablix1_支付方式1_Collection 子块中按支付方式列出
+        单笔充值（TextBox12=笔数、TextBox25=金额），按金额归入 200/300/500/598/其他档。
+        子块顺序与门店行顺序一一对应（最后一块为合计，忽略）。
         '''
         text = xml_bytes.decode('utf-8-sig', errors='replace')
         if '<Tablix1_RowGroup1_Collection>' not in text:
@@ -582,8 +594,27 @@ class PzcateringCrawler:
         segment = text.split('<Tablix1_RowGroup1_Collection>', 1)[1]
         segment = segment.split('</Tablix1_RowGroup1_Collection>', 1)[0]
         rows = re.split(r'<Tablix1_RowGroup1 TextBox15="\d+">', segment)[1:]
+
+        # 支付方式子块：每门店一块（末尾多一块为合计），块内每行 = 一笔充值
+        blocks = re.findall(
+            r'<Tablix1_支付方式1_Collection>(.*?)</Tablix1_支付方式1_Collection>',
+            text, re.S)
+        tier_blocks = []
+        for block in blocks:
+            pairs = re.findall(
+                r'TextBox12="([\d.]*)"[^>]*TextBox19="笔数"[^>]*/>'
+                r'.*?TextBox25="(-?[\d.]*)"[^>]*TextBox24="金额"', block, re.S)
+            counts = {}
+            for cnt, amt in pairs:
+                c, a = _to_int(cnt), _to_float(amt)
+                if c <= 0 or a <= 0:
+                    continue
+                tier = cls._tier_of(a)
+                counts[tier] = counts.get(tier, 0) + c
+            tier_blocks.append(counts)
+
         result = {}
-        for body in rows:
+        for idx, body in enumerate(rows):
             name = re.search(r'TextBox13 TextBox13="([^"]*)"', body)
             if not name:
                 continue
@@ -591,11 +622,99 @@ class PzcateringCrawler:
             amounts = re.findall(r'TextBox11 TextBox11="(-?[\d.]*)"', body)
             net = _to_float(amounts[-1]) if amounts else 0
             reward = _to_float(amounts[1]) if len(amounts) > 1 else 0
+            tiers = tier_blocks[idx] if idx < len(tier_blocks) else {}
             result[name.group(1)] = {
                 'count': float(_to_int(count.group(1) if count else 0)),
                 'amount': round(net, 2),
                 'reward': round(reward, 2),
+                'tiers': {k: tiers.get(k, 0) for k in cls.RECHARGE_TIERS},
             }
+        return result
+
+    def fetch_recharge_tiers_day(self, biz_date: str,
+                                 stores: Optional[list[StoreInfo]] = None
+                                 ) -> dict[str, dict[str, int]]:
+        '''抓取单日会员充值明细（报表 6.12.2 = 4320CityPayMent）。
+
+        返回 {门店名称: {'200':n, '300':n, '500':n, '598':n, 'other':n}}。
+        明细表每行一笔充值（TextBox39=充值金额、TextBox51=交易门店），
+        按金额精确归入档位；失败抛 CrawlerError，由上层保留旧值。
+        '''
+        self.ensure_session()
+        if stores is None:
+            stores = self.fetch_stores()
+        if not stores:
+            return {}
+        mdid = ','.join(s.store_id for s in stores)
+        params = [
+            {'Name': 'haszb', 'Value': 1},
+            {'Name': 'parameter',
+             'Value': f'mdid={mdid}&exchangetype={RECHARGE_TYPES}&exchangechannel={RECHARGE_CHANNELS}'},
+            {'Name': 'startDate', 'Value': biz_date},
+            {'Name': 'endDate', 'Value': biz_date},
+            {'Name': 'tjr', 'Value': ''},
+            {'Name': 'zffs', 'Value': ''},
+            {'Name': 'ctognid', 'Value': ''},
+            {'Name': 'ctbillid', 'Value': ''},
+            {'Name': 'language', 'Value': '1:zh_CN'},
+            {'Name': 'sourceType', 'Value': 0},
+            {'Name': 'omsUrl', 'Value': self.cfg.oms_url},
+            {'Name': 'czlyPar', 'Value': RECHARGE_CZLY},
+            {'Name': 'timestamp', 'Value': str(uuid.uuid4())},
+        ]
+        opened = self._ar_post('OpenReport', {
+            'version': 4, 'culture': 'en_US', 'reportPath': '4320CityPayMent',
+            'acceptedFormats': [8], 'lifeTime': 90})
+        token = opened.get('Token')
+        if not token:
+            raise CrawlerError('6.12.2 会员充值明细表 OpenReport 未返回 Token')
+        try:
+            self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
+            self._ar_post('RunReportEx', {'token': token,
+                                          'settings': '{"RenderMode":"Galley"}'},
+                          timeout=max(self.cfg.timeout, 180))
+            for i in range(120):
+                time.sleep(2.0)
+                status = self._ar_post('GetStatus', {'token': token})
+                load_state = status.get('LoadState')
+                if load_state == 2 and status.get('AvailablePages'):
+                    break
+                if load_state in (4, 5):
+                    raise CrawlerError(f'6.12.2 明细表渲染终止（LoadState={load_state}）')
+            else:
+                raise CrawlerError('6.12.2 明细表渲染超时')
+            link = self._ar_post('GetRenderedReportLink', {'token': token})
+            uri = (link.get('ReportLink') or {}).get('Uri')
+            if not uri:
+                raise CrawlerError('6.12.2 明细表未获取到渲染链接')
+            resp = self._ar_session().get(uri, timeout=max(self.cfg.timeout, 120))
+            resp.raise_for_status()
+            parsed = self._parse_recharge_tiers(resp.content)
+            if not parsed:
+                raise CrawlerError('6.12.2 明细表解析为空')
+            log.info('6.12.2 明细 %s：解析到 %d 家门店', biz_date, len(parsed))
+            return parsed
+        finally:
+            self._ar_release(token)
+
+    @staticmethod
+    def _parse_recharge_tiers(xml_bytes: bytes) -> dict[str, dict[str, int]]:
+        '''解析 6.12.2 充值明细 XML → {门店名: {档位: 笔数}}。'''
+        text = xml_bytes.decode('utf-8-sig', errors='replace')
+        details = re.findall(r'<Detail ([^>]+)/>', text)
+        result: dict[str, dict[str, int]] = {}
+        for row in details:
+            store = re.search(r'TextBox51="([^"]*)"', row)
+            amount = re.search(r'TextBox39="(-?[\d.]*)"', row)
+            if not store or not amount:
+                continue
+            amt = _to_float(amount.group(1))
+            if amt <= 0:
+                continue
+            tier = PzcateringCrawler._tier_of(amt)
+            by_tier = result.setdefault(store.group(1),
+                                        {k: 0 for k in PzcateringCrawler.RECHARGE_TIERS})
+            by_tier[tier] += 1
         return result
 
     def fetch_recent(self, days: Optional[int] = None, store_ids: Optional[list[str]] = None,
