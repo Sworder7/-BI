@@ -145,8 +145,15 @@ def detect_weekly_wow(db: Database, rules: AlertConfig, run_monday=None,
         if r1 is None or r2 is None:
             continue
 
-        def mk(rule, title, detail):
-            return {'level': 'warning', 'rule': rule, 'store_id': sid,
+        critical_drop = rules.wow_drop_critical
+
+        def mk(rule, title, detail, drop):
+            # 跌幅达到「严重」阈值（默认 30%）即升级为 critical，
+            # 该阈值由 config.ini → [alert] wow_drop_critical 配置。
+            # drop 为负数（如 -0.35），按绝对值比较。
+            level = ('critical' if drop is not None and abs(drop) >= critical_drop
+                     else 'warning')
+            return {'level': level, 'rule': rule, 'store_id': sid,
                     'store_name': name, 'biz_date': last_sunday,
                     'message': f'{name} {title}：{detail}',
                     'value': round(r1 * 100, 2)}
@@ -162,7 +169,9 @@ def detect_weekly_wow(db: Database, rules: AlertConfig, run_monday=None,
                       f' → {_wk(w3, s3)}（跌 {abs(r3)*100:.1f}%）'
                       f' → {_wk(w2, s2)}（跌 {abs(r2)*100:.1f}%）'
                       f' → {_wk(w1, s1)}（跌 {abs(r1)*100:.1f}%）')
-            alerts.append(mk('wow_3week_drop', '连续3周下跌', detail))
+            # 三周里任意一周跌幅达阈值即算严重，取跌幅最大的一周判定
+            alerts.append(mk('wow_3week_drop', '连续3周下跌', detail,
+                             min(r1, r2, r3)))
 
         # 规则2：连续 2 周下跌且两周累计跌幅超过阈值
         cum2 = _ratio(s1, s3)  # 上上周 → 上周 的累计跌幅
@@ -170,12 +179,12 @@ def detect_weekly_wow(db: Database, rules: AlertConfig, run_monday=None,
             detail = (f'{_wk(w3, s3)} → {_wk(w2, s2)} → {_wk(w1, s1)}，'
                       f'两周累计跌 {abs(cum2)*100:.1f}%')
             alerts.append(mk('wow_2week_drop20',
-                             f'连续2周累计跌超{threshold*100:.0f}%', detail))
+                             f'连续2周累计跌超{threshold*100:.0f}%', detail, cum2))
 
         # 规则3：最新一周跌幅超过阈值
         if r1 <= -threshold:
             detail = (f'{_wk(w2, s2)} → {_wk(w1, s1)}，'
                       f'一周跌 {abs(r1)*100:.1f}%')
             alerts.append(mk('wow_lastweek_drop20',
-                             f'上周跌超{threshold*100:.0f}%', detail))
+                             f'上周跌超{threshold*100:.0f}%', detail, r1))
     return alerts
