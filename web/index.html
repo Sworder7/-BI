@@ -316,6 +316,28 @@
   .ov-table tfoot td:first-child { text-align: left; }
   .ov-store-link { color: var(--cyan); cursor: pointer; }
   .ov-store-link:hover { text-shadow: 0 0 10px rgba(56,225,255,.6); }
+  /* 门店档案编辑：右对齐列里的输入框与按钮 */
+  .report-sec-toolbar { display: flex; justify-content: flex-end; min-height: 18px; margin: -4px 0 6px; }
+  .ov-msg { font-size: calc(11px * var(--fs-scale)); color: var(--cyan); }
+  .ov-msg.err { color: var(--down); }
+  .ov-table tbody td.ov-edit-cell { white-space: nowrap; }
+  .ov-table input.ov-in {
+    width: 78px; padding: 3px 6px; text-align: right; font: inherit; color: #eaf9ff;
+    background: rgba(8,20,36,.9); border: 1px solid rgba(86,190,255,.4); border-radius: 4px;
+  }
+  .ov-table input.ov-in:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 8px rgba(56,225,255,.3); }
+  .ov-table input.ov-in.ov-in-text { width: 92px; text-align: left; }
+  .ov-btn-edit, .ov-btn-save, .ov-btn-cancel {
+    font: inherit; font-size: calc(11px * var(--fs-scale)); padding: 3px 9px; border-radius: 4px;
+    cursor: pointer; border: 1px solid rgba(86,190,255,.4); background: rgba(56,225,255,.08); color: var(--cyan);
+    transition: background .2s ease, box-shadow .2s ease;
+  }
+  .ov-btn-edit:hover, .ov-btn-save:hover { background: rgba(56,225,255,.2); box-shadow: 0 0 10px rgba(56,225,255,.25); }
+  .ov-btn-save { margin-right: 5px; border-color: rgba(56,225,255,.6); }
+  .ov-btn-cancel { color: var(--text-2); border-color: rgba(150,170,190,.3); background: transparent; }
+  .ov-btn-cancel:hover { color: var(--text); background: rgba(150,170,190,.1); }
+  .ov-table tbody tr.ov-editing td { background: rgba(56,225,255,.05); }
+  .ov-profile-na { color: var(--text-3); }
   /* KPI 卡片右下角功能标志：极简线条图标 + 两字标签，淡色点缀不抢数值 */
   .kpi-mark {
     position: absolute; right: 13px; bottom: 10px; display: inline-flex; align-items: center; gap: 4px;
@@ -677,6 +699,10 @@
      数值上涨字体变绿、下降变红、持平保持默认色；仅作用于 .mid 两列，不影响评分列 */
   td.mid.mid-up { color: var(--down); font-weight: 600; }
   td.mid.mid-down { color: var(--up); font-weight: 600; }
+  /* 近7天中差评 KPI 对比箭头：增加绿↑、减少红↓（与中差评列同口径） */
+  .bad-up { color: var(--down); font-weight: 600; }
+  .bad-down { color: var(--up); font-weight: 600; }
+  .bad-flat { color: var(--text-3); }
   /* 客单价：数值按绝对阈值着色（<50 绿 / >50 红 / =50 默认白），与涨跌箭头颜色相互独立 */
   td.spend-cell .rt-num.spend-low { color: var(--down); font-weight: 600; }
   td.spend-cell .rt-num.spend-high { color: var(--up); font-weight: 600; }
@@ -1390,11 +1416,11 @@
       <div class="sub" id="kpi-total-sub">累计口径</div>
       <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l4-5 3 3 5-7"/></svg>营收</span>
     </div>
-    <div class="kpi kpi-clickable" data-ov="latest" title="点击查看昨日营业额整体数据">
-      <div class="label">昨日营业额</div>
+    <div class="kpi kpi-clickable" data-ov="latest" title="点击查看近7天中差评门店明细">
+      <div class="label">近7天中差评</div>
       <div class="value" id="kpi-latest">--</div>
       <div class="sub" id="kpi-latest-sub">全门店合计</div>
-      <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M12 13v4l3-2"/></svg>昨日</span>
+      <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 17H3z"/><path d="M12 9v5M12 17h.01"/></svg>差评</span>
     </div>
     <div class="kpi kpi-clickable" data-ov="traffic" title="点击查看窗口期客流与客单整体数据；客流按报表 6.6.2 折算，客单＝窗口期实收 ÷ 窗口期客流">
       <div class="label">窗口期客流 / 客单</div>
@@ -1700,13 +1726,14 @@
 <!-- KPI 卡片独立弹窗：每张卡片一个弹窗，均按窗口期当前筛选门店整体口径 -->
 <div class="overlay hidden" id="ov-stores-overlay">
   <div class="dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="ov-stores-title">
-    <div class="review-head"><div><h3 id="ov-stores-title">门店总数 · 窗口期门店清单</h3><div class="review-sub" id="ov-stores-sub"></div></div>
+    <div class="review-head"><div><h3 id="ov-stores-title">门店档案 · 在录门店清单</h3><div class="review-sub" id="ov-stores-sub"></div></div>
       <button class="review-close" id="ov-stores-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
       <div class="report-cards" id="ov-stores-cards"></div>
-      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">门店清单（点击店名查看单店报告）</div>
+      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">在录门店档案（当日营业额自动取数，其余字段可点「编辑」手动存档 · 点击店名查看单店报告）</div>
+        <div class="report-sec-toolbar" id="ov-stores-toolbar"><span class="ov-msg" id="ov-stores-msg"></span></div>
         <div class="ov-table-wrap"><table class="ov-table" id="ov-stores-table">
-          <thead><tr><th>门店</th><th>窗口期实收</th><th>较上周同日</th><th>昨日实收</th><th>客单价</th><th>会员储值</th><th>线上占比</th><th>告警</th></tr></thead>
+          <thead><tr><th>门店</th><th>当日营业额</th><th>店长</th><th>餐位数</th><th>面积(㎡)</th><th>人力</th><th>离职率</th><th>QSC分数</th><th>操作</th></tr></thead>
           <tbody id="ov-stores-body"></tbody><tfoot id="ov-stores-foot"></tfoot>
         </table></div>
       </div>
@@ -1730,15 +1757,16 @@
 
 <div class="overlay hidden" id="ov-latest-overlay">
   <div class="dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="ov-latest-title">
-    <div class="review-head"><div><h3 id="ov-latest-title">昨日营业额 · 整体数据</h3><div class="review-sub" id="ov-latest-sub"></div></div>
+    <div class="review-head"><div><h3 id="ov-latest-title">近7天中差评 · 整体数据</h3><div class="review-sub" id="ov-latest-sub"></div></div>
       <button class="review-close" id="ov-latest-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
       <div class="report-cards" id="ov-latest-cards"></div>
-      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">昨日门店明细（点击店名查看单店报告）</div>
+      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">门店中差评明细（近7天 vs 前7天 · 点击店名查看单店报告）</div>
         <div class="ov-table-wrap"><table class="ov-table" id="ov-latest-table">
-          <thead><tr><th>门店</th><th>昨日实收</th><th>上周同日</th><th>环比</th><th>客流</th><th>客单价</th><th>窗口期实收</th></tr></thead>
+          <thead><tr><th>门店</th><th>近7天</th><th>前7天</th><th>变化</th></tr></thead>
           <tbody id="ov-latest-body"></tbody><tfoot id="ov-latest-foot"></tfoot>
         </table></div>
+        <div class="ov-note">口径：review_details 中 1-3 星评价明细，按评价时间统计；近7天＝今日往前7天，前7天＝再往前7天。增加绿↑、减少红↓。</div>
       </div>
     </div>
   </div>
@@ -1989,7 +2017,12 @@
     bizTypeMap: {},
     bizMode: "all",
     storeList: [],
+    // 门店经营档案（人工维护）：store_id → {manager, seats, area, staff, turnover_rate, qsc}
+    profilesMap: {},
+    isAdmin: false,
     weather: {},
+    // 近7天/前7天中差评统计（KPI 卡片 + 弹窗）
+    reviewWeek: null,
     ratings: {},
     ratingsMeta: null,
     // 昨日口径：date=昨日、prevDate=上周同一天（昨日-7天）；rev/prev 为营业额映射，
@@ -2177,6 +2210,13 @@
     });
     out.mom = out.pairCount ? (out.pairSum - out.pairPrev) / out.pairPrev : null;
     return out;
+  }
+  // 上期营业额与环比文本（窗口向前平移一个窗口长度；单日今日上期=昨日）
+  function prevWindowText(k) {
+    var prev = k.prev_window_revenue;
+    if (prev === null || prev === undefined) return "上期 --";
+    var m = k.prev_window_mom;
+    return "上期 " + fmtTrendMoney(prev) + " · 环比 <span class=\"" + momCls(m) + "\">" + momText(m) + "</span>";
   }
   // 环比文本展示（与储值/营收完成率同款纯百分比，无芯片箭头）
   function momText(p) {
@@ -3494,7 +3534,9 @@
     state.yday.storeCount = yCount;
     animateValue(document.getElementById("kpi-stores"), k.store_count || 0, function (v) { return String(Math.round(v)); });
     animateValue(document.getElementById("kpi-total"), k.total_revenue || 0, function (v) { return fmtMoney(v); });
-    animateValue(document.getElementById("kpi-latest"), yCount ? ySum : 0, function (v) { return fmtMoney(v); });
+    // 近7天中差评条数：随门店筛选联动；下方副标题用箭头对比前7天（增加绿↑/减少红↓）
+    var rw = state.reviewWeek || {};
+    document.getElementById("kpi-latest").textContent = (rw.last7 === null || rw.last7 === undefined) ? "--" : String(rw.last7) + " 条";
     animateValue(document.getElementById("kpi-traffic"), k.total_guests || 0, function (v) { return fmtInt(Math.round(v)); });
     // 窗口期客单：总实收 ÷ 总客流，一位小数；阈值着色 <50 绿 / >50 红 / =50 白
     var kSpendEl = document.getElementById("kpi-spend");
@@ -3514,14 +3556,18 @@
     if (storeTag === "单门店") storeTag = "";
     document.getElementById("kpi-stores-sub").textContent = (storeTag ? storeTag + " · " : "") +
       "数据日期 " + (k.latest_date || "--") + " · 记录 " + fmtInt(k.record_count) + " 条";
-    document.getElementById("kpi-total-sub").innerHTML = windowLabel() + " 累计";
-    document.getElementById("kpi-latest-sub").innerHTML = yCount
-      ? (state.storeId === "all" ? "全部门店 " + yCount + " 家 · " : "") +
-        "统计日期 " + escapeHtml(state.yday.date) + "（" + weekdayOf(state.yday.date) + "） · 环比 " +
-        escapeHtml((state.yday.prevDate || "").slice(5)) + " " +
-        ratioChip(yMom, isLast7Window() ? "无窗口首日数据" : "无上周同日") +
-        (yPairCount < yCount ? '<span title="仅统计两日均有数据的门店">（可比 ' + yPairCount + "/" + yCount + " 家）</span>" : "")
-      : escapeHtml(state.yday.error || (state.yday.date ? "统计日期 " + state.yday.date + " 暂无营业额数据" : "昨日营业额统计中"));
+    document.getElementById("kpi-total-sub").innerHTML = windowLabel() + " · " + prevWindowText(k);
+    (function () {
+      var prev = rw.prev7, last = rw.last7;
+      var arrow = "";
+      if (last !== null && last !== undefined && prev !== null && prev !== undefined) {
+        if (last > prev) arrow = '<span class="bad-up">▲ 增加 ' + (last - prev) + '</span>';
+        else if (last < prev) arrow = '<span class="bad-down">▼ 减少 ' + (prev - last) + '</span>';
+        else arrow = '<span class="bad-flat">— 持平</span>';
+      }
+      document.getElementById("kpi-latest-sub").innerHTML =
+        "前7天 " + (prev === null || prev === undefined ? "--" : prev) + " 条 " + arrow;
+    })();
     document.getElementById("kpi-traffic-sub").innerHTML = windowLabel() + " 累计";
     var rcCount = k.total_recharge_count || 0;
     var rcStores = k.recharge_store_count || 0;
@@ -4290,7 +4336,9 @@
       // 昨日评分基准（评分日报归档），供明细表三平台评分涨跌配色
       softJson("geo/rating_daily.json"),
       // 抖音评分日报：chg.douyin 在抖音日报里单独计算，需在此合并
-      softJson("geo/douyin_rating_daily.json")
+      softJson("geo/douyin_rating_daily.json"),
+      // 近7天/前7天中差评条数（KPI 卡片 + 弹窗），按当前门店筛选
+      softJson("api/review-week?store_id=" + encodeURIComponent(state.storeId))
     ]).then(function (results) {
       // 竞态防护：期间用户又切换了门店/日期/窗口期，本轮数据已过期，静默丢弃
       if (seq !== state.loadSeq) return;
@@ -4304,6 +4352,7 @@
       state.intraday = results[8] || null;
       state.ticker = results[9] || null;
       state.weather = (results[10] && results[10].available && results[10].cities) || {};
+      state.reviewWeek = results[16] || null;
       state.ratings = (results[11] && results[11].stores) || {};
       state.ratingsMeta = results[11] || null;
       state.cityMap = {};
@@ -5725,6 +5774,62 @@
     }
     return rows;
   }
+  // 门店档案弹窗用「全部在录门店」做底表（含窗口内无数据的店），再合并窗口行数据
+  function ovStoreRows() {
+    var byId = {};
+    (state.tableView || []).forEach(function (s) { byId[String(s.store_id)] = s; });
+    var rows = (state.storeList || []).map(function (s) {
+      var t = byId[String(s.store_id)] || {};
+      return Object.assign({}, s, t);
+    });
+    var keyword = state.keyword.trim().toLowerCase();
+    if (keyword) {
+      rows = rows.filter(function (s) {
+        return (s.store_name + " " + (s.city || "")).toLowerCase().indexOf(keyword) >= 0;
+      });
+    }
+    var bizMode = state.bizMode || "all";
+    if (bizMode !== "all") {
+      rows = rows.filter(function (s) {
+        return (state.bizTypeMap[String(s.store_id)] || s.biz_type || "") === bizMode;
+      });
+    }
+    if (state.storeId && state.storeId !== "all") {
+      rows = rows.filter(function (s) { return String(s.store_id) === String(state.storeId); });
+    }
+    return rows;
+  }
+  function ovProfileOf(s) {
+    return state.profilesMap[String(s.store_id)] || {};
+  }
+  function ovProfileCell(s, field, suffix) {
+    var v = ovProfileOf(s)[field];
+    if (v === null || v === undefined || v === "") return '<span class="ov-profile-na">--</span>';
+    if (field === "manager") return escapeHtml(String(v));
+    var n = Number(v);
+    if (isNaN(n)) return escapeHtml(String(v));
+    return (Number.isInteger(n) ? n : n.toFixed(1)) + (suffix || "");
+  }
+  function ovSetMsg(text, err) {
+    var el = document.getElementById("ov-stores-msg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("err", !!err);
+    if (text && !err) {
+      setTimeout(function () { if (el.textContent === text) el.textContent = ""; }, 3000);
+    }
+  }
+  function ovLoadProfiles(cb) {
+    fetch("api/store-profiles", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (list) {
+        var m = {};
+        (list || []).forEach(function (p) { m[String(p.store_id)] = p; });
+        state.profilesMap = m;
+        if (cb) cb();
+      })
+      .catch(function () { if (cb) cb(); });
+  }
   function ovScope() {
     return state.storeId === "all" ? "全部门店" : (storeLabel() || "单门店");
   }
@@ -5780,7 +5885,7 @@
       ];
     } else if (key === "total") {
       cards = [
-        { lbl: "窗口期总营业额", val: fmtTrendMoney(revSum), sub: windowLabel() + " 累计" },
+        { lbl: "窗口期总营业额", val: fmtTrendMoney(revSum), sub: windowLabel() + " · " + prevWindowText(k) },
         { lbl: "窗口期日均营业额", val: fmtTrendMoney(avg), sub: "总营业额 ÷ " + dayCount + " 个数据日" },
         { lbl: "全门店合计", val: fmtTrendMoney(k.total_revenue || 0), sub: "看板 KPI 口径" },
         { lbl: "订单数", val: fmtInt(rows.reduce(function (a, s) { return a + (s.total_orders || 0); }, 0)), sub: "窗口期累计" },
@@ -5788,14 +5893,25 @@
         { lbl: "线上占比", val: pctOrDash(online.pct), sub: "美团+抖音 " + fmtTrendMoney(online.amount || 0) }
       ];
     } else if (key === "latest") {
+      var rw = state.reviewWeek || {};
+      var badArrow = function (last, prev) {
+        if (last === null || last === undefined || prev === null || prev === undefined) return "";
+        if (last > prev) return '<span class="bad-up"> ▲ 增加 ' + (last - prev) + '</span>';
+        if (last < prev) return '<span class="bad-down"> ▼ 减少 ' + (prev - last) + '</span>';
+        return '<span class="bad-flat"> — 持平</span>';
+      };
       cards = [
-        { lbl: "昨日营业额", val: ys.count ? fmtTrendMoney(ys.sum) : "--", sub: "统计日期 " + (state.yday.date || "--") +
-            "（" + weekdayOf(state.yday.date) + "）" + (state.storeId === "all" ? " · " + ys.count + " 家门店" : "") },
-        { lbl: "较上周同日", val: fmtPct1(ys.mom), cls: ys.mom === null ? "" : (ys.mom >= 0 ? "up" : "down"),
-          sub: "基准 " + (state.yday.prevDate || "--") + (ys.pairCount ? " · 可比 " + ys.pairCount + " 店" : " · 无可比数据") },
-        { lbl: "上周同日合计", val: pair.pairCount ? fmtTrendMoney(pair.pairPrev) : "--", sub: "仅统计两日均有数据的门店" },
-        { lbl: "窗口期总营业额", val: fmtTrendMoney(k.total_revenue || 0), sub: windowLabel() + " 累计" },
-        { lbl: "窗口期日均", val: fmtTrendMoney(avg), sub: "总营业额 ÷ " + dayCount + " 个数据日" },
+        { lbl: "近7天中差评", val: (rw.last7 === null || rw.last7 === undefined) ? "--" : String(rw.last7) + " 条",
+          sub: "1-3 星评价明细 · " + (rw.last7_start || "") + " 起" },
+        { lbl: "前7天中差评", val: (rw.prev7 === null || rw.prev7 === undefined) ? "--" : String(rw.prev7) + " 条",
+          sub: (rw.prev7_start || "") + " ~ " + (rw.prev7_end || "") },
+        { lbl: "变化", val: (rw.last7 === null || rw.last7 === undefined) ? "--" :
+            ((rw.last7 - (rw.prev7 || 0)) >= 0 ? "+" : "") + (rw.last7 - (rw.prev7 || 0)),
+          cls: (rw.mom === null || rw.mom === undefined) ? "" : (rw.mom > 0 ? "down" : (rw.mom < 0 ? "up" : "")),
+          sub: badArrow(rw.last7, rw.prev7) },
+        { lbl: "涉及门店", val: String((rw.by_store || []).filter(function (s) { return s.last7 > 0; }).length),
+          sub: "近7天有中差评的门店" },
+        { lbl: "环境", val: "全门店" , sub: state.storeId === "all" ? "当前筛选：全部门店" : "当前筛选：" + storeLabel() },
         { lbl: "覆盖门店", val: String(rows.length), sub: "当前筛选门店数" }
       ];
     } else if (key === "traffic") {
@@ -5848,8 +5964,8 @@
     return name.length > 12 ? name.slice(0, 12) + "…" : name;
   }
   var OV_SORT_KEYS = {
-    "ov-stores-table": ["store_name", "total_revenue", "mom", "latest_revenue", "latest_spend", "recharge", "online_pct", "alert_level"],
-    "ov-latest-table": ["store_name", "latest_revenue", "", "mom", "latest_guests", "latest_spend", "total_revenue"],
+    "ov-stores-table": ["store_name", "day_revenue", "manager", "seats", "area", "staff", "turnover_rate", "qsc", ""],
+    "ov-latest-table": ["store_name", "bad_last7", "bad_prev7", ""],
     "ov-traffic-table": ["store_name", "total_guests", "total_revenue", "latest_spend", "latest_guests", "latest_spend", "alert_level"],
     "ov-recharge-table": ["store_name", "recharge", "recharge_count", "latest_recharge", "total_revenue", "alert_level"]
   };
@@ -5879,8 +5995,9 @@
   };
   function ovSortRows(rows, key, dir) {
     return rows.slice().sort(function (a, b) {
-      var va = key === "mom" ? ydayMom(a) : a[key];
-      var vb = key === "mom" ? ydayMom(b) : b[key];
+      var dayVal = function (s) { return s.latest_revenue === null || s.latest_revenue === undefined ? null : Number(s.latest_revenue); };
+      var va = key === "mom" ? ydayMom(a) : (key === "day_revenue" ? dayVal(a) : a[key]);
+      var vb = key === "mom" ? ydayMom(b) : (key === "day_revenue" ? dayVal(b) : b[key]);
       var ea = va === null || va === undefined || isNaN(va);
       var eb = vb === null || vb === undefined || isNaN(vb);
       if (ea && eb) return 0;
@@ -5913,41 +6030,116 @@
     var k = Object.keys(cfg)[0];
     return k ? ovSortRows(rows, k, cfg[k]) : rows;
   }
+  var ovEditingSid = null;
+  function ovBeginEdit(sid) {
+    ovEditingSid = sid;
+    var link = document.querySelector('#ov-stores-body .ov-store-link[data-ov-store="' + sid + '"]');
+    if (!link) return;
+    var tr = link.closest("tr");
+    if (!tr) return;
+    var name = link.getAttribute("data-ov-name") || "";
+    var p = state.profilesMap[String(sid)] || {};
+    var inp = function (field, text) {
+      var v = p[field];
+      if (v === null || v === undefined) v = "";
+      return '<input class="ov-in' + (text ? " ov-in-text" : "") + '" data-f="' + field +
+        '" type="' + (text ? "text" : "number") + '"' + (text ? "" : ' step="any" min="0"') +
+        ' value="' + escapeHtml(String(v)) + '">';
+    };
+    tr.classList.add("ov-editing");
+    tr.innerHTML =
+      "<td>" + escapeHtml(name) + "</td><td>--</td>" +
+      "<td>" + inp("manager", true) + "</td>" +
+      "<td>" + inp("seats") + "</td>" +
+      "<td>" + inp("area") + "</td>" +
+      "<td>" + inp("staff") + "</td>" +
+      "<td>" + inp("turnover_rate") + "</td>" +
+      "<td>" + inp("qsc") + "</td>" +
+      '<td class="ov-edit-cell"><button class="ov-btn-save" data-act="save" data-sid="' + escapeHtml(String(sid)) +
+      '">保存</button><button class="ov-btn-cancel" data-act="cancel">取消</button></td>';
+    var first = tr.querySelector("input");
+    if (first) first.focus();
+  }
+  function ovSaveEdit(btn) {
+    var sid = btn.getAttribute("data-sid");
+    var tr = btn.closest("tr");
+    var payload = { store_id: sid };
+    tr.querySelectorAll("input[data-f]").forEach(function (inp) {
+      payload[inp.getAttribute("data-f")] = inp.value.trim();
+    });
+    ovSetMsg("存档中…");
+    fetch("api/store-profiles", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) throw new Error(d.error || "存档失败");
+        return d;
+      });
+    }).then(function () {
+      state.profilesMap[String(sid)] = Object.assign({ store_id: sid }, payload);
+      ovEditingSid = null;
+      ovRenderTable("stores");
+      ovSetMsg("已存档");
+    }).catch(function (e) {
+      ovSetMsg("存档失败：" + e.message, true);
+    });
+  }
   function ovRenderTable(key) {
-    var rows = ovApplySort(key, ovRows());
+    var base = key === "stores" ? ovStoreRows() : ovRows();
+    var rows = ovApplySort(key, base);
     if (key === "stores") {
+      var editBtn = function (s) {
+        return state.isAdmin
+          ? '<button class="ov-btn-edit" data-act="edit" data-sid="' + escapeHtml(String(s.store_id)) + '">编辑</button>'
+          : '<span class="ov-profile-na">—</span>';
+      };
+      var daySum = rows.reduce(function (a, s) {
+        var v = s.latest_revenue; return a + (v === null || v === undefined || isNaN(v) ? 0 : Number(v));
+      }, 0);
       ovTable("ov-stores-table", "ov-stores-body", "ov-stores-foot", rows, [
         { label: "门店", cell: ovStoreLink },
-        { label: "窗口期实收", cell: function (s) { return fmtMoney(s.total_revenue || 0); } },
-        { label: "较上周同日", cell: ovTimeCell },
-        { label: "昨日实收", cell: function (s) { var v = ydayRev(s); return v === null ? "--" : fmtMoney(v); } },
-        { label: "客单价", cell: function (s) { return s.latest_spend === null || s.latest_spend === undefined ? "--" : s.latest_spend.toFixed(1); } },
-        { label: "会员储值", cell: function (s) { return fmtMoney(s.recharge || 0); } },
-        { label: "线上占比", cell: function (s) { return pctOrDash(s.online_pct); } },
-        { label: "告警", cell: ovAlertCell }
+        { label: "当日营业额", cell: function (s) {
+          var v = s.latest_revenue;
+          return (v === null || v === undefined || isNaN(v)) ? '<span class="ov-profile-na">--</span>' : fmtMoney(v);
+        } },
+        { label: "店长", cell: function (s) { return ovProfileCell(s, "manager"); } },
+        { label: "餐位数", cell: function (s) { return ovProfileCell(s, "seats"); } },
+        { label: "面积(㎡)", cell: function (s) { return ovProfileCell(s, "area"); } },
+        { label: "人力", cell: function (s) { return ovProfileCell(s, "staff"); } },
+        { label: "离职率", cell: function (s) { return ovProfileCell(s, "turnover_rate", "%"); } },
+        { label: "QSC分数", cell: function (s) { return ovProfileCell(s, "qsc"); } },
+        { label: "操作", cell: editBtn }
       ], [
-        "合计 " + rows.length + " 店",
-        fmtMoney(rows.reduce(function (a, s) { return a + (s.total_revenue || 0); }, 0)),
-        "--", "--", "--",
-        fmtMoney(rows.reduce(function (a, s) { return a + (s.recharge || 0); }, 0)), "--", "--"
+        "合计 " + rows.length + " 店", fmtMoney(daySum),
+        "--", "--", "--", "--", "--", "--", "--"
       ]);
-      var storeCountEl = document.getElementById("ov-store-count");
-      if (storeCountEl) storeCountEl.textContent = "· " + rows.length + " 家";
     } else if (key === "latest") {
-      ovTable("ov-latest-table", "ov-latest-body", "ov-latest-foot", rows, [
+      var rw = state.reviewWeek || {};
+      var badMap = {};
+      ((rw.by_store || [])).forEach(function (b) { badMap[String(b.store_id)] = b; });
+      var badRows = rows.map(function (s) {
+        var b = badMap[String(s.store_id)] || { last7: 0, prev7: 0 };
+        return Object.assign({}, s, { bad_last7: b.last7, bad_prev7: b.prev7 });
+      });
+      var badCell = function (s) {
+        var d = s.bad_last7 - s.bad_prev7;
+        if (d > 0) return '<span class="bad-up">▲ ' + d + '</span>';
+        if (d < 0) return '<span class="bad-down">▼ ' + (-d) + '</span>';
+        return '<span class="bad-flat">—</span>';
+      };
+      ovTable("ov-latest-table", "ov-latest-body", "ov-latest-foot", badRows, [
         { label: "门店", cell: ovStoreLink },
-        { label: "昨日实收", cell: function (s) { var v = ydayRev(s); return v === null ? "--" : fmtMoney(v); } },
-        { label: "上周同日", cell: function (s) { var v = ydayPrevRev(s); return v === null ? "--" : fmtMoney(v); } },
-        { label: "环比", cell: ovTimeCell },
-        { label: "客流", cell: function (s) { return fmtInt(s.latest_guests || 0); } },
-        { label: "客单价", cell: function (s) { return s.latest_spend === null || s.latest_spend === undefined ? "--" : s.latest_spend.toFixed(1); } },
-        { label: "窗口期实收", cell: function (s) { return fmtMoney(s.total_revenue || 0); } }
+        { label: "近7天", cell: function (s) { return String(s.bad_last7); } },
+        { label: "前7天", cell: function (s) { return String(s.bad_prev7); } },
+        { label: "变化", cell: badCell }
       ], [
-        "合计 " + rows.length + " 店",
-        fmtMoney(rows.reduce(function (a, s) { return a + (ydayRev(s) || 0); }, 0)),
-        fmtMoney(rows.reduce(function (a, s) { return a + (ydayPrevRev(s) || 0); }, 0)),
-        "--", fmtInt(rows.reduce(function (a, s) { return a + (s.latest_guests || 0); }, 0)), "--",
-        fmtMoney(rows.reduce(function (a, s) { return a + (s.total_revenue || 0); }, 0))
+        "合计 " + badRows.length + " 店",
+        String(badRows.reduce(function (a, s) { return a + s.bad_last7; }, 0)),
+        String(badRows.reduce(function (a, s) { return a + s.bad_prev7; }, 0)),
+        badCell({ bad_last7: badRows.reduce(function (a, s) { return a + s.bad_last7; }, 0),
+                  bad_prev7: badRows.reduce(function (a, s) { return a + s.bad_prev7; }, 0) })
       ]);
     } else if (key === "traffic") {
       ovTable("ov-traffic-table", "ov-traffic-body", "ov-traffic-foot", rows, [
@@ -6024,9 +6216,20 @@
     if (OV_KEYS.indexOf(key) < 0) return;
     var el = document.getElementById("ov-" + key + "-overlay");
     if (!el) return;
-    var rows = ovRows();
+    var rows = key === "stores" ? ovStoreRows() : ovRows();
     ovCardsFor(key, rows);
-    if (key !== "total") ovRenderTable(key);
+    if (key === "stores") {
+      document.getElementById("ov-stores-sub").textContent =
+        ovSub("当日营业额取数据日期 · 档案字段手动存档");
+      ovRenderTable("stores");
+      ovLoadProfiles(function () { ovRenderTable("stores"); });
+    } else if (key === "latest") {
+      var rw0 = state.reviewWeek || {};
+      document.getElementById("ov-latest-sub").textContent =
+        ovScope() + " · 近7天 " + (rw0.last7 === undefined ? "--" : rw0.last7) + " 条 / 前7天 " +
+        (rw0.prev7 === undefined ? "--" : rw0.prev7) + " 条";
+      ovRenderTable("latest");
+    } else if (key !== "total") ovRenderTable(key);
     else ovRenderChart();
     el.classList.remove("hidden");
   }
@@ -6046,6 +6249,18 @@
       openStoreReportOverlay(link.getAttribute("data-ov-store"), link.getAttribute("data-ov-name"));
     });
   });
+  // 门店档案编辑：编辑 → 行内输入 → 保存存档 / 取消
+  var storesBodyEl = document.getElementById("ov-stores-body");
+  if (storesBodyEl) {
+    storesBodyEl.addEventListener("click", function (e) {
+      var btn = e.target.closest && e.target.closest("button[data-act]");
+      if (!btn) return;
+      var act = btn.getAttribute("data-act");
+      if (act === "edit") ovBeginEdit(btn.getAttribute("data-sid"));
+      else if (act === "save") ovSaveEdit(btn);
+      else if (act === "cancel") { ovEditingSid = null; ovRenderTable("stores"); }
+    });
+  }
   ovBindSort("ov-stores-table", ovSort.stores, function () { ovRenderTable("stores"); });
   ovBindSort("ov-latest-table", ovSort.latest, function () { ovRenderTable("latest"); });
   ovBindSort("ov-traffic-table", ovSort.traffic, function () { ovRenderTable("traffic"); });
@@ -6177,7 +6392,7 @@
 
   // 看板功能说明书（按模块）
   var GUIDE_SECTIONS = [
-    { h: '数据总览与趋势', p: '顶部 6 张 KPI 卡片（门店总数/窗口期总营业额/昨日营业额/客流客单/储值金额/上周告警）各有独立弹窗，右下角线条图标+两字标签提示功能，悬停微亮；点击后按当前门店筛选与日期窗口展示全门店整体数据：门店清单、每日营业额合计与店均趋势、昨日门店明细、门店客流与客单、门店储值明细、上周告警明细，弹窗内可点店名进入单店报告。页面营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
+    { h: '数据总览与趋势', p: '顶部 6 张 KPI 卡片（门店总数/窗口期总营业额/昨日营业额/客流客单/储值金额/上周告警）各有独立弹窗，右下角线条图标+两字标签提示功能，悬停微亮；点击后按当前门店筛选与日期窗口展示全门店整体数据：门店清单、每日营业额合计与店均趋势、昨日门店明细、门店客流与客单、门店储值明细、上周告警明细，弹窗内可点店名进入单店报告。「门店清单」展示全部在录门店的当日营业额与店长/餐位数/面积/人力/离职率/QSC 档案，管理员点「编辑」可填写并存档。「窗口期总营业额」卡片显示上期营业额与环比（上期＝窗口向前平移一个窗口长度；今日单日窗口的上期即昨日）。页面营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
     { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线；点店名弹出门店综合数据报告；点「告警」列标记弹出该门店上周告警明细。' },
     { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/近7天营业额与环比/近7天会员储值与环比/月营收与月储值完成率），其中日环比为本周同日对比上周同日（减7天，周三比上周三）并标注基准日期与金额；近7天口径为最近7天合计并对比前7天；月营收/月储值完成率标注超过或落后理论进度的百分点（营收按逐日计划、储值按当月天数线性）；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细与该门店告警明细（级别/规则/业务日/消息）。数据来自 /api/store-report 聚合接口。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
@@ -6193,6 +6408,13 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.15.0', date: '2026-12-09', tag: 'new', title: '昨日营业额卡片改为近7天中差评', items: [
+      '「昨日营业额」KPI 卡片改为「近7天中差评」条数，下方箭头对比前7天：增加绿↑、减少红↓、持平灰色；随门店筛选联动。点击弹窗展示各门店近7天/前7天中差评明细。'
+    ]},
+    { v: 'v2.14.0', date: '2026-12-09', tag: 'new', title: '门店档案与窗口期上期对比', items: [
+      '点击「门店总数」卡片展示全部在录门店清单：门店 / 当日营业额 / 店长 / 餐位数 / 面积 / 人力 / 离职率 / QSC分数；管理员可点「编辑」手动填写并存档（存档持久化到库）。',
+      '「窗口期总营业额」卡片与弹窗新增上期营业额与环比：上期＝当前窗口向前平移一个窗口长度，单日（今日）窗口的上期即昨日。'
+    ]},
     { v: 'v2.13.1', date: '2026-12-09', tag: 'fix', title: '移除右上角用户标识', items: [
       '去掉顶栏右上角「免登录设备 127.0.0.1 · 管理员」的用户标识徽标，界面更简洁；管理员权限判断保留，非管理员仍隐藏「立即抓取」「关闭服务」按钮。'
     ]},
@@ -6589,6 +6811,20 @@
       startHeartbeat();
     });
   }
+  // 权限标识：本脚本独立获取（applyUser 在另一个 script 作用域，访问不到 state）
+  fetch("api/auth/me", { credentials: "same-origin", cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d && d.user) {
+        var wasAdmin = state.isAdmin;
+        state.isAdmin = d.user.role === "admin";
+        if (!wasAdmin && state.isAdmin) {
+          var ov = document.getElementById("ov-stores-overlay");
+          if (ov && !ov.classList.contains("hidden")) ovRenderTable("stores");
+        }
+      }
+    })
+    .catch(function () { /* 取不到权限时编辑按钮默认隐藏，不影响看板 */ });
   window.__biBoot = bootApp;
 })();
 </script>
