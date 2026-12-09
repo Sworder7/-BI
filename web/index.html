@@ -271,6 +271,17 @@
   .report-card .val.down { color: var(--down); }
   .report-card .sub .up { color: var(--up); font-weight: 600; }
   .report-card .sub .down { color: var(--down); font-weight: 600; }
+  /* 会员储值弹窗：整体概览 + 档位笔数 */
+  .ov-rc-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .ov-rc-metric { padding: 11px 14px; border: 1px solid rgba(255,209,102,.2); border-radius: 8px; background: rgba(255,209,102,.05); }
+  .ov-rc-metric .lbl { color: var(--text-2); font-size: calc(11px * var(--fs-scale)); margin-bottom: 5px; }
+  .ov-rc-metric .val { font-size: calc(19px * var(--fs-scale)); font-weight: 600; color: #ffe9a8; line-height: 1.2; }
+  .ov-rc-metric .sub { color: var(--text-2); font-size: calc(10px * var(--fs-scale)); margin-top: 4px; }
+  .ov-rc-tierbar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; padding-top: 12px; border-top: 1px dashed rgba(86,190,255,.2); }
+  .ov-rc-tier { display: flex; align-items: baseline; gap: 7px; padding: 7px 12px; border-radius: 7px; background: rgba(86,190,255,.06); border: 1px solid rgba(86,190,255,.16); }
+  .ov-rc-tier .k { color: var(--text-2); font-size: calc(11px * var(--fs-scale)); }
+  .ov-rc-tier .v { color: #eaf6ff; font-size: calc(16px * var(--fs-scale)); font-weight: 600; }
+  .ov-rc-tier .p { color: var(--text-2); font-size: calc(10px * var(--fs-scale)); }
   .report-issues { display: flex; flex-wrap: wrap; gap: 8px; min-height: 30px; }
   .report-issue { padding: 6px 11px; border-radius: 14px; font-size: calc(12px * var(--fs-scale)); border: 1px solid transparent; }
   .report-issue.bad { color: var(--up); background: var(--up-soft); border-color: rgba(255,77,109,.35); }
@@ -1752,9 +1763,9 @@
     <div class="review-head"><div><h3 id="ov-total-title">窗口期总营业额 · 整体数据</h3><div class="review-sub" id="ov-total-sub"></div></div>
       <div class="ov-total-tools">
         <div class="seg" id="ov-total-days" role="group" aria-label="对比周期">
-          <button type="button" data-days="7" class="active">近7天</button>
-          <button type="button" data-days="30">近30天</button>
-          <button type="button" data-days="60">近60天</button>
+          <button type="button" data-days="7" class="active">近一周</button>
+          <button type="button" data-days="30">近4周</button>
+          <button type="button" data-days="60">近8周</button>
         </div>
         <button class="review-close" id="ov-total-close" type="button" aria-label="关闭">×</button>
       </div>
@@ -1805,6 +1816,9 @@
     <div class="review-head"><div><h3 id="ov-recharge-title">会员储值 · 整体数据</h3><div class="review-sub" id="ov-recharge-sub"></div></div>
       <button class="review-close" id="ov-recharge-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
+      <div class="report-section"><div class="report-sec-title">整体储值概览</div>
+        <div class="ov-rc-summary" id="ov-rc-summary"></div>
+      </div>
       <div class="report-section"><div class="report-sec-title">门店储值明细（点击店名查看单店报告）</div>
         <div class="ov-table-wrap"><table class="ov-table" id="ov-recharge-table">
           <thead><tr><th>门店</th><th>窗口期储值</th><th>充值笔数</th><th>最近日储值</th><th>窗口期实收</th><th>告警</th></tr></thead>
@@ -2036,6 +2050,8 @@
     // 近N天 vs 前N天营业额对比（窗口期总营业额弹窗）；weekDays 为当前选中周期
     weekCompare: null,
     weekDays: 7,
+    // 会员储值弹窗整体数据（窗口期/当日储值、档位笔数、当月完成率）
+    rechargeDetail: null,
     ratings: {},
     ratingsMeta: null,
     // 昨日口径：date=昨日、prevDate=上周同一天（昨日-7天）；rev/prev 为营业额映射，
@@ -4363,7 +4379,9 @@
       // 近7天/前7天中差评条数（KPI 卡片 + 弹窗），按当前门店筛选
       softJson("api/review-week?store_id=" + encodeURIComponent(state.storeId)),
       // 近N天 vs 前N天全门店营业额（窗口期总营业额弹窗两条线），按门店筛选与当前周期
-      softJson("api/week-compare?store_id=" + encodeURIComponent(state.storeId) + "&days=" + state.weekDays)
+      softJson("api/week-compare?store_id=" + encodeURIComponent(state.storeId) + "&days=" + state.weekDays),
+      // 会员储值弹窗整体数据（窗口期/当日金额与笔数、档位、当月完成率）
+      softJson("api/recharge-detail?" + winParams() + "&store_id=" + encodeURIComponent(state.storeId))
     ]).then(function (results) {
       // 竞态防护：期间用户又切换了门店/日期/窗口期，本轮数据已过期，静默丢弃
       if (seq !== state.loadSeq) return;
@@ -4379,6 +4397,7 @@
       state.weather = (results[10] && results[10].available && results[10].cities) || {};
       state.reviewWeek = results[16] || null;
       state.weekCompare = results[17] || null;
+      state.rechargeDetail = results[18] || null;
       state.ratings = (results[11] && results[11].stores) || {};
       state.ratingsMeta = results[11] || null;
       state.cityMap = {};
@@ -6087,10 +6106,51 @@
       ]);
     }
   }
+  // 对比周期显示名：7天=近一周、30天=近4周、60天=近8周（按星期逐日对齐）
+  function wcNames(nd) {
+    if (nd === 7) return { cur: "近一周", prev: "前一周" };
+    if (nd === 30) return { cur: "近4周", prev: "前4周" };
+    if (nd === 60) return { cur: "近8周", prev: "前8周" };
+    return { cur: "近" + nd + "天", prev: "前" + nd + "天" };
+  }
+  function ovRenderRechargeSummary() {
+    var d = state.rechargeDetail || {};
+    var el = document.getElementById("ov-rc-summary");
+    if (!el) return;
+    var pct = function (v) { return (v === null || v === undefined) ? "--" : (v * 100).toFixed(1) + "%"; };
+    var comp = d.month_completion;
+    var compCls = (comp === null || comp === undefined) ? "" : (comp >= 1 ? "up" : "down");
+    var metrics = [
+      { lbl: "窗口期储值金额", val: fmtTrendMoney(d.window_recharge || 0),
+        sub: windowLabel() + " 会员新增充值" },
+      { lbl: "窗口期储值笔数", val: fmtInt(d.window_count || 0), sub: "会员充值笔数" },
+      { lbl: "当日储值金额", val: fmtTrendMoney(d.latest_recharge || 0),
+        sub: "数据日期 " + (d.latest_date || "--") },
+      { lbl: "当日储值笔数", val: fmtInt(d.latest_count || 0), sub: "数据日期 " + (d.latest_date || "--") }
+    ];
+    var html = metrics.map(function (m) {
+      return '<div class="ov-rc-metric"><div class="lbl">' + m.lbl + '</div>' +
+        '<div class="val">' + m.val + '</div><div class="sub">' + m.sub + '</div></div>';
+    }).join("");
+    var tiers = d.tiers || {};
+    var order = [["200", "200元档"], ["300", "300元档"], ["500", "500元档"],
+                 ["598", "598元档"], ["other", "其他档"]];
+    var totalTier = order.reduce(function (a, o) { return a + (tiers[o[0]] || 0); }, 0);
+    html += '<div class="ov-rc-tierbar">' +
+      '<div class="ov-rc-tier"><span class="k">当月储值完成率</span><span class="v ' + compCls + '">' +
+      pct(comp) + '</span><span class="p">' + (d.month_recharge !== undefined ? fmtTrendMoney(d.month_recharge) + " / " + fmtTrendMoney(d.month_target) : "") + '</span></div>' +
+      order.map(function (o) {
+        var c = tiers[o[0]] || 0;
+        var share = totalTier ? Math.round(c / totalTier * 100) : 0;
+        return '<div class="ov-rc-tier"><span class="k">' + o[1] + '</span><span class="v">' +
+          fmtInt(c) + ' 笔</span><span class="p">' + share + '%</span></div>';
+      }).join("") + '</div>';
+    el.innerHTML = html;
+  }
   function ovUpdateTotalSub() {
     var wc = state.weekCompare || {};
     var nd = wc.days || state.weekDays || 7;
-    var curLbl = "近" + nd + "天", prevLbl = "前" + nd + "天";
+    var nm = wcNames(nd), curLbl = nm.cur, prevLbl = nm.prev;
     var el = document.getElementById("ov-total-sub");
     if (!el) return;
     el.textContent = ovScope() + " · " + curLbl + " " +
@@ -6105,7 +6165,7 @@
     var nd = wc.days || state.weekDays || 7;
     var labels = wc.labels || [];
     var cur = wc.current || [], prev = wc.previous || [];
-    var curLbl = "近" + nd + "天", prevLbl = "前" + nd + "天";
+    var nm = wcNames(nd), curLbl = nm.cur, prevLbl = nm.prev;
     var titleEl = document.getElementById("ov-total-sec-title");
     if (titleEl) titleEl.textContent = curLbl + "全门店营业额 vs " + prevLbl + "（按星期逐日对齐）";
     var el = document.getElementById("ov-total-note");
@@ -6172,6 +6232,10 @@
     } else if (key === "total") {
       ovUpdateTotalSub();
       ovRenderChart();
+    } else if (key === "recharge") {
+      ovRenderRechargeSummary();
+      document.getElementById("ov-recharge-sub").textContent = ovSub();
+      ovRenderTable("recharge");
     } else ovRenderTable(key);
     el.classList.remove("hidden");
   }
@@ -6204,7 +6268,7 @@
         b.classList.toggle("active", b === btn);
       });
       var note = document.getElementById("ov-total-note");
-      if (note) note.textContent = "正在加载近" + days + "天数据…";
+      if (note) note.textContent = "正在加载" + wcNames(days).cur + "数据…";
       softJson("api/week-compare?store_id=" + encodeURIComponent(state.storeId) + "&days=" + days)
         .then(function (d) {
           if (seq !== ovDaysSeq) return; // 竞态保护：仅最后一次点击生效
@@ -6374,6 +6438,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.17.1', date: '2026-12-09', tag: 'new', title: '储值弹窗整体数据与周期改按周显示', items: [
+      '「会员储值·整体数据」弹窗新增整体概览：窗口期储值金额/笔数、当日储值金额/笔数、200/300/500/598/其他档位笔数与占比、当月储值完成率；档位来自报表 6.12.2 会员充值明细逐笔解析。',
+      '「窗口期总营业额」弹窗周期文案改为按周显示：近一周 / 近4周 / 近8周（对应 7/30/60 天，仍按星期逐日对齐），标题、图例与口径说明同步。'
+    ]},
     { v: 'v2.17.0', date: '2026-12-09', tag: 'new', title: '营业额弹窗周期校正与近30/60天切换', items: [
       '「窗口期总营业额」弹窗周期校正：近N天不再包含今天，改为从昨天往前推N天（今天数据未抓完），上期按星期逐日对齐同步前移。',
       '弹窗头部新增「近7天 / 近30天 / 近60天」切换按钮，按门店筛选实时重取并绘制两条曲线，标题、悬停与口径说明随周期动态更新。'
