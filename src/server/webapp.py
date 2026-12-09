@@ -316,7 +316,7 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
             days = int(request.args.get('days', 7))
         except (TypeError, ValueError):
             days = 7
-        days = max(1, min(days, 60))
+        days = max(1, min(days, 56))
         return jsonify(db.week_compare(request.args.get('store_id', 'all'), days))
 
     @app.get('/api/table')

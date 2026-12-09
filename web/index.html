@@ -1772,14 +1772,14 @@
       <div class="ov-total-tools">
         <div class="seg" id="ov-total-days" role="group" aria-label="对比周期">
           <button type="button" data-days="7" class="active">近一周</button>
-          <button type="button" data-days="30">近4周</button>
-          <button type="button" data-days="60">近8周</button>
+          <button type="button" data-days="28">近4周</button>
+          <button type="button" data-days="56">近8周</button>
         </div>
         <button class="review-close" id="ov-total-close" type="button" aria-label="关闭">×</button>
       </div>
     </div>
     <div class="report-body">
-      <div class="report-section"><div class="report-sec-title" id="ov-total-sec-title">近7天全门店营业额 vs 前7天（按星期逐日对齐）</div>
+      <div class="report-section"><div class="report-sec-title" id="ov-total-sec-title">近一周全门店营业额 vs 前一周（按星期逐日对齐）</div>
         <div class="report-chart-wrap"><canvas id="chart-ov-total"></canvas></div>
         <div class="ov-note" id="ov-total-note"></div>
       </div>
@@ -6133,11 +6133,11 @@
       ]);
     }
   }
-  // 对比周期显示名：7天=近一周、30天=近4周、60天=近8周（按星期逐日对齐）
+  // 对比周期显示名：7/28/56 天 = 近一周/近4周/近8周（整周前移，严格星期对齐）
   function wcNames(nd) {
     if (nd === 7) return { cur: "近一周", prev: "前一周" };
-    if (nd === 30) return { cur: "近4周", prev: "前4周" };
-    if (nd === 60) return { cur: "近8周", prev: "前8周" };
+    if (nd === 28) return { cur: "近4周", prev: "前4周" };
+    if (nd === 56) return { cur: "近8周", prev: "前8周" };
     return { cur: "近" + nd + "天", prev: "前" + nd + "天" };
   }
   // 储值弹窗周期：1/7/30/90 天 → 当日 / 近一周 / 近一个月 / 近三个月
@@ -6258,6 +6258,10 @@
           "（同样星期逐日对齐，截至 " + (wc.anchor || "--") + "，不含今日）；" + curLbl + " " +
           fmtTrendMoney(wc.current_total || 0) + " / " + prevLbl + " " + fmtTrendMoney(wc.previous_total || 0) + momTxt + "。"
         : "暂无营业额趋势数据。";
+      if (wc.prev_missing_days) {
+        el.textContent += "注意：" + prevLbl + "有 " + wc.prev_missing_days +
+          " 天早于库内数据起始日（" + (wc.history_start || "--") + "），按 0 计，环比仅供参考。";
+      }
     }
     if (!labels.length) return;
     if (ovChart) { ovChart.destroy(); ovChart = null; }
@@ -6336,7 +6340,7 @@
       openStoreReportOverlay(link.getAttribute("data-ov-store"), link.getAttribute("data-ov-name"));
     });
   });
-  // 营业额弹窗：近7/30/60天周期切换（重取两天对比数据后重绘，不影响看板其他数据）
+  // 营业额弹窗：近一周/近4周/近8周（7/28/56 天）切换，重取对比数据后重绘
   var ovDaysEl = document.getElementById("ov-total-days");
   if (ovDaysEl) {
     ovDaysEl.addEventListener("click", function (e) {
@@ -6554,6 +6558,11 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.19.2', date: '2026-12-09', tag: 'fix', title: '营业额弹窗近4周/近8周改为严格星期对齐', items: [
+      '修正原「近4周/近8周」实际按 30/60 天前移的问题：上期会错位 2/4 天，导致周二对周日、周一对周五。',
+      '现改为整周口径：近4周＝28 天、近8周＝56 天，上期恰好前移 4/8 周，周二对周二、周一对周一；后端亦将任意 days 规整为 7 的整数倍，避免接口误传错位。',
+      '近8周对比时若上期部分日期早于库内数据起始日（按 0 计），口径说明会提示缺天数并标注环比仅供参考。'
+    ]},
     { v: 'v2.19.1', date: '2026-12-09', tag: 'fix', title: '门店档案弹窗表头排序可视化', items: [
       '「门店档案 · 在录门店清单」弹窗表头补充可点击提示：悬停高亮，排序后显示 ↑/↓ 箭头并高亮当前列，再次点击切换升序/降序。',
       '排序功能此前已可用，本次补齐视觉反馈，避免误以为表头不可排序。'

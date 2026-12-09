@@ -1607,16 +1607,22 @@ class Database:
         return {'labels': dates, 'total': total, 'average': average, 'stores': stores}
 
     def week_compare(self, store_id='all', days=7):
-        """近 N 天全门店每日营业额 vs 上一个 N 天（前 N 天同期），按星期逐日对齐。
+        """近 N 周全门店每日营业额 vs 前 N 周，严格按星期逐日对齐。
 
         锚点取「昨天」与「库内最新营业日」中较早者：今天数据未抓完，不计入；
         若库内最新日落后于昨天（如节假日未抓），以库内最新日为准避免末尾空档。
-        近 N 天 = [anchor-(N-1), anchor]，上期 = [anchor-(2N-1), anchor-N]。
-        两条线按下标对齐（同为周一则同为周一），日期缺失日补 0。
+        days 会规整为 7 的整数倍（1周=7天、4周=28天、8周=56天），保证上期
+        恰好前移整数周，周二对周二、周一才对周一；否则 30/60 天会错位 2/4 天。
+        当期 = [anchor-(N-1), anchor]，上期 = [anchor-(2N-1), anchor-N]，
+        两条线按下标对齐，日期缺失日补 0。返回值 days 为规整后的实际天数。
         """
+        weeks = max(1, int(round((days or 7) / 7)))
+        days = weeks * 7
         with self.connect() as conn:
-            row = conn.execute("SELECT MAX(biz_date) AS d FROM revenue_records").fetchone()
+            row = conn.execute("SELECT MAX(biz_date) AS d, MIN(biz_date) AS first "
+                               "FROM revenue_records").fetchone()
         latest = row['d'] if row and row['d'] else date.today().isoformat()
+        history_start = row['first'] if row else None
         yesterday = (date.today() - timedelta(days=1)).isoformat()
         anchor = min(yesterday, latest)
         a = date.fromisoformat(anchor)
@@ -1638,6 +1644,9 @@ class Database:
             'labels': [d[5:] for d in cur_dates],
             'current': current, 'previous': previous,
             'current_total': cur_total, 'previous_total': prev_total, 'mom': mom,
+            'history_start': history_start,
+            'prev_missing_days': sum(1 for d in prev_dates
+                                     if history_start and d < history_start),
         }
 
     def recharge_detail(self, start, end, store_id='all', days=None):
