@@ -558,6 +558,12 @@
   #kpi-spend.spend-high { color: var(--up); text-shadow: 0 0 18px rgba(255, 77, 109, .35); }
   #kpi-spend.spend-eq { color: #eaf9ff; }
   .kpi .sub { font-size: calc(12px * var(--fs-scale)); color: var(--text-2); margin-top: 5px; display: flex; align-items: center; gap: 6px; min-height: 20px; flex-wrap: wrap; }
+  /* 窗口期总营业额副标题：上期/环比整齐成组的小标签 */
+  .kpi .sub .pv-box { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 6px;
+    background: rgba(120, 160, 200, .08); border: 1px solid rgba(120, 160, 200, .15); white-space: nowrap; }
+  .kpi .sub .pv-k { color: var(--text-2); font-size: calc(10.5px * var(--fs-scale)); }
+  .kpi .sub .pv-n { color: #d9f0ff; font-family: var(--mono); font-weight: 600; font-size: calc(11.5px * var(--fs-scale)); font-variant-numeric: tabular-nums; }
+  .kpi .sub .pv-box .chip { padding: 0 5px; font-size: calc(11.5px * var(--fs-scale)); }
   .chip {
     display: inline-flex; align-items: center; gap: 3px;
     border-radius: 6px; padding: 1px 7px; font-size: calc(12px * var(--fs-scale)); font-weight: 600;
@@ -2209,9 +2215,11 @@
   // 上期营业额与环比文本（窗口向前平移一个窗口长度；单日今日上期=昨日）
   function prevWindowText(k) {
     var prev = k.prev_window_revenue;
-    if (prev === null || prev === undefined) return "上期 --";
     var m = k.prev_window_mom;
-    return "上期 " + fmtTrendMoney(prev) + " · 环比 <span class=\"" + momCls(m) + "\">" + momText(m) + "</span>";
+    var momChip = (m === null || m === undefined) ? "flat" : (m > 0 ? "up" : (m < 0 ? "down" : "flat"));
+    var prevVal = (prev === null || prev === undefined) ? "--" : fmtTrendMoney(prev);
+    return '<span class="pv-box"><span class="pv-k">上期</span><span class="pv-n">' + prevVal + '</span></span>' +
+           '<span class="pv-box"><span class="pv-k">环比</span><span class="chip ' + momChip + '">' + momText(m) + '</span></span>';
   }
   // 环比文本展示（与储值/营收完成率同款纯百分比，无芯片箭头）
   function momText(p) {
@@ -3551,7 +3559,7 @@
     if (storeTag === "单门店") storeTag = "";
     document.getElementById("kpi-stores-sub").textContent = (storeTag ? storeTag + " · " : "") +
       "数据日期 " + (k.latest_date || "--") + " · 记录 " + fmtInt(k.record_count) + " 条";
-    document.getElementById("kpi-total-sub").innerHTML = windowLabel() + " · " + prevWindowText(k);
+    document.getElementById("kpi-total-sub").innerHTML = prevWindowText(k);
     (function () {
       var prev = rw.prev7, last = rw.last7;
       var arrow = "";
@@ -6290,6 +6298,9 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.15.2', date: '2026-12-09', tag: 'fix', title: '总营业额副标题排版', items: [
+      '「窗口期总营业额」卡片副标题去掉「单日 日期」前缀；上期金额与环比改为两组对齐的小标签，环比涨红跌绿着色，排版更清晰。'
+    ]},
     { v: 'v2.15.1', date: '2026-12-09', tag: 'fix', title: '卡片位置调整与弹窗精简', items: [
       '「近7天中差评」与「储值金额」两张 KPI 卡片交换位置。',
       '6 张 KPI 卡片点开的弹窗移除顶部的小卡片概览区，仅保留核心图表与门店明细，界面更聚焦。'
