@@ -1416,11 +1416,11 @@
       <div class="sub" id="kpi-total-sub">累计口径</div>
       <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l4-5 3 3 5-7"/></svg>营收</span>
     </div>
-    <div class="kpi kpi-clickable" data-ov="latest" title="点击查看近7天中差评门店明细">
-      <div class="label">近7天中差评</div>
-      <div class="value" id="kpi-latest">--</div>
-      <div class="sub" id="kpi-latest-sub">全门店合计</div>
-      <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 17H3z"/><path d="M12 9v5M12 17h.01"/></svg>差评</span>
+    <div class="kpi kpi-clickable" id="kpi-recharge-card" data-ov="recharge" title="点击查看窗口期会员储值整体数据；窗口期内会员新增充值额，不等于以储值余额结算的会员预存实收">
+      <div class="label">储值金额</div>
+      <div class="value" id="kpi-recharge">--</div>
+      <div class="sub" id="kpi-recharge-sub">窗口期会员新增充值</div>
+      <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2M7 6V4h10v2"/></svg>储值</span>
     </div>
     <div class="kpi kpi-clickable" data-ov="traffic" title="点击查看窗口期客流与客单整体数据；客流按报表 6.6.2 折算，客单＝窗口期实收 ÷ 窗口期客流">
       <div class="label">窗口期客流 / 客单</div>
@@ -1432,11 +1432,11 @@
       <div class="sub" id="kpi-traffic-sub">累计口径</div>
       <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 8h5M18.5 5.5v5"/></svg>客流</span>
     </div>
-    <div class="kpi kpi-clickable" id="kpi-recharge-card" data-ov="recharge" title="点击查看窗口期会员储值整体数据；窗口期内会员新增充值额，不等于以储值余额结算的会员预存实收">
-      <div class="label">储值金额</div>
-      <div class="value" id="kpi-recharge">--</div>
-      <div class="sub" id="kpi-recharge-sub">窗口期会员新增充值</div>
-      <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2M7 6V4h10v2"/></svg>储值</span>
+    <div class="kpi kpi-clickable" data-ov="latest" title="点击查看近7天中差评门店明细">
+      <div class="label">近7天中差评</div>
+      <div class="value" id="kpi-latest">--</div>
+      <div class="sub" id="kpi-latest-sub">全门店合计</div>
+      <span class="kpi-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 17H3z"/><path d="M12 9v5M12 17h.01"/></svg>差评</span>
     </div>
     <div class="kpi kpi-clickable alert-card alert-card-clickable" id="kpi-alerts-card" data-ov="alerts" title="点击查看窗口期整体数据 · 上周告警">
       <div class="label">上周告警</div>
@@ -1729,8 +1729,7 @@
     <div class="review-head"><div><h3 id="ov-stores-title">门店档案 · 在录门店清单</h3><div class="review-sub" id="ov-stores-sub"></div></div>
       <button class="review-close" id="ov-stores-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
-      <div class="report-cards" id="ov-stores-cards"></div>
-      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">在录门店档案（当日营业额自动取数，其余字段可点「编辑」手动存档 · 点击店名查看单店报告）</div>
+      <div class="report-section"><div class="report-sec-title">在录门店档案（当日营业额自动取数，其余字段可点「编辑」手动存档 · 点击店名查看单店报告）</div>
         <div class="report-sec-toolbar" id="ov-stores-toolbar"><span class="ov-msg" id="ov-stores-msg"></span></div>
         <div class="ov-table-wrap"><table class="ov-table" id="ov-stores-table">
           <thead><tr><th>门店</th><th>当日营业额</th><th>店长</th><th>餐位数</th><th>面积(㎡)</th><th>人力</th><th>离职率</th><th>QSC分数</th><th>操作</th></tr></thead>
@@ -1746,8 +1745,7 @@
     <div class="review-head"><div><h3 id="ov-total-title">窗口期总营业额 · 整体数据</h3><div class="review-sub" id="ov-total-sub"></div></div>
       <button class="review-close" id="ov-total-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
-      <div class="report-cards" id="ov-total-cards"></div>
-      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">窗口期每日营业额（全门店合计 / 店均）</div>
+      <div class="report-section"><div class="report-sec-title">窗口期每日营业额（全门店合计 / 店均）</div>
         <div class="report-chart-wrap"><canvas id="chart-ov-total"></canvas></div>
         <div class="ov-note" id="ov-total-note"></div>
       </div>
@@ -1760,8 +1758,7 @@
     <div class="review-head"><div><h3 id="ov-latest-title">近7天中差评 · 整体数据</h3><div class="review-sub" id="ov-latest-sub"></div></div>
       <button class="review-close" id="ov-latest-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
-      <div class="report-cards" id="ov-latest-cards"></div>
-      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">门店中差评明细（近7天 vs 前7天 · 点击店名查看单店报告）</div>
+      <div class="report-section"><div class="report-sec-title">门店中差评明细（近7天 vs 前7天 · 点击店名查看单店报告）</div>
         <div class="ov-table-wrap"><table class="ov-table" id="ov-latest-table">
           <thead><tr><th>门店</th><th>近7天</th><th>前7天</th><th>变化</th></tr></thead>
           <tbody id="ov-latest-body"></tbody><tfoot id="ov-latest-foot"></tfoot>
@@ -1777,8 +1774,7 @@
     <div class="review-head"><div><h3 id="ov-traffic-title">窗口期客流 / 客单 · 整体数据</h3><div class="review-sub" id="ov-traffic-sub"></div></div>
       <button class="review-close" id="ov-traffic-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
-      <div class="report-cards" id="ov-traffic-cards"></div>
-      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">门店客流与客单（点击店名查看单店报告）</div>
+      <div class="report-section"><div class="report-sec-title">门店客流与客单（点击店名查看单店报告）</div>
         <div class="ov-table-wrap"><table class="ov-table" id="ov-traffic-table">
           <thead><tr><th>门店</th><th>窗口期客流</th><th>窗口期实收</th><th>客单价</th><th>最近日客流</th><th>最近日客单</th><th>告警</th></tr></thead>
           <tbody id="ov-traffic-body"></tbody><tfoot id="ov-traffic-foot"></tfoot>
@@ -1794,8 +1790,7 @@
     <div class="review-head"><div><h3 id="ov-recharge-title">会员储值 · 整体数据</h3><div class="review-sub" id="ov-recharge-sub"></div></div>
       <button class="review-close" id="ov-recharge-close" type="button" aria-label="关闭">×</button></div>
     <div class="report-body">
-      <div class="report-cards" id="ov-recharge-cards"></div>
-      <div class="report-section" style="margin-top:16px"><div class="report-sec-title">门店储值明细（点击店名查看单店报告）</div>
+      <div class="report-section"><div class="report-sec-title">门店储值明细（点击店名查看单店报告）</div>
         <div class="ov-table-wrap"><table class="ov-table" id="ov-recharge-table">
           <thead><tr><th>门店</th><th>窗口期储值</th><th>充值笔数</th><th>最近日储值</th><th>窗口期实收</th><th>告警</th></tr></thead>
           <tbody id="ov-recharge-body"></tbody><tfoot id="ov-recharge-foot"></tfoot>
@@ -5838,15 +5833,6 @@
     return ovScope() + " · " + windowLabel() + " · 数据日期 " + (k.latest_date || "--") +
       (extra ? " · " + extra : "");
   }
-  function ovCards(id, cards) {
-    var el = document.getElementById(id);
-    if (!el) return;
-    el.innerHTML = cards.map(function (c) {
-      return '<div class="report-card"><div class="lbl">' + c.lbl + '</div>' +
-        '<div class="val ' + (c.cls || "") + '">' + c.val + '</div>' +
-        '<div class="sub">' + (c.sub || "") + '</div></div>';
-    }).join("");
-  }
   function ovStoreLink(s) {
     return '<span class="ov-store-link" data-ov-store="' + escapeHtml(String(s.store_id)) +
       '" data-ov-name="' + escapeHtml(s.store_name || "") + '">' + escapeHtml(s.store_name || "") + '</span>';
@@ -5854,114 +5840,10 @@
   function ovAlertCell(s) {
     return alertChip(s.alert_level || "");
   }
-  function ovPairMom(rows) {
-    var st = chanPairStats(state.yday.rev, state.yday.prev, rows);
-    return st;
-  }
   function ovCardsFor(key, rows) {
-    var k = (state.overview && state.overview.kpi) || {};
-    var ch = state.channels || {};
-    var ys = ydayStats();
-    var dayCount = (state.series && state.series.labels) ? state.series.labels.length : 0;
-    var revSum = rows.reduce(function (a, s) { return a + (s.total_revenue || 0); }, 0);
-    var guestsSum = rows.reduce(function (a, s) { return a + (s.total_guests || 0); }, 0);
-    var rcSum = rows.reduce(function (a, s) { return a + (s.recharge || 0); }, 0);
-    var rcCount = rows.reduce(function (a, s) { return a + (s.recharge_count || 0); }, 0);
-    var rcStores = rows.filter(function (s) { return (s.recharge || 0) !== 0; }).length;
-    var online = ch.online || {};
-    var pair = ovPairMom(rows);
-    var avg = dayCount ? revSum / dayCount : 0;
-    var spend = guestsSum > 0 ? revSum / guestsSum : null;
-    var cards = [];
-    if (key === "stores") {
-      cards = [
-        { lbl: "门店总数", val: String(rows.length), sub: "当前筛选窗口内有营业额记录" },
-        { lbl: "窗口期总营业额", val: fmtTrendMoney(revSum), sub: windowLabel() + " 累计" },
-        { lbl: "数据天数", val: String(dayCount), sub: "有营业额数据的自然日" },
-        { lbl: "营业额记录", val: fmtInt(k.record_count || 0), sub: "窗口期内门店×日期记录数" },
-        { lbl: "会员储值", val: fmtTrendMoney(rcSum), sub: fmtInt(rcCount) + " 笔 · 涉及 " + rcStores + " 店" },
-        { lbl: "上周告警", val: String(k.alert_count || 0), sub: "严重 " + (k.critical_count || 0) +
-            " · 预警 " + (k.warning_count || 0) + " · 涉及 " + (k.alert_store_count || 0) + " 店" }
-      ];
-    } else if (key === "total") {
-      cards = [
-        { lbl: "窗口期总营业额", val: fmtTrendMoney(revSum), sub: windowLabel() + " · " + prevWindowText(k) },
-        { lbl: "窗口期日均营业额", val: fmtTrendMoney(avg), sub: "总营业额 ÷ " + dayCount + " 个数据日" },
-        { lbl: "全门店合计", val: fmtTrendMoney(k.total_revenue || 0), sub: "看板 KPI 口径" },
-        { lbl: "订单数", val: fmtInt(rows.reduce(function (a, s) { return a + (s.total_orders || 0); }, 0)), sub: "窗口期累计" },
-        { lbl: "平均单笔", val: k.avg_ticket ? k.avg_ticket.toFixed(1) : "--", sub: "总营业额 ÷ 订单数（元/单）" },
-        { lbl: "线上占比", val: pctOrDash(online.pct), sub: "美团+抖音 " + fmtTrendMoney(online.amount || 0) }
-      ];
-    } else if (key === "latest") {
-      var rw = state.reviewWeek || {};
-      var badArrow = function (last, prev) {
-        if (last === null || last === undefined || prev === null || prev === undefined) return "";
-        if (last > prev) return '<span class="bad-up"> ▲ 增加 ' + (last - prev) + '</span>';
-        if (last < prev) return '<span class="bad-down"> ▼ 减少 ' + (prev - last) + '</span>';
-        return '<span class="bad-flat"> — 持平</span>';
-      };
-      cards = [
-        { lbl: "近7天中差评", val: (rw.last7 === null || rw.last7 === undefined) ? "--" : String(rw.last7) + " 条",
-          sub: "1-3 星评价明细 · " + (rw.last7_start || "") + " 起" },
-        { lbl: "前7天中差评", val: (rw.prev7 === null || rw.prev7 === undefined) ? "--" : String(rw.prev7) + " 条",
-          sub: (rw.prev7_start || "") + " ~ " + (rw.prev7_end || "") },
-        { lbl: "变化", val: (rw.last7 === null || rw.last7 === undefined) ? "--" :
-            ((rw.last7 - (rw.prev7 || 0)) >= 0 ? "+" : "") + (rw.last7 - (rw.prev7 || 0)),
-          cls: (rw.mom === null || rw.mom === undefined) ? "" : (rw.mom > 0 ? "down" : (rw.mom < 0 ? "up" : "")),
-          sub: badArrow(rw.last7, rw.prev7) },
-        { lbl: "涉及门店", val: String((rw.by_store || []).filter(function (s) { return s.last7 > 0; }).length),
-          sub: "近7天有中差评的门店" },
-        { lbl: "环境", val: "全门店" , sub: state.storeId === "all" ? "当前筛选：全部门店" : "当前筛选：" + storeLabel() },
-        { lbl: "覆盖门店", val: String(rows.length), sub: "当前筛选门店数" }
-      ];
-    } else if (key === "traffic") {
-      cards = [
-        { lbl: "窗口期客流", val: fmtInt(k.total_guests || 0), sub: "报表 6.6.2 折算" },
-        { lbl: "窗口期客单价", val: (k.total_guests > 0) ? ((k.total_revenue || 0) / k.total_guests).toFixed(1) : "--",
-          cls: !k.total_guests ? "" : ((k.total_revenue / k.total_guests) < 50 ? "down" : "up"), sub: "实收 ÷ 客流（元/人）" },
-        { lbl: "窗口期总营业额", val: fmtTrendMoney(k.total_revenue || 0), sub: windowLabel() + " 累计" },
-        { lbl: "窗口期订单数", val: fmtInt(k.total_orders || 0), sub: "累计" },
-        { lbl: "门店客单最高", val: ovTopStore(rows, "latest_spend", "元"), sub: ovTopSub(rows, "latest_spend") },
-        { lbl: "门店客单最低", val: ovBottomStore(rows, "latest_spend", "元"), sub: ovBottomSub(rows, "latest_spend") }
-      ];
-    } else if (key === "recharge") {
-      cards = [
-        { lbl: "窗口期会员储值", val: fmtTrendMoney(k.total_recharge || 0), sub: windowLabel() + " 新增充值" },
-        { lbl: "充值笔数", val: fmtInt(k.total_recharge_count || 0), sub: "窗口期累计" },
-        { lbl: "涉及门店", val: String(k.recharge_store_count || 0), sub: "窗口期内有充值记录的门店" },
-        { lbl: "最近日储值", val: fmtTrendMoney(k.latest_recharge || 0), sub: "数据日期 " + (k.latest_date || "--") },
-        { lbl: "会员预存实收", val: fmtTrendMoney(ch.member && ch.member.amount || 0), sub: "以储值余额结算，非新增充值" },
-        { lbl: "储值最高门店", val: ovTopStore(rows, "recharge", ""), sub: ovTopSub(rows, "recharge") }
-      ];
-    }
-    ovCards("ov-" + key + "-cards", cards);
-    document.getElementById("ov-" + key + "-sub").textContent = ovSub();
-  }
-  function ovTopStore(rows, field, unit) {
-    var valid = rows.filter(function (s) { return s[field] !== null && s[field] !== undefined; })
-                    .sort(function (a, b) { return b[field] - a[field]; });
-    if (!valid.length) return "--";
-    var v = valid[0][field];
-    return (unit ? Number(v).toFixed(1) + unit : fmtTrendMoney(v)) + " · " + shortName(valid[0].store_name);
-  }
-  function ovBottomStore(rows, field, unit) {
-    var valid = rows.filter(function (s) { return s[field] !== null && s[field] !== undefined && s[field] > 0; })
-                    .sort(function (a, b) { return a[field] - b[field]; });
-    if (!valid.length) return "--";
-    var v = valid[0][field];
-    return (unit ? Number(v).toFixed(1) + unit : fmtTrendMoney(v)) + " · " + shortName(valid[0].store_name);
-  }
-  function ovTopSub(rows, field) {
-    var valid = rows.filter(function (s) { return s[field] !== null && s[field] !== undefined; });
-    return valid.length ? "共 " + valid.length + " 家有数据门店" : "暂无数据";
-  }
-  function ovBottomSub(rows, field) {
-    var valid = rows.filter(function (s) { return s[field] > 0; });
-    return valid.length ? "共 " + valid.length + " 家客单>0 门店" : "暂无数据";
-  }
-  function shortName(name) {
-    name = String(name || "");
-    return name.length > 12 ? name.slice(0, 12) + "…" : name;
+    // 弹窗顶部不再展示小卡片（信息冗余），仅保留整体口径副标题
+    var sub = document.getElementById("ov-" + key + "-sub");
+    if (sub) sub.textContent = ovSub();
   }
   var OV_SORT_KEYS = {
     "ov-stores-table": ["store_name", "day_revenue", "manager", "seats", "area", "staff", "turnover_rate", "qsc", ""],
@@ -6408,6 +6290,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.15.1', date: '2026-12-09', tag: 'fix', title: '卡片位置调整与弹窗精简', items: [
+      '「近7天中差评」与「储值金额」两张 KPI 卡片交换位置。',
+      '6 张 KPI 卡片点开的弹窗移除顶部的小卡片概览区，仅保留核心图表与门店明细，界面更聚焦。'
+    ]},
     { v: 'v2.15.0', date: '2026-12-09', tag: 'new', title: '昨日营业额卡片改为近7天中差评', items: [
       '「昨日营业额」KPI 卡片改为「近7天中差评」条数，下方箭头对比前7天：增加绿↑、减少红↓、持平灰色；随门店筛选联动。点击弹窗展示各门店近7天/前7天中差评明细。'
     ]},
