@@ -68,6 +68,8 @@ def main() -> None:
     parser.add_argument('--recharge', type=int, metavar='DAYS', help='只补抓最近 N 天会员充值后退出')
     parser.add_argument('--ratings-import', dest='ratings_import', metavar='FILE', help='从 xlsx/csv 导入评分后退出')
     parser.add_argument('--no-web', action='store_true', help='不启动网页服务，仅运行定时抓取')
+    parser.add_argument('--no-initial-fetch', action='store_true',
+                        help='启动时不执行首轮抓取（仅加载配置与限速保护，不访问餐行健服务器）')
     parser.add_argument('--host', help='网页监听地址（默认读 config.ini）')
     parser.add_argument('--port', type=int, help='网页端口（默认读 config.ini）')
     parser.add_argument('--config', default=str(BASE / 'config.ini'), help='配置文件路径')
@@ -179,8 +181,11 @@ def main() -> None:
         sys.exit(0 if first_ok else 1)
 
     # 首轮抓取放后台线程：网页服务立即就绪，避免启动后几分钟内页面无法访问
-    threading.Thread(target=_first_fetch, daemon=True,
-                     name='first-fetch').start()
+    # run_on_start / --no-initial-fetch 可关闭首轮抓取（如服务器故障后仅加载
+    # 限速保护而不立刻加压；定时任务仍会按间隔在保护下正常执行）。
+    if cfg.schedule.run_on_start and not args.no_initial_fetch:
+        threading.Thread(target=_first_fetch, daemon=True,
+                         name='first-fetch').start()
 
     scheduler.start()
     daily_ratings.start()

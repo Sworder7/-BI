@@ -42,6 +42,10 @@ class SiteConfig:
     mode: str = 'mock'
     timeout: int = 20
     retry: int = 3
+    # 请求限速与熔断（保护餐行健服务器）：最小请求间隔秒、连续失败阈值、冷却秒
+    request_interval: float = 0.15
+    circuit_failure_threshold: int = 15
+    circuit_cooldown: float = 60.0
     user_agent: str = DEFAULT_UA
     report_name: str = '421BusinessDailyNew'
     brand_id: str = '1'
@@ -65,6 +69,10 @@ class ScheduleConfig:
     fetch_days: int = 2
     workers: int = 6
     backfill_days: int = 30
+    # 回填分批保护：每批天数、批间休息秒、每批抓取线程数上限
+    backfill_batch_days: int = 7
+    backfill_batch_pause: float = 10.0
+    backfill_workers: int = 3
 
 
 @dataclass
@@ -222,6 +230,9 @@ def load_config(path: str | Path) -> AppConfig:
         'mode': parser.get('site', 'mode', fallback='mock'),
         'timeout': _int(parser, 'site', 'timeout', 20),
         'retry': _int(parser, 'site', 'retry', 3),
+        'request_interval': _float(parser, 'site', 'request_interval', 0.15),
+        'circuit_failure_threshold': _int(parser, 'site', 'circuit_failure_threshold', 15),
+        'circuit_cooldown': _float(parser, 'site', 'circuit_cooldown', 60.0),
         'user_agent': parser.get('site', 'user_agent', fallback=DEFAULT_UA),
         'report_name': parser.get('site', 'report_name',
                                   fallback='421BusinessDailyNew'),
@@ -247,6 +258,9 @@ def load_config(path: str | Path) -> AppConfig:
         fetch_days=_int(parser, 'schedule', 'fetch_days', 2),
         workers=_int(parser, 'schedule', 'workers', 6),
         backfill_days=_int(parser, 'schedule', 'backfill_days', 30),
+        backfill_batch_days=max(1, _int(parser, 'schedule', 'backfill_batch_days', 7)),
+        backfill_batch_pause=max(0.0, _float(parser, 'schedule', 'backfill_batch_pause', 10.0)),
+        backfill_workers=max(1, _int(parser, 'schedule', 'backfill_workers', 3)),
     )
     alert = AlertConfig(
         webhook_url=parser.get('alert', 'webhook_url', fallback=''),

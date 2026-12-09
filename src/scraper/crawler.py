@@ -34,6 +34,7 @@ import requests
 from closed_stores import CLOSED_STORE_NAMES
 from scraper.config_loader import SiteConfig
 from scraper.logging_setup import get_logger
+from scraper.ratelimit import ThrottledAdapter, configure as configure_rate_limit
 
 log = get_logger('crawler')
 MOCK_DAYS = 30
@@ -191,8 +192,14 @@ class PzcateringCrawler:
     def __init__(self, cfg: SiteConfig, workers: int = 6):
         self.cfg = cfg
         self.workers = max(1, min(int(workers), 12))
+        # 配置全局请求限速闸门（进程级共享，所有会话统一节流与熔断）
+        configure_rate_limit(min_interval=cfg.request_interval,
+                             failure_threshold=cfg.circuit_failure_threshold,
+                             cooldown=cfg.circuit_cooldown)
         self._main = requests.Session()
         self._main.headers.update({'User-Agent': cfg.user_agent})
+        self._main.mount('http://', ThrottledAdapter())
+        self._main.mount('https://', ThrottledAdapter())
         self._local = threading.local()
         self._stores = None
         self._login_lock = threading.Lock()
@@ -244,6 +251,8 @@ class PzcateringCrawler:
         if sess is None:
             sess = requests.Session()
             sess.headers.update({'User-Agent': self.cfg.user_agent})
+            sess.mount('http://', ThrottledAdapter())
+            sess.mount('https://', ThrottledAdapter())
             self._local.session = sess
         return sess
 
@@ -720,10 +729,18 @@ class PzcateringCrawler:
     def fetch_recent(self, days: Optional[int] = None, store_ids: Optional[list[str]] = None,
                      workers: Optional[int] = None,
                      on_progress: Optional[Callable[[int, int], None]] = None,
-                     on_stage: Optional[Callable[[str, int], None]] = None
+                     on_stage: Optional[Callable[[str, int], None]] = None,
+                     batch_days: int = 0, batch_pause: float = 0.0
                      ) -> tuple[list[RevenueRow], list[str]]:
         '''并行抓取全部门店最近 N 天数据（含会员充值回填）；
-        返回 (记录列表, 失败详情列表)。'''
+        返回 (记录列表, 失败详情列表)。
+
+        分批保护：batch_days>0 时把日期切成每批 batch_days 天逐批改抓，
+        每批之间休息 batch_pause 秒。这样同一时刻最多只有「批内天数」个
+        充值渲染线程与 pool_workers 个营业额任务在跑，避免一次性把 N 天
+        × 门店数的海量请求压到餐行健服务器（此前 113 天回填曾一次发
+        6600+ 任务导致对方服务器崩溃）。batch_days=0 时保持旧行为（单批）。
+        '''
         self.ensure_session()
         stores = self.fetch_stores()
         if store_ids:
@@ -732,17 +749,18 @@ class PzcateringCrawler:
         days = days or 1
         today = date.today()
         dates = [(today - timedelta(days=i)).isoformat() for i in range(days)]
-        tasks = [(store, d) for d in dates for store in stores]
         rows: list[RevenueRow] = []
         failures: list[str] = []
         done = 0
+        total_tasks = len(dates) * len(stores)
         lock = threading.Lock()
         pool_workers = max(1, min(workers or self.workers, 12))
-        started = time.time()
 
-        # 充值与营业额并行开抓（与老服务一致）：充值大表渲染与营业额
-        # 批量抓取重叠执行，总时长取两者最大而非串行相加
-        recharge_jobs = self._start_recharge_jobs(dates, stores)
+        # 切批：batch_days<=0 表示不分批（单批=全部日期，兼容日常抓取）
+        batch_size = len(dates) if batch_days <= 0 else max(1, int(batch_days))
+        batches = [dates[i:i + batch_size] for i in range(0, len(dates), batch_size)]
+        log.info('抓取分 %d 批进行（每批至多 %d 天，批间休息 %.1f 秒，并发 %d 线程）',
+                 len(batches), batch_size, batch_pause, pool_workers)
 
         def _work(store: StoreInfo, biz_date: str) -> tuple[Optional[RevenueRow], str]:
             for attempt in (1, 2):
@@ -754,22 +772,36 @@ class PzcateringCrawler:
                     time.sleep(1.5)
             return None, ''
 
-        with ThreadPoolExecutor(max_workers=pool_workers,
-                                thread_name_prefix='pos-fetch') as pool:
-            futures = [pool.submit(_work, s, d) for s, d in tasks]
-            for fut in as_completed(futures):
-                row, err = fut.result()
-                with lock:
-                    done += 1
-                    if row is not None:
-                        rows.append(row)
-                    if err:
-                        failures.append(err)
-                    if on_progress:
-                        on_progress(done, len(tasks))
+        for bi, batch_dates in enumerate(batches):
+            if bi > 0 and batch_pause > 0:
+                log.info('第 %d/%d 批完成，休息 %.1f 秒后继续（保护服务器）',
+                         bi, len(batches), batch_pause)
+                time.sleep(batch_pause)
+            batch_started = time.time()
+            batch_tasks = [(store, d) for d in batch_dates for store in stores]
+
+            # 仅本批日期启动充值渲染线程，避免 113 天一次性铺开 113 个渲染线程
+            recharge_jobs = self._start_recharge_jobs(batch_dates, stores)
+            with ThreadPoolExecutor(max_workers=pool_workers,
+                                    thread_name_prefix='pos-fetch') as pool:
+                futures = [pool.submit(_work, s, d) for s, d in batch_tasks]
+                for fut in as_completed(futures):
+                    row, err = fut.result()
+                    with lock:
+                        done += 1
+                        if row is not None:
+                            rows.append(row)
+                        if err:
+                            failures.append(err)
+                        if on_progress:
+                            on_progress(done, total_tasks)
+
+            self._collect_recharge(rows, batch_dates, failures,
+                                   recharge_jobs, batch_started, on_stage=on_stage)
+            log.info('第 %d/%d 批完成：%d 天 × %d 门店，累计成功 %d 条',
+                     bi + 1, len(batches), len(batch_dates), len(stores), len(rows))
+
         rows.sort(key=lambda r: (r.biz_date, r.store_id))
-        self._collect_recharge(rows, dates, failures,
-                               recharge_jobs, started, on_stage=on_stage)
         log.info('批量抓取完成：成功 %d 条，失败 %d 条（%d 门店 × %d 天）',
                  len(rows), len(failures), len(stores), len(dates))
         return rows, failures

@@ -9,6 +9,7 @@
 '''
 from __future__ import annotations
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
@@ -92,6 +93,7 @@ def _refresh_traffic(cfg: AppConfig, db: Database, dates: list,
         except Exception as exc:
             result['failures'].append(f'{day}: {exc}')
             log.warning('客流抓取失败 %s：%s', day, exc)
+        _batch_pause(idx, cfg.schedule, '客流抓取')
         if on_stage:
             on_stage(f'客流 {idx + 1}/{len(days)} 天', 90 + int((idx + 1) * 3 / max(1, len(days))))
     return result
@@ -121,6 +123,7 @@ def _refresh_recharge_tiers(cfg: AppConfig, db: Database, dates: list,
         except Exception as exc:
             result['failures'].append(f'{day}: {exc}')
             log.warning('充值档位抓取失败 %s：%s', day, exc)
+        _batch_pause(idx, cfg.schedule, '充值档位抓取')
         if on_stage:
             on_stage(f'充值档位 {idx + 1}/{len(days)} 天',
                      95 + int((idx + 1) * 2 / max(1, len(days))))
@@ -242,6 +245,19 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
     return result
 
 
+def _batch_pause(idx: int, schedule, label: str) -> None:
+    '''顺序多日任务的分批休息：每 backfill_batch_days 天休息一次。
+
+    仅在 idx>0 且恰好跨过一批边界时触发；日常抓取（1~2 天）几乎不会触发。
+    '''
+    size = max(1, schedule.backfill_batch_days)
+    pause = max(0.0, schedule.backfill_batch_pause)
+    if pause > 0 and idx > 0 and idx % size == 0:
+        log.info('%s 已完成 %d 天，休息 %.1f 秒后继续（保护服务器）',
+                 label, idx, pause)
+        time.sleep(pause)
+
+
 def _elapsed(started: str) -> int:
     '''按「YYYY-MM-DD HH:MM:SS」本地时间串计算已用秒数；解析失败返回 0。'''
     try:
@@ -258,9 +274,19 @@ def _fetch_mock(cfg: AppConfig) -> list:
 
 def _fetch_pzcatering(cfg: AppConfig, days: Optional[int] = None,
                       trigger: str = '',
-                      on_stage: Optional[Callable[[str, int], None]] = None
+                      on_stage: Optional[Callable[[str, int], None]] = None,
+                      backfill: bool = False
                       ) -> tuple[list, list[str]]:
-    crawler = PzcateringCrawler(cfg.site, workers=cfg.schedule.workers)
+    # 回填走低并发 + 分批；日常抓取维持原并发（但请求仍受全局限速闸门保护）
+    if backfill:
+        workers = cfg.schedule.backfill_workers
+        batch_days = cfg.schedule.backfill_batch_days
+        batch_pause = cfg.schedule.backfill_batch_pause
+    else:
+        workers = cfg.schedule.workers
+        batch_days = 0
+        batch_pause = 0.0
+    crawler = PzcateringCrawler(cfg.site, workers=workers)
     use_days = days or cfg.schedule.fetch_days
     total_hint = {'n': 0}
 
@@ -272,8 +298,9 @@ def _fetch_pzcatering(cfg: AppConfig, days: Optional[int] = None,
         if done == total or done % 20 == 0:
             log.info('抓取进度：%d/%d（%d%%）', done, total, pct)
 
-    rows, failures = crawler.fetch_recent(use_days, on_progress=_progress,
-                                          on_stage=on_stage)
+    rows, failures = crawler.fetch_recent(
+        use_days, on_progress=_progress, on_stage=on_stage,
+        batch_days=batch_days, batch_pause=batch_pause)
     total = len(rows) + len(failures)
     if total > 0 and len(failures) > total / 2:
         raise RuntimeError(f'抓取失败率过高：{len(failures)}/{total}，如：{failures[0][:120]}')
@@ -283,7 +310,7 @@ def _fetch_pzcatering(cfg: AppConfig, days: Optional[int] = None,
 def run_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
     '''一次性历史回填：抓取全部门店最近 N 天，入库后做异常检测与告警。'''
     started = utc_now_str()
-    rows, failures = _fetch_pzcatering(cfg, days=days)
+    rows, failures = _fetch_pzcatering(cfg, days=days, backfill=True)
     if not rows:
         message = f'回填 {days} 天结果为空'
         if failures:
@@ -336,7 +363,7 @@ def run_recharge_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
     updated = 0
     total = 0
     failures = []
-    for day in dates:
+    for idx, day in enumerate(dates):
         try:
             got = crawler.fetch_recharge_day(day, stores)
             # 空结果防御：报表解析为空是异常而非「当日 0 充值」，跳过该日
@@ -354,6 +381,7 @@ def run_recharge_backfill(cfg: AppConfig, db: Database, days: int) -> dict:
         except Exception as exc:
             failures.append(f'{day}: {exc}')
             log.warning('充值补抓失败 %s：%s', day, exc)
+        _batch_pause(idx, cfg.schedule, '充值补抓')
     message = (f'充值补抓 {len(dates)} 天：更新 {updated} 条，合计 {total:,.2f} 元'
                + (f'，失败 {len(failures)} 天' if failures else ''))
     log.info(message)
