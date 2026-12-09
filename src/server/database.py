@@ -1640,12 +1640,27 @@ class Database:
             'current_total': cur_total, 'previous_total': prev_total, 'mom': mom,
         }
 
-    def recharge_detail(self, start, end, store_id='all'):
+    def recharge_detail(self, start, end, store_id='all', days=None):
         """会员储值弹窗整体数据：窗口期/当日储值金额与笔数、档位笔数、当月完成率。
 
-        档位笔数来自 metrics_json.recharge_tiers（抓取时写入，200/300/500/598/other），
-        历史数据缺该字段时按 0 展示，不影响其他指标。
+        days 为弹窗周期筛选（7/30/90 天）：给定时以库内最新业务日（不晚于昨天）
+        为锚点回算 start/end，与看板主日期窗口无关；不给定时沿用传入的 start/end。
+        同时返回同窗口的逐店数据，供弹窗表格随筛选器同步刷新。
         """
+        if days:
+            days = int(days)
+            with self.connect() as conn:
+                row = conn.execute(
+                    'SELECT MAX(biz_date) AS d FROM revenue_records').fetchone()
+            latest_db = row['d'] if row else None
+            anchor = date.today() - timedelta(days=1)
+            if latest_db:
+                try:
+                    anchor = min(anchor, date.fromisoformat(latest_db))
+                except ValueError:
+                    pass
+            end = anchor.isoformat()
+            start = (anchor - timedelta(days=days - 1)).isoformat()
         records = self.query_records(start=start, end=end, store_id=store_id)
         tiers = {k: 0 for k in ('200', '300', '500', '598', 'other')}
         with self.connect() as conn:
@@ -1661,11 +1676,33 @@ class Database:
             for r in rows:
                 if r['tier'] in tiers:
                     tiers[r['tier']] = int(r['n'] or 0)
+            tr = conn.execute('SELECT MIN(biz_date) AS d FROM recharge_tiers').fetchone()
+            tier_start = tr['d'] if tr else None
         latest_date = max((r['biz_date'] for r in records), default='')
         latest_amount = sum(r.get('recharge') or 0 for r in records
                             if r['biz_date'] == latest_date)
         latest_count = sum(r.get('recharge_count') or 0 for r in records
                            if r['biz_date'] == latest_date)
+
+        # 同窗口逐店数据：弹窗表格随周期筛选一起刷新
+        grouped = {}
+        for rec in records:
+            grouped.setdefault(rec['store_id'], []).append(rec)
+        levels = self.store_alert_levels(last_week=True)
+        stores = []
+        for sid, recs in grouped.items():
+            recs.sort(key=lambda x: x['biz_date'])
+            last = recs[-1]
+            stores.append({
+                'store_id': sid,
+                'store_name': last.get('store_name') or sid,
+                'recharge': round(sum(r.get('recharge') or 0 for r in recs), 2),
+                'recharge_count': sum(r.get('recharge_count') or 0 for r in recs),
+                'latest_recharge': round(last.get('recharge') or 0, 2),
+                'total_revenue': round(sum(r.get('revenue') or 0 for r in recs), 2),
+                'alert_level': levels.get(sid, ''),
+            })
+        stores.sort(key=lambda s: s['store_name'])
 
         # 当月储值完成率：按筛选门店汇总，目标与完成率均取 recharge_targets 快照
         targets = self.recharge_targets()
@@ -1682,12 +1719,12 @@ class Database:
         month_amount = sum(r.get('recharge') or 0 for r in month_recs)
         completion = round(month_amount / t_sum, 4) if t_sum > 0 else None
         return {
-            'start': start, 'end': end, 'latest_date': latest_date,
+            'start': start, 'end': end, 'days': days, 'latest_date': latest_date,
             'window_recharge': round(sum(r.get('recharge') or 0 for r in records), 2),
             'window_count': sum(r.get('recharge_count') or 0 for r in records),
             'latest_recharge': round(latest_amount, 2),
             'latest_count': latest_count,
-            'tiers': tiers,
+            'tiers': tiers, 'tier_start': tier_start, 'stores': stores,
             'month_target': round(t_sum, 2), 'month_recharge': round(month_amount, 2),
             'month_completion': completion, 'month': month,
         }
