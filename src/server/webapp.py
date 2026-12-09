@@ -554,6 +554,11 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         return jsonify(ok=True, store_id=sid, platform=platform,
                        days=days, count=len(rows), reviews=rows)
 
+    @app.get('/api/review-week')
+    def api_review_week():
+        """近7天/前7天中差评条数（按当前门店筛选），供 KPI 卡片与弹窗展示。"""
+        return jsonify(ok=True, **db.review_week_stats(request.args.get('store_id', 'all')))
+
     @app.get('/api/channel-trend')
     def api_channel_trend():
         """某门店近 N 天实收/客单价与环比走势（点击明细表环比/客单价数字时弹窗展示）。
@@ -641,6 +646,37 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
     @app.get('/api/stores')
     def api_stores():
         return jsonify(db.stores())
+
+    @app.get('/api/store-profiles')
+    def api_store_profiles():
+        return jsonify(db.store_profiles())
+
+    @app.post('/api/store-profiles')
+    def api_save_store_profile():
+        denied = _require_admin()
+        if denied:
+            return denied
+        payload = request.get_json(silent=True) or {}
+        sid = str(payload.get('store_id') or '').strip()
+        if not sid:
+            return jsonify(error='缺少门店 ID', code='BAD_REQUEST'), 400
+        fields = {'manager': str(payload.get('manager') or '').strip()}
+        for key in ('seats', 'staff'):
+            raw = payload.get(key)
+            try:
+                fields[key] = int(float(raw)) if raw not in (None, '') else 0
+            except (TypeError, ValueError):
+                return jsonify(error=f'{key} 必须为整数', code='BAD_REQUEST'), 400
+        for key in ('area', 'turnover_rate', 'qsc'):
+            raw = payload.get(key)
+            try:
+                fields[key] = float(raw) if raw not in (None, '') else 0
+            except (TypeError, ValueError):
+                return jsonify(error=f'{key} 必须为数字', code='BAD_REQUEST'), 400
+        if fields['seats'] < 0 or fields['staff'] < 0 or fields['area'] < 0:
+            return jsonify(error='餐位数/人力/面积不能为负数', code='BAD_REQUEST'), 400
+        db.save_store_profile(sid, fields)
+        return jsonify(ok=True, store_id=sid)
 
     @app.get('/api/status')
     def api_status():
