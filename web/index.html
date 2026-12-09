@@ -168,6 +168,7 @@
   .pill.live { background: rgba(46, 230, 168, .12); border-color: rgba(46, 230, 168, .35); }
   .pill.mock { background: rgba(245, 165, 36, .14); border-color: rgba(245, 165, 36, .35); }
   .pill.err { background: rgba(255, 77, 109, .16); border-color: rgba(255, 77, 109, .4); }
+  .pill.sleep { background: rgba(120, 150, 210, .14); border-color: rgba(120, 150, 210, .4); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--down); box-shadow: 0 0 10px currentColor; flex: none; }
   .dot.pulse { animation: pulse 1.6s ease-in-out infinite; }
   .dot.err { background: var(--up); }
@@ -3398,6 +3399,14 @@
       dot.className = "dot err";
       text.textContent = "连接中断";
       dot.title = state.linkError.message || "";
+    } else if (st.quiet_hours && st.quiet_hours.active) {
+      // 夜间休眠期：服务正常、只是不自动抓取，用蓝色静态点明确表示「休眠中」，
+      // 避免被误读为断线或抓取卡住；恢复时间写进悬浮说明。
+      pill.className = "pill sleep";
+      dot.className = "dot idle";
+      text.textContent = "休眠中";
+      dot.title = "夜间休眠 " + st.quiet_hours.label + "（自动抓取已暂停），" +
+        (st.quiet_hours.resume_at || "06:00") + " 恢复；手动抓取不受限。";
     } else {
       pill.className = "pill live";
       dot.className = "dot pulse";
@@ -3423,6 +3432,12 @@
         " 的数据。抓取服务若已重启，点击右侧按钮或等待自动重试即可恢复。", true);
     } else if (isMock) {
       showBanner("当前运行于演示模式（config.ini 中 site.mode 为 mock）。按 README 填入餐行健后台地址与账号密码，并将 mode 改为 pzcatering 后，系统自动切换为实时数据。", false);
+    } else if (st.quiet_hours && st.quiet_hours.active) {
+      // 休眠期服务仍在线，只是暂停自动抓取：用中性说明替代空白横幅，
+      // 明确告知数据停留在上次抓取结果、何时恢复，避免被误读为服务中断。
+      showBanner("夜间休眠中（每日 " + st.quiet_hours.label +
+        "）：自动抓取已暂停，页面数据为上次抓取结果，" +
+        (st.quiet_hours.resume_at || "06:00") + " 自动恢复。手动「立即抓取」仍可使用。", false);
     } else {
       banner.classList.add("hidden");
       if (retryBtn) retryBtn.classList.add("hidden");
@@ -4589,11 +4604,13 @@
     var bannerText = document.getElementById("mode-banner-text");
     var retryBtn = document.getElementById("banner-retry");
     if (!banner || !bannerText) return;
+    var qh = state.status && state.status.quiet_hours;
     if (failed.length && state.hasReal && !state.linkError && !state.demo) {
       banner.classList.remove("hidden");
       bannerText.textContent = "部分板块渲染失败（浏览器内核过旧）： " + failed.join("；");
       if (retryBtn) retryBtn.classList.add("hidden");
-    } else if (!state.linkError && !state.demo) {
+    } else if (!state.linkError && !state.demo && !(qh && qh.active)) {
+      // 休眠期的说明横幅由 renderStatus 负责，此处不可清空
       banner.classList.add("hidden");
       if (retryBtn) retryBtn.classList.add("hidden");
     }
@@ -6557,12 +6574,16 @@
     { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
     { h: '评分日报', p: '美团/点评与抖音两张评分日报卡片，展示各门店评分、新增中差评数、回复情况，按业务日动态更新。' },
     { h: '告警与抓取状态', p: '严重告警/预警/抓取状态三类分区；抓取状态显示最近抓取时间与下次抓取倒计时。KPI「上周告警」按上一个完整自然周（周一至周日）统计，点击卡片弹窗查看当前筛选范围的上周告警明细（级别、规则中文名、门店、业务日、消息）；明细表「告警」列同样可点击，查看该门店上周告警内容。周环比规则：每周一算一次，对最近四个完整自然周按门店合计营业额做滚动环比；连续3周下跌、连续2周累计跌超阈值（默认20%）、最新周跌超阈值 → 预警；跌幅达到严重阈值（默认30%）则升级为「严重」。消息按日期从旧到新排列，每周金额后紧跟相对上周的跌幅（如「11-16~11-22 ¥4.8万 → 11-23~11-29 ¥3.5万（跌26.0%）」），不再使用「上上上周」等易混淆称呼；阈值见 config.ini。零营业额为每日检测。' },
-    { h: '数据操作', p: '「立即抓取」手动触发最新数据抓取；「生成日报」先抓取再生成宋式门店实时榜单并自动发送微信群；抓取完成后页面自动刷新，无需手动操作。每天 23:00-06:00 为夜间静默时段，30 分钟一次的自动抓取暂停（含启动首轮抓取），06:00 自动恢复；手动「立即抓取」和显式命令不受影响，静默时段与页面倒计时可在 config.ini 的 [schedule] quiet_start_hour / quiet_end_hour 调整。' },
+    { h: '数据操作', p: '「立即抓取」手动触发最新数据抓取；「生成日报」先抓取再生成宋式门店实时榜单并自动发送微信群；抓取完成后页面自动刷新，无需手动操作。每天 23:00-06:00 为夜间静默时段，30 分钟一次的自动抓取暂停（含启动首轮抓取），06:00 自动恢复；手动「立即抓取」和显式命令不受影响，静默时段与页面倒计时可在 config.ini 的 [schedule] quiet_start_hour / quiet_end_hour 调整。休眠期顶部状态显示蓝色「休眠中」并给出恢复时间、横幅说明数据停留在上次抓取结果，不会被误读为服务中断。' },
     { h: '局域网访问', p: '工作台运行于 http://192.168.1.45:5000，同一局域网设备可访问；生成日报与微信发送始终在 BI 服务所在本机执行。' }
   ];
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.19.5', date: '2026-12-09', tag: 'fix', title: '休眠期 UI 明确显示「休眠中」，不再误判为连接中断', items: [
+      '夜间休眠时段顶部状态栏改为蓝色「休眠中」并显示恢复时间，区别于正常「实时数据」与故障「连接中断」，避免休眠被误读为服务断线。',
+      '休眠期增加中性说明横幅：数据为上次抓取结果、06:00 自动恢复、手动抓取仍可用；并修正板块渲染逻辑会清空该横幅的问题。'
+    ]},
     { v: 'v2.19.4', date: '2026-12-09', tag: 'new', title: '夜间静默时段：23:00-06:00 不自动抓取', items: [
       '每天 23:00 至次日 06:00 暂停 30 分钟一次的自动抓取（含服务启动时的首轮抓取），06:00 自动恢复，减少夜间对餐行健服务器的请求。',
       '手动「立即抓取」「生成日报」与 --once / --backfill 等显式命令不受静默限制，仍可随时执行。',
