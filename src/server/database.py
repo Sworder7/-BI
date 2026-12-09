@@ -656,13 +656,15 @@ class Database:
         时不臆造 0%。横轴只保留窗口内有记录的日期，避免无数据日拉平曲线。
         end 可指定截止业务日（前端传表格的昨日基准日），避免当天尚未抓取的
         0 值记录混入曲线。返回 {'store_id', 'platform', 'channel_label', 'dates',
-        'series': {'revenue': [...], 'mom': [...]}, 'latest': {...}}
+        'series': {'revenue': [...], 'base_revenue': [...], 'mom': [...]},
+        'latest': {...}}；base_revenue 为每个日期对应 7 天前那天的实收。
         """
         channel = {'meituan': '美团', 'mt': '美团',
                    'douyin': '抖音', 'dy': '抖音'}.get(platform)
         empty = {'store_id': str(store_id), 'platform': platform,
                  'channel_label': channel or '', 'dates': [],
-                 'series': {'revenue': [], 'mom': []}, 'latest': {}}
+                 'series': {'revenue': [], 'base_revenue': [], 'mom': []},
+                 'latest': {}}
         if not channel:
             return empty
         end_date = date.today()
@@ -698,13 +700,25 @@ class Database:
 
         revenues = [round(by_day[d], 2) for d in dates]
         moms = [mom_of(d) for d in dates]
+        # 每个日期对应「7 天前那一天」的实收（弹窗白色基准线用）。
+        # 查询时已多取 7 天，故基准日一般都在 by_day 内；缺失留 None 断点。
+        base_revenues = []
+        for d in dates:
+            try:
+                base_day = (date.fromisoformat(d) - timedelta(days=7)).isoformat()
+            except (TypeError, ValueError):
+                base_revenues.append(None)
+                continue
+            base = by_day.get(base_day)
+            base_revenues.append(round(base, 2) if base is not None else None)
         latest_day = dates[-1]
         return {
             'store_id': str(store_id), 'platform': platform,
             'channel_label': channel, 'dates': dates,
-            'series': {'revenue': revenues, 'mom': moms},
+            'series': {'revenue': revenues, 'base_revenue': base_revenues,
+                       'mom': moms},
             'latest': {'date': latest_day, 'revenue': revenues[-1],
-                       'mom': moms[-1]},
+                       'base_revenue': base_revenues[-1], 'mom': moms[-1]},
         }
 
     def rating_trend(self, store_id, days=15):
