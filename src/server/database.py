@@ -1577,15 +1577,18 @@ class Database:
         return {'labels': dates, 'total': total, 'average': average, 'stores': stores}
 
     def week_compare(self, store_id='all', days=7):
-        """近 N 天全门店每日营业额 vs 上一个 N 天（上周同期），按星期逐日对齐。
+        """近 N 天全门店每日营业额 vs 上一个 N 天（前 N 天同期），按星期逐日对齐。
 
-        以库内最新有数据的营业日为锚点（避免今天未抓取导致末尾空档）。
-        近 N 天 = [anchor-(N-1), anchor]，上周同期 = [anchor-(2N-1), anchor-N]。
+        锚点取「昨天」与「库内最新营业日」中较早者：今天数据未抓完，不计入；
+        若库内最新日落后于昨天（如节假日未抓），以库内最新日为准避免末尾空档。
+        近 N 天 = [anchor-(N-1), anchor]，上期 = [anchor-(2N-1), anchor-N]。
         两条线按下标对齐（同为周一则同为周一），日期缺失日补 0。
         """
         with self.connect() as conn:
             row = conn.execute("SELECT MAX(biz_date) AS d FROM revenue_records").fetchone()
-        anchor = row['d'] if row and row['d'] else date.today().isoformat()
+        latest = row['d'] if row and row['d'] else date.today().isoformat()
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        anchor = min(yesterday, latest)
         a = date.fromisoformat(anchor)
         cur_dates = [(a - timedelta(days=days - 1 - i)).isoformat() for i in range(days)]
         prev_dates = [(a - timedelta(days=2 * days - 1 - i)).isoformat() for i in range(days)]
