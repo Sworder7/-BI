@@ -550,6 +550,23 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         return jsonify(ok=True, store_id=sid, platform=platform,
                        days=days, count=len(rows), reviews=rows)
 
+    @app.get('/api/rating-trend')
+    def api_rating_trend():
+        """某门店近 N 天三平台评分走势（点击评分数字时弹窗展示）。
+
+        参数：store_id（必填）、days（默认15，范围 1~90）。
+        数据源 rating_daily_scores，由评分日报每日回填。
+        """
+        sid = (request.args.get('store_id') or '').strip()
+        if not sid:
+            return jsonify(ok=False, message='缺少 store_id'), 400
+        try:
+            days = max(1, min(90, int(request.args.get('days') or 15)))
+        except ValueError:
+            days = 15
+        trend = db.rating_trend(sid, days=days)
+        return jsonify(ok=True, days=days, **trend)
+
     @app.get('/api/stores')
     def api_stores():
         return jsonify(db.stores())

@@ -648,6 +648,37 @@ class Database:
                   i.get('source', 'import')) for i in items])
         return len(items)
 
+    def rating_trend(self, store_id, days=15):
+        """某门店近 N 天三平台评分走势（点击明细表评分数字时弹窗展示）。
+
+        数据源 rating_daily_scores（评分日报历史）。返回：
+          {'store_id', 'dates': [YYYY-MM-DD, ... 升序],
+           'series': {platform: [rating 或 None, ...]},  # 与 dates 对齐
+           'current': {platform: 最新评分}}  # 截至最新业务日
+        仅在有数据的日期落点，缺失日期用 None 占位以保持横轴连续。
+        """
+        since = (date.today() - timedelta(days=days - 1)).isoformat()
+        with self.connect() as conn:
+            rows = conn.execute(
+                'SELECT biz_date, platform, rating FROM rating_daily_scores\n'
+                ' WHERE store_id=? AND biz_date>=? AND platform IN (?,?,?)\n'
+                ' ORDER BY biz_date ASC',
+                (str(store_id), since, 'meituan', 'dianping', 'douyin')).fetchall()
+        # 以实际有数据的业务日为横轴（升序），避免无数据日拉平曲线
+        date_set = sorted(set(r[0] for r in rows))
+        series = {p: [] for p in ('meituan', 'dianping', 'douyin')}
+        val_map = {(r[0], r[1]): r[2] for r in rows}
+        for d in date_set:
+            for p in series:
+                series[p].append(val_map.get((d, p)))
+        current = {}
+        for p, vals in series.items():
+            got = [v for v in vals if v is not None]
+            if got:
+                current[p] = got[-1]
+        return {'store_id': str(store_id), 'dates': date_set,
+                'series': series, 'current': current}
+
     def ratings_all(self):
         """全部平台评分缓存：store_id -> platform -> {rating, review_count,
         mid_bad_count, mid_reply_rate, fetched_at, source}；无评分记录的门店不出现在结果里。"""

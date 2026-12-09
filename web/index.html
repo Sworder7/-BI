@@ -240,6 +240,15 @@
   /* 差评内容弹窗 */
   td.mid-clickable { cursor: pointer; }
   td.mid-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
+  /* 评分走势弹窗 */
+  td.rt.rt-clickable { cursor: pointer; }
+  td.rt.rt-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
+  .trend-dialog { width: 100%; max-width: 760px; padding: 0; overflow: hidden; }
+  .trend-body { padding: 18px 24px 22px; }
+  .trend-empty { padding: 40px 0; text-align: center; color: var(--text-2); font-size: calc(13px * var(--fs-scale)); }
+  .trend-empty.hidden { display: none; }
+  .trend-canvas-wrap { position: relative; height: 340px; }
+  .trend-canvas-wrap.hidden { display: none; }
   .review-dialog {
     width: 100%; max-width: 720px; max-height: 86vh; padding: 0;
     display: flex; flex-direction: column; overflow: hidden;
@@ -1476,6 +1485,25 @@
     </div>
     <div class="review-list" id="review-list">
       <div class="review-empty">加载中…</div>
+    </div>
+  </div>
+</div>
+
+<!-- 评分走势弹窗：点击评分数字展示近15天三平台走势 -->
+<div class="overlay hidden" id="trend-overlay">
+  <div class="dialog trend-dialog" role="dialog" aria-modal="true" aria-labelledby="trend-title">
+    <div class="review-head">
+      <div>
+        <h3 id="trend-title">评分走势</h3>
+        <div class="review-sub" id="trend-sub"></div>
+      </div>
+      <button class="review-close" id="trend-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="trend-body">
+      <div class="trend-empty" id="trend-empty">加载中…</div>
+      <div class="trend-canvas-wrap hidden" id="trend-canvas-wrap">
+        <canvas id="chart-rating-trend"></canvas>
+      </div>
     </div>
   </div>
 </div>
@@ -3358,9 +3386,9 @@
         '<td class="' + momCls(ydayDyMom(s)) + '" title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
           ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + '">' +
           momText(ydayDyMom(s)) + "</td>" +
-        '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="meituan">--</td>' +
-        '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="dianping">--</td>' +
-        '<td class="rt" data-rt-store="' + s.store_id + '" data-rt-platform="douyin">--</td>' +
+        '<td class="rt rt-clickable" data-rt-store="' + s.store_id + '" data-rt-platform="meituan" data-rt-name="' + escapeHtml(s.store_name) + '" title="点击查看近15天评分走势">--</td>' +
+        '<td class="rt rt-clickable" data-rt-store="' + s.store_id + '" data-rt-platform="dianping" data-rt-name="' + escapeHtml(s.store_name) + '" title="点击查看近15天评分走势">--</td>' +
+        '<td class="rt rt-clickable" data-rt-store="' + s.store_id + '" data-rt-platform="douyin" data-rt-name="' + escapeHtml(s.store_name) + '" title="点击查看近15天评分走势">--</td>' +
         '<td class="mid mid-clickable" data-mid-store="' + s.store_id + '" data-mid-platform="mt" data-mid-name="' + escapeHtml(s.store_name) + '" title="点击查看近7天差评内容（美团+点评）">--</td>' +
         '<td class="mid mid-clickable" data-mid-store="' + s.store_id + '" data-mid-platform="douyin" data-mid-name="' + escapeHtml(s.store_name) + '" title="点击查看近7天差评内容（抖音）">--</td>' +
         "<td" + (s.chg_target_pct !== null && s.chg_target_pct !== undefined
@@ -4353,6 +4381,126 @@
     });
   }
 
+  /* ---------- 评分走势弹窗：点击评分数字展示近15天三平台走势 ---------- */
+  var trendOverlay = document.getElementById("trend-overlay");
+  var trendSub = document.getElementById("trend-sub");
+  var trendEmpty = document.getElementById("trend-empty");
+  var trendCanvasWrap = document.getElementById("trend-canvas-wrap");
+  var trendChart = null;
+  var PLAT_META = {
+    meituan: { label: "美团", color: "#ffd166" },
+    dianping: { label: "大众点评", color: "#ff8fa3" },
+    douyin: { label: "抖音", color: "#38e1ff" }
+  };
+
+  function closeTrendOverlay() {
+    if (trendOverlay) trendOverlay.classList.add("hidden");
+  }
+
+  function openTrendOverlay(storeId, storeName, focusPlat) {
+    if (!trendOverlay) return;
+    trendSub.textContent = (storeName || "") + " · 近15天评分走势（5分制）";
+    trendEmpty.textContent = "加载中…";
+    trendEmpty.classList.remove("hidden");
+    trendCanvasWrap.classList.add("hidden");
+    trendOverlay.classList.remove("hidden");
+
+    fetch("/api/rating-trend?store_id=" + encodeURIComponent(storeId) + "&days=15")
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j.ok) throw new Error((j && j.message) || "接口返回异常");
+        var dates = j.dates || [];
+        if (!dates.length) {
+          trendEmpty.textContent = "该门店近15天暂无评分日报数据";
+          return;
+        }
+        trendEmpty.classList.add("hidden");
+        trendCanvasWrap.classList.remove("hidden");
+        var order = ["meituan", "dianping", "douyin"];
+        // 点击的平台排在最前并加粗，其余稍淡
+        if (PLAT_META[focusPlat]) {
+          order = [focusPlat].concat(order.filter(function (p) { return p !== focusPlat; }));
+        }
+        var datasets = order.map(function (p) {
+          var meta = PLAT_META[p];
+          var vals = (j.series && j.series[p]) || [];
+          var isFocus = p === focusPlat;
+          return {
+            label: meta.label,
+            data: vals,
+            borderColor: meta.color,
+            backgroundColor: meta.color,
+            borderWidth: isFocus ? 3 : 2,
+            pointRadius: isFocus ? 3 : 2,
+            pointHoverRadius: 5,
+            tension: 0.3,
+            spanGaps: true,
+            fill: false
+          };
+        });
+        var vmin = 3, vmax = 5;
+        order.forEach(function (p) {
+          ((j.series && j.series[p]) || []).forEach(function (v) {
+            if (v === null || v === undefined) return;
+            if (v < vmin) vmin = Math.max(0, Math.floor(v * 10) / 10 - 0.2);
+            if (v > vmax) vmax = Math.min(5, Math.ceil(v * 10) / 10 + 0.2);
+          });
+        });
+        var cfg = {
+          type: "line",
+          data: { labels: dates.map(function (d) { return d.slice(5); }), datasets: datasets },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { display: true, position: "top", labels: { boxWidth: 14, padding: 12, usePointStyle: true } },
+              tooltip: {
+                backgroundColor: "rgba(6,14,26,.94)", borderColor: "rgba(56,225,255,.4)", borderWidth: 1,
+                padding: 10, cornerRadius: 6,
+                callbacks: { label: function (c) {
+                  var v = c.parsed && c.parsed.y;
+                  return c.dataset.label + "：" + (v === null || v === undefined ? "--" : Number(v).toFixed(1) + " 分");
+                } }
+              }
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
+              y: { min: vmin, max: vmax, grid: { color: "rgba(86,190,255,.12)" },
+                   ticks: { callback: function (v) { return Number(v).toFixed(1); } } }
+            }
+          }
+        };
+        cfg = adaptCfgForV2(cfg);
+        var canvas = document.getElementById("chart-rating-trend");
+        if (trendChart) { trendChart.destroy(); trendChart = null; }
+        trendChart = new Chart(canvas, cfg);
+      })
+      .catch(function (err) {
+        trendEmpty.classList.remove("hidden");
+        trendCanvasWrap.classList.add("hidden");
+        trendEmpty.textContent = "加载失败：" + escHtml(err && err.message ? err.message : err);
+      });
+  }
+
+  if (trendOverlay) {
+    document.getElementById("trend-close").addEventListener("click", closeTrendOverlay);
+    trendOverlay.addEventListener("click", function (e) {
+      if (e.target === trendOverlay) closeTrendOverlay();
+    });
+    // 事件委托：评分三列点击弹走势
+    document.getElementById("tbody").addEventListener("click", function (e) {
+      var td = e.target.closest ? e.target.closest("td.rt-clickable") : null;
+      if (!td) return;
+      var sid = td.getAttribute("data-rt-store");
+      var plat = td.getAttribute("data-rt-platform");
+      var name = td.getAttribute("data-rt-name");
+      openTrendOverlay(sid, name, plat);
+    });
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { closeTrendOverlay(); closeReviewOverlay(); }
+  });
+
   /* ---------- 版本日志：功能说明书 + 升级记录 ---------- */
   var versionOverlay = document.getElementById("version-overlay");
   var versionBody = document.getElementById("version-body");
@@ -4362,7 +4510,7 @@
     { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
     { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
-    { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
+    { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。点击评分数字可查看该门店近15天三平台评分走势图；美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
     { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。' },
     { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头。' },
     { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
@@ -4374,6 +4522,11 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.6.0', date: '2026-12-09', tag: 'new', title: '评分走势弹窗', items: [
+      '点击明细表「美团分/点评分/抖音分」任一评分数字，弹出该门店近15天三平台评分走势图（5分制折线图）。',
+      '所点击平台曲线加粗高亮，缺失日期自动断点，悬停查看当日各平台分值。',
+      '新增 /api/rating-trend 接口，数据源为评分日报历史 rating_daily_scores。'
+    ]},
     { v: 'v2.5.3', date: '2026-12-08', tag: 'fix', title: '新增差评判定修正', items: [
       '新增判定改为「当前日期前一天（T-1）」，与数据里最新评价日期无关。例：今天8号，只有7号评价才算新增；即便最近评价是6号也不会被误标。',
       '副标题显示新增基准日期与新增条数。'
