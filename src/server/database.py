@@ -182,6 +182,17 @@ def _migrate(conn):
     chg_cols = {row[1] for row in conn.execute('PRAGMA table_info(recharge_targets)')}
     if 'plan_month' not in chg_cols:
         conn.execute("ALTER TABLE recharge_targets ADD COLUMN plan_month TEXT DEFAULT ''")
+    # 门店经营档案：人工维护字段，与抓取数据分离；每行按 store_id 存档
+    conn.execute('''CREATE TABLE IF NOT EXISTS store_profiles (
+        store_id      TEXT PRIMARY KEY,
+        manager       TEXT DEFAULT '',
+        seats         INTEGER DEFAULT 0,
+        area          REAL DEFAULT 0,
+        staff         INTEGER DEFAULT 0,
+        turnover_rate REAL DEFAULT 0,
+        qsc           REAL DEFAULT 0,
+        updated_at    TEXT DEFAULT ''
+    )''')
 
 
 def _migrate_intraday(conn):
@@ -406,6 +417,50 @@ class Database:
                     args.append(platform)
             sql += ' ORDER BY review_time DESC'
             return [dict(r) for r in conn.execute(sql, args)]
+
+    def review_week_stats(self, store_id='all'):
+        """近7天 / 前7天中差评条数（review_details，1-3星评价明细）。
+
+        以今天为锚点：近7天 = [today-6, today]，前7天 = [today-13, today-7]。
+        store_id='all' 时汇总全部在录门店，否则只算该店。
+        """
+        today = date.today()
+        l7s = (today - timedelta(days=6)).isoformat()
+        p7s = (today - timedelta(days=13)).isoformat()
+        p7e = (today - timedelta(days=7)).isoformat()
+        where = ''
+        args = []
+        if store_id and store_id != 'all':
+            where = ' AND d.store_id = ?'
+            args.append(str(store_id))
+        sql = (
+            'SELECT d.store_id, COALESCE(s.store_name, d.store_id) AS store_name,\n'
+            '       SUM(CASE WHEN substr(d.review_time,1,10) >= ? THEN 1 ELSE 0 END) AS last7,\n'
+            '       SUM(CASE WHEN substr(d.review_time,1,10) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev7\n'
+            '  FROM review_details d\n'
+            '  LEFT JOIN stores s ON s.store_id = d.store_id\n'
+            ' WHERE 1 = 1' + where + '\n'
+            ' GROUP BY d.store_id'
+        )
+        with self.connect() as conn:
+            rows = conn.execute(sql, [l7s, p7s, p7e] + args).fetchall()
+        by_store = []
+        for r in rows:
+            l7, p7 = int(r['last7'] or 0), int(r['prev7'] or 0)
+            by_store.append({
+                'store_id': r['store_id'], 'store_name': r['store_name'],
+                'last7': l7, 'prev7': p7,
+                'mom': round((l7 - p7) / p7, 4) if p7 > 0 else None,
+            })
+        by_store.sort(key=lambda x: (-x['last7'], x['store_name']))
+        total_l7 = sum(x['last7'] for x in by_store)
+        total_p7 = sum(x['prev7'] for x in by_store)
+        return {
+            'last7': total_l7, 'prev7': total_p7,
+            'mom': round((total_l7 - total_p7) / total_p7, 4) if total_p7 > 0 else None,
+            'last7_start': l7s, 'prev7_start': p7s, 'prev7_end': p7e,
+            'by_store': by_store,
+        }
 
     def insert_fetch_log(self, started_at, finished_at, status, mode, records, message):
         with self.connect() as conn:
@@ -1020,6 +1075,26 @@ class Database:
         with self.connect() as conn:
             return [dict(r) for r in conn.execute(sql)]
 
+    def store_profiles(self):
+        """门店经营档案（人工维护）：店长/餐位数/面积/人力/离职率/QSC。"""
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute('SELECT * FROM store_profiles')]
+
+    def save_store_profile(self, store_id, fields):
+        """新增或更新单店档案；fields 仅含白名单字段。"""
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO store_profiles
+                (store_id, manager, seats, area, staff, turnover_rate, qsc, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(store_id) DO UPDATE SET
+                    manager=excluded.manager, seats=excluded.seats, area=excluded.area,
+                    staff=excluded.staff, turnover_rate=excluded.turnover_rate,
+                    qsc=excluded.qsc, updated_at=excluded.updated_at''',
+                (store_id, fields.get('manager', ''), fields.get('seats', 0),
+                 fields.get('area', 0), fields.get('staff', 0),
+                 fields.get('turnover_rate', 0), fields.get('qsc', 0),
+                 datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+
     def last_fetch_log(self, status=None):
         sql = 'SELECT * FROM fetch_logs'
         params = []
@@ -1126,7 +1201,23 @@ class Database:
             'recharge_store_count': 0, 'latest_recharge': 0,
             'latest_store_count': 0, 'latest_partial': False,
             'mom_base_date': '', 'in_progress': False,
+            # 上期窗口（同长度向前平移）：单日今日窗口 → 上期就是昨日
+            'prev_window_start': '', 'prev_window_end': '',
+            'prev_window_revenue': 0, 'prev_window_mom': None,
         }
+        # 上期窗口合计：窗口 [start, end] 向前平移自身跨度（天数）
+        span = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+        pw_end = date.fromisoformat(start) - timedelta(days=1)
+        pw_start = pw_end - timedelta(days=span - 1)
+        pwr = self.query_records(start=pw_start.isoformat(), end=pw_end.isoformat(),
+                                 store_id=store_id)
+        prev_window_revenue = sum(r['revenue'] for r in pwr)
+        kpi['prev_window_start'] = pw_start.isoformat()
+        kpi['prev_window_end'] = pw_end.isoformat()
+        kpi['prev_window_revenue'] = round(prev_window_revenue, 2)
+        cur_total = sum(r['revenue'] for r in records)
+        if prev_window_revenue > 0:
+            kpi['prev_window_mom'] = round((cur_total - prev_window_revenue) / prev_window_revenue, 4)
         if records:
             orders = sum(r['orders'] for r in records)
             revenue = sum(r['revenue'] for r in records)
