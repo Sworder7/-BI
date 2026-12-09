@@ -296,7 +296,7 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
     def api_recharge_detail():
         '''会员储值弹窗整体数据（窗口期/当日储值、档位笔数、当月完成率）。
 
-        days=7/30/90 时按库内最新业务日回算窗口，忽略 start/end。
+        days=1 为当日；days=7/30/90 按库内最新业务日回算窗口，忽略 start/end。
         '''
         try:
             start, end = _parse_window(request.args, cfg.display.period_days)
