@@ -660,7 +660,8 @@ class Database:
         'latest': {...}}；base_revenue 为每个日期对应 7 天前那天的实收。
         """
         channel = {'meituan': '美团', 'mt': '美团',
-                   'douyin': '抖音', 'dy': '抖音'}.get(platform)
+                   'douyin': '抖音', 'dy': '抖音',
+                   'total': '营业额', 'spend': '客单价'}.get(platform)
         empty = {'store_id': str(store_id), 'platform': platform,
                  'channel_label': channel or '', 'dates': [],
                  'series': {'revenue': [], 'base_revenue': [], 'mom': []},
@@ -678,12 +679,30 @@ class Database:
         records = self.query_records(start=since, end=end_date.isoformat(),
                                      store_id=store_id)
         by_day = {}
+        # 客单价按天先累加实收与客流，再相除（与明细表 latest_spend 口径一致）
+        spend_rev, spend_guests = {}, {}
         for rec in records:
             day = rec['biz_date']
-            by_day[day] = by_day.get(day, 0.0) + \
-                _channel_sums(_payments_of(rec)).get(channel, 0.0)
+            if platform == 'total':
+                # 营业额环比：直接取 revenue_records.revenue（实收），
+                # 与明细表「环比」列同源，不走支付渠道拆分。
+                value = rec.get('revenue') or 0.0
+            elif platform == 'spend':
+                value = None
+                spend_rev[day] = spend_rev.get(day, 0.0) + (rec.get('revenue') or 0.0)
+                spend_guests[day] = spend_guests.get(day, 0) + (rec.get('guests') or 0)
+            else:
+                value = _channel_sums(_payments_of(rec)).get(channel, 0.0)
+            if value is not None:
+                by_day[day] = by_day.get(day, 0.0) + value
+        if platform == 'spend':
+            for day in spend_rev:
+                guests = spend_guests.get(day, 0)
+                by_day[day] = round(spend_rev[day] / guests, 1) if guests > 0 else None
         recent_start = (end_date - timedelta(days=days - 1)).isoformat()
-        dates = sorted(d for d in by_day if d >= recent_start)
+        # 客单价当日客流为 0 时值为 None，排除该日避免画出空点
+        dates = sorted(d for d in by_day
+                       if d >= recent_start and by_day[d] is not None)
         if not dates:
             return empty
 
