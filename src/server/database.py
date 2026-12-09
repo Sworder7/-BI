@@ -667,7 +667,7 @@ class Database:
         empty = {'store_id': str(store_id), 'platform': platform,
                  'channel_label': channel or '', 'dates': [],
                  'series': {'revenue': [], 'base_revenue': [], 'mom': []},
-                 'latest': {}}
+                 'latest': {}, 'week': {'last7': 0.0, 'prev7': 0.0, 'mom': None}}
         if not channel:
             return empty
         end_date = date.today()
@@ -736,6 +736,19 @@ class Database:
             base = by_day.get(base_day)
             base_revenues.append(round(base, 2) if base is not None else None)
         latest_day = dates[-1]
+        # 近7天汇总与「近7天 vs 前7天」环比（供门店报告数字卡片展示）。
+        # 查询已覆盖 end 前 20 天，两个窗口均有完整数据；按日期窗口求和而非
+        # 按横轴切片，避免门店个别日期缺记录时窗口错位。
+        def window_sum(start_day, end_day):
+            return round(sum(v for d, v in by_day.items()
+                             if start_day <= d <= end_day and v is not None), 2)
+
+        last7_from = (end_date - timedelta(days=6)).isoformat()
+        prev7_from = (end_date - timedelta(days=13)).isoformat()
+        prev7_to = (end_date - timedelta(days=7)).isoformat()
+        last7 = window_sum(last7_from, end_date.isoformat())
+        prev7 = window_sum(prev7_from, prev7_to)
+        week_mom = round((last7 - prev7) / prev7, 4) if prev7 > 0 else None
         return {
             'store_id': str(store_id), 'platform': platform,
             'channel_label': channel, 'dates': dates,
@@ -743,6 +756,7 @@ class Database:
                        'mom': moms},
             'latest': {'date': latest_day, 'revenue': revenues[-1],
                        'base_revenue': base_revenues[-1], 'mom': moms[-1]},
+            'week': {'last7': last7, 'prev7': prev7, 'mom': week_mom},
         }
 
     def rating_trend(self, store_id, days=15):

@@ -567,6 +567,19 @@ class _UI:
                 except Exception:
                     pass
         if not path:
+            # 兜底：报表可能晚于 _download_row 的等待窗口才落盘
+            # （2026-12-09 实测：12:09:37 落盘，脚本 12:09:40 就判失败）。
+            # 下载任务确实已完成、文件也已在下载目录时，再扫一次目录并按业务日期
+            # 校验复用，避免「下载成功却不入库、不渲染」。
+            late = None
+            try:
+                late = find_existing(self.cfg, self.biz_date)
+            except Exception:
+                pass
+            if late:
+                log(self.cfg, '等待窗口内未捕获，兜底复用晚落盘报表：%s'
+                    % os.path.basename(late))
+                return late
             raise RuntimeError('下载任务已完成，但未等到新报表文件落盘')
         return path
 

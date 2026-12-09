@@ -269,6 +269,8 @@
   .report-card .sub { color: var(--text-2); font-size: calc(10px * var(--fs-scale)); margin-top: 4px; }
   .report-card .val.up { color: var(--up); }
   .report-card .val.down { color: var(--down); }
+  .report-card .sub .up { color: var(--up); font-weight: 600; }
+  .report-card .sub .down { color: var(--down); font-weight: 600; }
   .report-issues { display: flex; flex-wrap: wrap; gap: 8px; min-height: 30px; }
   .report-issue { padding: 6px 11px; border-radius: 14px; font-size: calc(12px * var(--fs-scale)); border: 1px solid transparent; }
   .report-issue.bad { color: var(--up); background: var(--up-soft); border-color: rgba(255,77,109,.35); }
@@ -5143,7 +5145,7 @@
           " · 统计窗口 " + (w.start || "") + " ~ " + (w.end || "");
         srEmpty.classList.add("hidden");
         srContent.classList.remove("hidden");
-        renderReportCards(s);
+        renderReportCards(s, j);
         renderReportIssues(j);
         renderReportReviews(j.reviews || {});
         var active = document.querySelector(".report-tab.active");
@@ -5156,15 +5158,23 @@
       });
   }
 
-  function renderReportCards(s) {
+  function fmtWeekSub(w) {
+    var m = w && w.mom;
+    if (m === null || m === undefined) return "环比 -- · 较前7天";
+    return '环比 <span class="' + (m >= 0 ? "up" : "down") + '">' + fmtPct1(m) + '</span> · 较前7天';
+  }
+
+  function renderReportCards(s, j) {
+    var revWeek = (j.revenue && j.revenue.week) || {};
+    var rcWeek = (j.recharge && j.recharge.week) || {};
     var cards = [
       { lbl: "最新日实收", val: fmtTrendMoney(s.latest_revenue || 0), sub: s.latest_date || "" },
       { lbl: "日环比", val: fmtPct1(s.mom),
         cls: (s.mom === null || s.mom === undefined) ? "" : (s.mom >= 0 ? "up" : "down"), sub: "对比前一日" },
       { lbl: "客单价", val: (s.latest_spend === null || s.latest_spend === undefined) ? "--" : s.latest_spend.toFixed(1), sub: "元/人" },
       { lbl: "线上占比", val: pctOrDash(s.online_pct), sub: "美团+抖音" },
-      { lbl: "窗口期营收", val: fmtTrendMoney(s.total_revenue || 0), sub: "近14天累计" },
-      { lbl: "会员储值", val: fmtTrendMoney(s.recharge || 0), sub: "近14天累计" },
+      { lbl: "近7天营业额", val: fmtTrendMoney(revWeek.last7 || 0), sub: fmtWeekSub(revWeek) },
+      { lbl: "近7天会员储值", val: fmtTrendMoney(rcWeek.last7 || 0), sub: fmtWeekSub(rcWeek) },
       { lbl: "月营收完成率", val: pctOrDash(s.rev_target_pct), sub: s.rev_target ? "目标 " + fmtTrendMoney(s.rev_target) : "未导入目标" },
       { lbl: "月储值完成率", val: pctOrDash(s.chg_target_pct), sub: s.chg_target ? "目标 " + fmtTrendMoney(s.chg_target) : "未导入目标" }
     ];
@@ -5515,7 +5525,7 @@
   var GUIDE_SECTIONS = [
     { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
     { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线；点店名弹出门店综合数据报告。' },
-    { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/窗口期营收/会员储值/月营收与月储值完成率）；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细。数据来自 /api/store-report 聚合接口。' },
+    { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/近7天营业额与环比/近7天会员储值与环比/月营收与月储值完成率），其中近7天口径为最近7天合计并对比前7天；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细。数据来自 /api/store-report 聚合接口。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
     { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。点击评分数字可查看该门店近15天三平台评分走势图；美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
     { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。点击月储值/月营收完成率弹出进度详情，展示目标、已完成、剩余、理论（应完成）进度与差额。' },
@@ -5529,6 +5539,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.9.1', date: '2026-12-09', tag: 'fix', title: '门店报告近7天卡片', items: [
+      '门店综合报告「窗口期营收 / 会员储值」两个卡片改为「近7天营业额 / 近7天会员储值」，展示最近7天合计并附对比前7天的环比（红涨绿跌）。',
+      '/api/channel-trend 返回 week 汇总（近7天、前7天合计与环比），按日期窗口求和避免个别日期缺记录导致错位。'
+    ]},
     { v: 'v2.9.0', date: '2026-12-09', tag: 'new', title: '门店综合数据报告', items: [
       '点击明细表「店名」弹出门店综合报告：最新日实收/环比/客单价/线上占比/窗口期营收/会员储值/月度完成率共 8 个数字卡片。',
       '「问题诊断」自动标注环比下滑、客单价偏低、评分偏低、中差评、储值为 0、线上占比低、月进度落后与告警，红/黄/绿分级显示。',
