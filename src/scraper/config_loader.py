@@ -71,7 +71,7 @@ class ScheduleConfig:
 class AlertConfig:
     webhook_url: str = ''
     wow_drop_warning: float = 0.2
-    wow_drop_critical: float = 0.4
+    wow_drop_critical: float = 0.3
     zero_revenue: bool = True
 
 
