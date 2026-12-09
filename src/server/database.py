@@ -416,15 +416,37 @@ class Database:
                 (started_at, finished_at, status, mode, records, message))
 
     def insert_alert(self, level, rule, store_id=None, store_name='', message='',
-                     biz_date=None, value=None):
-        """写入告警；同店同规则同日去重，返回是否为新告警。"""
+                     biz_date=None, value=None, created_at=None):
+        """写入告警；同店同规则同日去重，返回是否为新告警。
+
+        created_at 可选：历史回填时传对应周一的日期，使「近7天告警」口径
+        按真实产生时间过滤，而不是都堆在回填当天。
+        """
         with self.connect() as conn:
             cur = conn.execute(
                 'INSERT OR IGNORE INTO alerts\n'
                 '                   (created_at, level, rule, store_id, store_name, biz_date, message, value)\n'
                 '                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                (utc_now_str(), level, rule, store_id, store_name, biz_date, message, value))
+                (created_at or utc_now_str(), level, rule, store_id,
+                 store_name, biz_date, message, value))
             return cur.rowcount > 0
+
+    def has_alert_on(self, rule_like, biz_date):
+        """指定规则前缀 + biz_date 是否已有告警（周环比每周一次去重用）。"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM alerts WHERE rule LIKE ? AND biz_date = ? LIMIT 1",
+                (rule_like, biz_date)).fetchone()
+            return row is not None
+
+    def delete_alerts(self, rule_like=None):
+        """删除告警；rule_like 为空则全删。返回删除条数（重建前清空用）。"""
+        with self.connect() as conn:
+            if rule_like:
+                cur = conn.execute('DELETE FROM alerts WHERE rule LIKE ?', (rule_like,))
+            else:
+                cur = conn.execute('DELETE FROM alerts')
+            return cur.rowcount
 
     def query_records(self, start=None, end=None, store_id='all'):
         sql = ("SELECT r.store_id, r.biz_date, r.revenue, r.orders, r.avg_ticket,\n"
