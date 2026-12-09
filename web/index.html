@@ -322,6 +322,12 @@
   .ov-table { font-size: calc(12px * var(--fs-scale)); }
   .ov-table thead th { position: sticky; top: 0; z-index: 1; background: rgba(8,20,36,.98); padding: 8px 10px; text-align: right; white-space: nowrap; color: var(--text-2); font-weight: 500; }
   .ov-table thead th:first-child { text-align: left; }
+  .ov-table thead th.sortable { cursor: pointer; user-select: none; transition: color .16s ease; }
+  .ov-table thead th.sortable:hover { color: var(--cyan); }
+  .ov-table thead th.sortable::after { content: "↕"; margin-left: 6px; font-size: 10px; opacity: .35; }
+  .ov-table thead th.sorted { color: var(--cyan); box-shadow: inset 0 -2px 0 rgba(56,225,255,.55); }
+  .ov-table thead th.sorted::after { content: "↑"; opacity: 1; }
+  .ov-table thead th.sorted.desc::after { content: "↓"; }
   .ov-table tbody td { padding: 7px 10px; border-bottom: 1px solid rgba(86,190,255,.08); text-align: right; white-space: nowrap; color: #c8e2f7; }
   .ov-table tbody td:first-child { text-align: left; max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
   .ov-table tbody tr:hover td { background: rgba(56,225,255,.06); color: #eaf9ff; }
@@ -5926,6 +5932,7 @@
       var key = keys[i] || "";
       th.classList.toggle("sortable", !!key);
       th.setAttribute("data-sort-key", key);
+      th.title = key ? "点击按「" + cols[i].label + "」排序，再次点击切换升/降序" : "";
       th.textContent = cols[i].label;
     });
     var body = document.getElementById(bodyId);
@@ -5966,8 +5973,11 @@
       var key = th.getAttribute("data-sort-key");
       if (!key) return;
       var dir = th._dir === 1 ? -1 : 1;
-      table.querySelectorAll("th[data-sort-key]").forEach(function (x) { x._dir = null; x.classList.remove("sorted"); });
+      table.querySelectorAll("th[data-sort-key]").forEach(function (x) {
+        x._dir = null; x.classList.remove("sorted", "desc");
+      });
       th._dir = dir; th.classList.add("sorted");
+      th.classList.toggle("desc", dir === -1);
       Object.keys(keyGetter).forEach(function (k) { delete keyGetter[k]; });
       keyGetter[key] = dir;
       getRows();
@@ -6527,7 +6537,7 @@
 
   // 看板功能说明书（按模块）
   var GUIDE_SECTIONS = [
-    { h: '数据总览与趋势', p: '顶部 6 张 KPI 卡片（门店总数/窗口期总营业额/昨日营业额/客流客单/储值金额/上周告警）各有独立弹窗，右下角线条图标+两字标签提示功能，悬停微亮；点击后按当前门店筛选与日期窗口展示全门店整体数据：门店清单、每日营业额合计与店均趋势、昨日门店明细、门店客流与客单、门店储值明细、上周告警明细，弹窗内可点店名进入单店报告。「门店清单」展示全部在录门店的当日营业额与店长/餐位数/面积/人力/离职率/QSC 档案，管理员点「编辑」可填写并存档。「窗口期总营业额」卡片显示上期营业额与环比（上期＝窗口向前平移一个窗口长度；今日单日窗口的上期即昨日）。页面营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
+    { h: '数据总览与趋势', p: '顶部 6 张 KPI 卡片（门店总数/窗口期总营业额/昨日营业额/客流客单/储值金额/上周告警）各有独立弹窗，右下角线条图标+两字标签提示功能，悬停微亮；点击后按当前门店筛选与日期窗口展示全门店整体数据：门店清单、每日营业额合计与店均趋势、昨日门店明细、门店客流与客单、门店储值明细、上周告警明细，弹窗内可点店名进入单店报告。「门店清单」展示全部在录门店的当日营业额与店长/餐位数/面积/人力/离职率/QSC 档案，表头均可点击排序（↑/↓ 箭头指示当前升序或降序，再次点击切换），管理员点「编辑」可填写并存档。「窗口期总营业额」卡片显示上期营业额与环比（上期＝窗口向前平移一个窗口长度；今日单日窗口的上期即昨日）。页面营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
     { h: '会员储值弹窗', p: '点击「储值金额」卡片打开会员储值·整体数据弹窗，头部可切换当日 / 近一周 / 近一个月 / 近三个月（1/7/30/90 天）。当日即今天；近 N 天窗口以库内最新业务日（不晚于昨天）为锚点向前推算。概览中的窗口期储值金额与笔数、各档位笔数与占比，以及下方门店储值明细的窗口期储值/充值笔数均随筛选器同步刷新；「当日储值金额/笔数」始终固定取今天的数据，不随窗口退化为昨天；当月完成率不受周期筛选影响。档位来自 6.12.2 会员充值明细表，覆盖起始日之前的部分会在弹窗内提示。' },
     { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线；点店名弹出门店综合数据报告；点「告警」列标记弹出该门店上周告警明细。' },
     { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/近7天营业额与环比/近7天会员储值与环比/月营收与月储值完成率），其中日环比为本周同日对比上周同日（减7天，周三比上周三）并标注基准日期与金额；近7天口径为最近7天合计并对比前7天；月营收/月储值完成率标注超过或落后理论进度的百分点（营收按逐日计划、储值按当月天数线性）；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细与该门店告警明细（级别/规则/业务日/消息）。数据来自 /api/store-report 聚合接口。' },
@@ -6544,6 +6554,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.19.1', date: '2026-12-09', tag: 'fix', title: '门店档案弹窗表头排序可视化', items: [
+      '「门店档案 · 在录门店清单」弹窗表头补充可点击提示：悬停高亮，排序后显示 ↑/↓ 箭头并高亮当前列，再次点击切换升序/降序。',
+      '排序功能此前已可用，本次补齐视觉反馈，避免误以为表头不可排序。'
+    ]},
     { v: 'v2.19.0', date: '2026-12-09', tag: 'new', title: '储值弹窗新增「当日」筛选并修正当日口径', items: [
       '「会员储值·整体数据」弹窗筛选器新增「当日」选项（1/7/30/90 天），默认展示当日储值数据。',
       '修正切换近一周/近一个月/近三个月时「当日储值金额/笔数」误显示窗口最后一天（昨日）的问题：该指标现在始终取今天的数据；今天尚未抓取到数据时才回退到窗口内最新日。',
