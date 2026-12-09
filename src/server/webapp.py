@@ -556,18 +556,19 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
     def api_channel_trend():
         """某门店近 N 天实收/客单价与环比走势（点击明细表环比/客单价数字时弹窗展示）。
 
-        参数：store_id（必填）、platform（meituan / douyin / total / spend）、
+        参数：store_id（必填）、platform（meituan / douyin / total / spend / recharge）、
         days（默认14，范围 1~90）、end（可选，截止业务日，前端传表格昨日基准日
         以避免当天未抓取的 0 值混入）。total 取 revenue_records.revenue 实收，
-        spend 取当日实收÷客流（客单价）；环比口径与明细表一致（vs 7 天前）。
+        spend 取当日实收÷客流（客单价），recharge 取 revenue_records.recharge（会员储值）；
+        环比口径与明细表一致（vs 7 天前）。
         """
         sid = (request.args.get('store_id') or '').strip()
         if not sid:
             return jsonify(ok=False, message='缺少 store_id'), 400
         platform = (request.args.get('platform') or '').strip()
-        if platform not in ('meituan', 'douyin', 'total', 'spend'):
+        if platform not in ('meituan', 'douyin', 'total', 'spend', 'recharge'):
             return jsonify(ok=False,
-                           message='platform 仅支持 meituan / douyin / total / spend'), 400
+                           message='platform 仅支持 meituan / douyin / total / spend / recharge'), 400
         try:
             days = max(1, min(90, int(request.args.get('days') or 14)))
         except ValueError:

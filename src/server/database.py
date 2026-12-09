@@ -655,13 +655,15 @@ class Database:
         分组，环比 =（当日实收 - 7 天前同星期实收）/ 7 天前实收；基准缺失或为 0
         时不臆造 0%。横轴只保留窗口内有记录的日期，避免无数据日拉平曲线。
         end 可指定截止业务日（前端传表格的昨日基准日），避免当天尚未抓取的
-        0 值记录混入曲线。返回 {'store_id', 'platform', 'channel_label', 'dates',
+        0 值记录混入曲线。total 取 revenue 实收，spend 取实收÷客流，recharge
+        取 revenue_records.recharge（会员储值）。返回 {'store_id', 'platform', 'channel_label', 'dates',
         'series': {'revenue': [...], 'base_revenue': [...], 'mom': [...]},
         'latest': {...}}；base_revenue 为每个日期对应 7 天前那天的实收。
         """
         channel = {'meituan': '美团', 'mt': '美团',
                    'douyin': '抖音', 'dy': '抖音',
-                   'total': '营业额', 'spend': '客单价'}.get(platform)
+                   'total': '营业额', 'spend': '客单价',
+                   'recharge': '会员储值'}.get(platform)
         empty = {'store_id': str(store_id), 'platform': platform,
                  'channel_label': channel or '', 'dates': [],
                  'series': {'revenue': [], 'base_revenue': [], 'mom': []},
@@ -687,6 +689,9 @@ class Database:
                 # 营业额环比：直接取 revenue_records.revenue（实收），
                 # 与明细表「环比」列同源，不走支付渠道拆分。
                 value = rec.get('revenue') or 0.0
+            elif platform == 'recharge':
+                # 会员储值：取 revenue_records.recharge（当期新增充值，含撤销冲减）
+                value = rec.get('recharge') or 0.0
             elif platform == 'spend':
                 value = None
                 spend_rev[day] = spend_rev.get(day, 0.0) + (rec.get('revenue') or 0.0)
