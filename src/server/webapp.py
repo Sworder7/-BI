@@ -6,7 +6,8 @@
 - GET  /demo-data.js    演示数据快照（接口不可达时前端降级用）
 - GET  /api/overview    KPI 汇总（start, end 或 days）
 - GET  /api/series      趋势序列（start, end, store_id）
-- GET  /api/week-compare 近N天全门店每日营业额 vs 上周同期（store_id, days）
+- GET  /api/week-compare 近N天全门店每日营业额 vs 前N天（store_id, days）
+- GET  /api/recharge-detail 会员储值弹窗整体数据（start, end, store_id）
 - GET  /api/table       门店明细（start, end, store_id）
 - GET  /api/channels    渠道构成：美团/抖音/会员储值等占比（start, end, store_id）
 - GET  /api/alerts      告警列表（limit）
@@ -290,6 +291,16 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                                      request.args.get('store_id', 'all')))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
+
+    @app.get('/api/recharge-detail')
+    def api_recharge_detail():
+        '''会员储值弹窗整体数据（窗口期/当日储值、档位笔数、当月完成率）。'''
+        try:
+            start, end = _parse_window(request.args, cfg.display.period_days)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(db.recharge_detail(start, end,
+                                          request.args.get('store_id', 'all')))
 
     @app.get('/api/week-compare')
     def api_week_compare():
