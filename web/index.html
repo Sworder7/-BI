@@ -4608,6 +4608,7 @@
           return;
         }
         var revenue = (j.series && j.series.revenue) || [];
+        var baseRevenue = (j.series && j.series.base_revenue) || [];
         var momRaw = (j.series && j.series.mom) || [];
         // 环比后端为小数，转换为百分比；缺失保留 null 以便折线断点
         var mom = momRaw.map(function (v) {
@@ -4617,6 +4618,8 @@
         var momCount = mom.filter(function (v) { return v !== null && v !== undefined; }).length;
         chSub.textContent = (storeName || "") + " · " + label + "近14天实收与环比" +
           (latest.date ? " · " + latest.date + " " + fmtTrendMoney(latest.revenue) : "") +
+          (latest.base_revenue === null || latest.base_revenue === undefined ? ""
+            : " · 7天前 " + fmtTrendMoney(latest.base_revenue)) +
           (latest.mom === null || latest.mom === undefined ? ""
             : " · 环比 " + (latest.mom > 0 ? "+" : "") + (latest.mom * 100).toFixed(1) + "%（对比7天前）") +
           (momCount === 0 ? " · 该店有效数据不足，暂无7天环比基准" : "");
@@ -4625,6 +4628,7 @@
 
         var revMax = 0, momMax = 1;
         revenue.forEach(function (v) { if (v !== null && v !== undefined) revMax = Math.max(revMax, Number(v)); });
+        baseRevenue.forEach(function (v) { if (v !== null && v !== undefined) revMax = Math.max(revMax, Number(v)); });
         mom.forEach(function (v) { if (v !== null && v !== undefined) momMax = Math.max(momMax, Math.abs(v)); });
         var revCeil = Math.max(100, Math.ceil(revMax / 100) * 100);
 
@@ -4637,6 +4641,12 @@
                 label: label + "实收（元）", data: revenue, yAxisID: "y",
                 borderColor: accent, backgroundColor: accent,
                 borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5,
+                tension: 0.3, spanGaps: true, fill: false, order: 2
+              },
+              {
+                label: "7天前实收（基准）", data: baseRevenue, yAxisID: "y",
+                borderColor: "#ffffff", backgroundColor: "#ffffff",
+                borderWidth: 2, pointRadius: 2, pointHoverRadius: 5,
                 tension: 0.3, spanGaps: true, fill: false, order: 2
               },
               {
@@ -4828,6 +4838,10 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.7.3', date: '2026-12-09', tag: 'new', title: '7天前实收基准线', items: [
+      '美团/抖音环比走势图新增白色「7天前实收（基准）」曲线，与当日实收同用左轴，直观对比环比基准日（如 8 号对比 1 号）。',
+      '弹窗副标题同步显示最新日期对应的 7 天前实收金额。'
+    ]},
     { v: 'v2.7.2', date: '2026-12-09', tag: 'fix', title: '环比走势图遮挡修复', items: [
       '取消实收曲线的面积阴影填充，避免遮住环比折线。',
       '环比线改为实线并加粗、提高颜色对比度，确保叠加在实收曲线上方清晰可见。'
