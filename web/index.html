@@ -1188,9 +1188,6 @@
   .logdock:hover .logdock-foot, .logdock.is-open .logdock-foot { opacity: 1; }
   @media (max-width: 1180px) { .logdock { display: none; } }
 
-  .user-pill { display: inline-flex; align-items: center; gap: 8px; }
-  .user-pill .u-name { color: var(--text); font-weight: 600; }
-  .user-pill .u-role { font-size: calc(10.5px * var(--fs-scale)); color: var(--text-3); letter-spacing: .5px; }
   .btn-link {
     border: 0; background: transparent; color: var(--text-3); cursor: pointer; font-size: calc(12px * var(--fs-scale));
     font-family: inherit; padding: 0 0 0 8px; border-left: 1px solid var(--border); margin-left: 2px;
@@ -1316,10 +1313,6 @@
         <button class="btn" id="btn-version" type="button" title="查看看板功能说明书与版本升级日志">版本日志</button>
         <button class="btn danger" id="btn-shutdown" type="button">关闭服务</button>
       </div>
-      <span class="pill user-pill" id="user-pill">
-        <span class="u-name" id="user-name">--</span>
-        <span class="u-role" id="user-role"></span>
-      </span>
     </div>
   </header>
 
@@ -6200,6 +6193,9 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.13.1', date: '2026-12-09', tag: 'fix', title: '移除右上角用户标识', items: [
+      '去掉顶栏右上角「免登录设备 127.0.0.1 · 管理员」的用户标识徽标，界面更简洁；管理员权限判断保留，非管理员仍隐藏「立即抓取」「关闭服务」按钮。'
+    ]},
     { v: 'v2.13.0', date: '2026-12-09', tag: 'new', title: 'KPI 卡片独立弹窗与功能标志', items: [
       '顶部 6 张 KPI 卡片全部可点击，每张卡片打开自己的独立弹窗，均按「当前门店筛选 + 当前日期窗口」的全门店整体口径取数：门店总数→门店清单、窗口期总营业额→每日合计/店均趋势、昨日营业额→昨日门店明细、客流/客单→门店客流与客单、储值金额→门店储值明细、上周告警→告警明细；单店报告可从弹窗内点击店名进入。',
       '6 张卡片右下角新增淡淡的功能标志：极简线条图标 + 两字标签（门店/营收/昨日/客流/储值/告警），悬停时轻微提亮，不干扰数值阅读。'
@@ -6612,8 +6608,7 @@
 
   function applyUser(user) {
     if (!user) return;
-    document.getElementById("user-name").textContent = user.display_name || user.username;
-    document.getElementById("user-role").textContent = user.role === "admin" ? "管理员" : "查看";
+    // 右上角用户标识已移除；权限判断保留，仅用于隐藏非管理员不可用按钮
     var admin = user.role === "admin";
     ["btn-crawl", "btn-shutdown"].forEach(function (id) {
       var el = document.getElementById(id);
