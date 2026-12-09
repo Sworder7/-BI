@@ -489,6 +489,9 @@
   .kpi.alert-card::before { background: linear-gradient(180deg, var(--up), rgba(255, 77, 109, .05)); box-shadow: 0 0 12px rgba(255, 77, 109, .6); }
   .kpi.alert-card-clickable { cursor: pointer; }
   .kpi.alert-card-clickable:hover { filter: brightness(1.2); outline: 1px solid rgba(255,77,109,.5); }
+  td.alert-clickable { cursor: pointer; }
+  td.alert-clickable:hover { background: rgba(86,190,255,.10); }
+  td.alert-clickable:hover .chip { filter: brightness(1.3); }
   .kpi::after {
     content: ""; position: absolute; right: -1px; top: -1px; width: 12px; height: 12px;
     border-top: 1px solid var(--border-hi); border-right: 1px solid var(--border-hi);
@@ -1388,8 +1391,8 @@
       <div class="value" id="kpi-recharge">--</div>
       <div class="sub" id="kpi-recharge-sub">窗口期会员新增充值</div>
     </div>
-    <div class="kpi alert-card alert-card-clickable" id="kpi-alerts-card" title="点击查看告警明细">
-      <div class="label">近 7 天告警</div>
+    <div class="kpi alert-card alert-card-clickable" id="kpi-alerts-card" title="点击查看上周告警明细">
+      <div class="label">上周告警</div>
       <div class="value" id="kpi-alerts">--</div>
       <div class="sub" id="kpi-alerts-sub">按规则实时扫描</div>
     </div>
@@ -1672,7 +1675,7 @@
   </div>
 </div>
 
-<!-- 告警明细弹窗：点击 KPI「近7天告警」卡片展示当前筛选范围的告警明细 -->
+<!-- 告警明细弹窗：点击 KPI「上周告警」卡片或明细表告警标记，展示上周告警明细 -->
 <div class="overlay hidden" id="alert-detail-overlay">
   <div class="dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="alert-detail-title">
     <div class="review-head">
@@ -3429,18 +3432,24 @@
       "<span>涉及 " + (k.alert_store_count || 0) + " 店</span>";
   }
 
-  /* ---------- KPI 告警明细弹窗：点击「近7天告警」卡片展示当前筛选范围告警列表 ---------- */
+  /* ---------- 告警明细弹窗：KPI「上周告警」卡片 / 明细表告警标记共用 ---------- */
   var alertDetailOverlay = null;
-  function openAlertDetailOverlay() {
-    if (!alertDetailOverlay) alertDetailOverlay = document.getElementById('alert-detail-overlay');
-    if (!alertDetailOverlay) return;
-    alertDetailOverlay.classList.remove('hidden');
-    var list = state.alerts || [];
+  function alertWeekRange() {
+    var t = new Date();
+    var dow = (t.getDay() + 6) % 7;               // 周一 = 0
+    var thisMon = new Date(t.getFullYear(), t.getMonth(), t.getDate() - dow);
+    var ws = new Date(thisMon.getFullYear(), thisMon.getMonth(), thisMon.getDate() - 7);
+    var we = new Date(thisMon.getFullYear(), thisMon.getMonth(), thisMon.getDate() - 1);
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(ws.getMonth() + 1) + '-' + p(ws.getDate()) + '~' +
+           p(we.getMonth() + 1) + '-' + p(we.getDate());
+  }
+  function renderAlertDetail(list, storeTag) {
     var crit = list.filter(function (a) { return a.level === 'critical'; }).length;
     var warn = list.filter(function (a) { return a.level === 'warning'; }).length;
-    var storeTag = state.storeId === 'all' ? '全部门店' : storeLabel();
+    document.getElementById('alert-detail-title').textContent = storeTag + ' · 上周告警明细';
     document.getElementById('alert-detail-sub').textContent =
-      storeTag + ' · 最近 ' + list.length + ' 条告警（按最近抓取落库，同店同规则同日去重）';
+      storeTag + ' · ' + alertWeekRange() + ' 当周 ' + list.length + ' 条（同店同规则同日去重）';
     document.getElementById('alert-detail-empty').classList.add('hidden');
     document.getElementById('alert-detail-content').classList.remove('hidden');
     document.getElementById('alert-detail-chips').innerHTML =
@@ -3451,8 +3460,7 @@
       ? list.map(function (a) {
           var cls = a.level === 'critical' ? 'crit' : (a.level === 'warning' ? 'warn' : 'sys');
           var meta = '<span class="ra-rule">' + escapeHtml(alertRuleName(a.rule)) + '</span>' +
-            escapeHtml(a.store_name || '') + ' · ' +
-            (a.biz_date ? ' · 业务日 ' + escapeHtml(a.biz_date) : '') +
+            escapeHtml(a.store_name || '') + ' · 业务日 ' + escapeHtml(a.biz_date || '') +
             (a.created_at ? ' · ' + escapeHtml(String(a.created_at).slice(5, 16)) : '') +
             escapeHtml(alertValueText(a));
           return '<div class="report-alert ' + cls + '">' +
@@ -3461,7 +3469,25 @@
             escapeHtml(a.message || '') + '</div>' +
             '<div class="ra-meta">' + meta + '</div></div></div>';
         }).join('')
-      : '<div class="report-alert-empty">当前筛选范围暂无告警</div>';
+      : '<div class="report-alert-empty">' + storeTag + '上周暂无告警</div>';
+  }
+  function openAlertDetailOverlay(storeId, storeName) {
+    if (!alertDetailOverlay) alertDetailOverlay = document.getElementById('alert-detail-overlay');
+    if (!alertDetailOverlay) return;
+    alertDetailOverlay.classList.remove('hidden');
+    var sid = storeId || state.storeId;
+    var sname = storeName || (sid === 'all' ? '全部门店' : storeLabel());
+    if (sid === state.storeId || !storeId) {
+      renderAlertDetail(state.alerts || [], sname);   // 已按上周口径加载
+      return;
+    }
+    // 明细表点击单店：单独取该店上周告警，避免全量 50 条被截断
+    document.getElementById('alert-detail-empty').classList.remove('hidden');
+    document.getElementById('alert-detail-content').classList.add('hidden');
+    document.getElementById('alert-detail-empty').textContent = '加载中…';
+    getJson('api/alerts?limit=200&last_week=1&store_id=' + encodeURIComponent(sid))
+      .then(function (rows) { renderAlertDetail(rows || [], sname); })
+      .catch(function () { renderAlertDetail([], sname); });
   }
   function closeAlertDetailOverlay() {
     if (alertDetailOverlay) alertDetailOverlay.classList.add('hidden');
@@ -3694,7 +3720,9 @@
             : ' title="未导入该门店当月营收目标；点击查看详细进度"') + ">" +
           ((s.rev_target_pct !== null && s.rev_target_pct !== undefined)
             ? (s.rev_target_pct * 100).toFixed(1) + "%" : '<span class="muted">--</span>') + "</td>" +
-        "<td>" + alertChip(s.alert_level) + "</td>" +
+        '<td class="alert-clickable" data-alert-store="' + s.store_id +
+          '" data-alert-name="' + escapeHtml(s.store_name) +
+          '" title="点击查看该门店上周告警内容">' + alertChip(s.alert_level) + "</td>" +
         "</tr>";
     }).join("");
 
@@ -4146,7 +4174,7 @@
       getJson(allUrl),
       getJson(tableUrl),
       getJson(channelUrl),
-      getJson("api/alerts?limit=50&store_id=" + encodeURIComponent(state.storeId)),
+      getJson("api/alerts?limit=50&last_week=1&store_id=" + encodeURIComponent(state.storeId)),
       getJson("api/status"),
       getJson("api/stores"),
       getJson(intradayUrl),
@@ -5347,13 +5375,8 @@
   function alertLevelName(level) { return ALERT_LEVEL_NAMES[level] || '系统'; }
   function alertValueText(a) {
     if (a.value === null || a.value === undefined) return '';
-    var rule = a.rule || '';
-    if (rule.indexOf('wow_') === 0) {
-      // 新周环比规则 value 已是百分数（如 -33.8）；旧 wow_drop_* 是小数
-      var pct = rule.indexOf('wow_drop') === 0
-        ? Math.abs(Number(a.value)) * 100 : Math.abs(Number(a.value));
-      return ' · 跌幅 ' + pct.toFixed(1) + '%';
-    }
+    // 周环比告警消息里已逐周写明金额与跌幅，这里不再重复一遍「跌幅 X%」
+    if ((a.rule || '').indexOf('wow_') === 0) return '';
     return ' · ' + Number(a.value).toFixed(2);
   }
 
@@ -5536,6 +5559,12 @@
       if (b) showReportTab(b.getAttribute("data-tab"));
     });
     document.getElementById("tbody").addEventListener("click", function (e) {
+      var ad = e.target.closest ? e.target.closest("td.alert-clickable") : null;
+      if (ad) {
+        openAlertDetailOverlay(ad.getAttribute("data-alert-store"),
+                               ad.getAttribute("data-alert-name"));
+        return;
+      }
       var td = e.target.closest ? e.target.closest("td.store-report-clickable") : null;
       if (!td) return;
       openStoreReportOverlay(td.getAttribute("data-report-store"),
@@ -5543,10 +5572,10 @@
     });
   }
 
-  // KPI「近7天告警」卡片点击 → 告警明细弹窗
+  // KPI「上周告警」卡片点击 → 告警明细弹窗
   var alertCard = document.getElementById("kpi-alerts-card");
   if (alertCard) {
-    alertCard.addEventListener("click", openAlertDetailOverlay);
+    alertCard.addEventListener("click", function () { openAlertDetailOverlay(); });
   }
   var alertDetailEl = document.getElementById("alert-detail-overlay");
   if (alertDetailEl) {
@@ -5667,7 +5696,7 @@
   // 看板功能说明书（按模块）
   var GUIDE_SECTIONS = [
     { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
-    { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线；点店名弹出门店综合数据报告。' },
+    { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线；点店名弹出门店综合数据报告；点「告警」列标记弹出该门店上周告警明细。' },
     { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/近7天营业额与环比/近7天会员储值与环比/月营收与月储值完成率），其中近7天口径为最近7天合计并对比前7天；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细与该门店告警明细（级别/规则/业务日/消息）。数据来自 /api/store-report 聚合接口。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
     { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。点击评分数字可查看该门店近15天三平台评分走势图；美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
@@ -5675,13 +5704,18 @@
     { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头；点击客单价弹出独立弹窗，单条曲线展示近14天客单价走势。' },
     { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
     { h: '评分日报', p: '美团/点评与抖音两张评分日报卡片，展示各门店评分、新增中差评数、回复情况，按业务日动态更新。' },
-    { h: '告警与抓取状态', p: '严重告警/预警/抓取状态三类分区；抓取状态显示最近抓取时间与下次抓取倒计时；点击 KPI「近 7 天告警」卡片弹窗查看当前筛选范围的告警明细（级别、规则中文名、门店、业务日、消息、数值）。周环比规则：每周一算一次，对上周/上上周/上上上周/上上上上周四个完整自然周按门店合计营业额做滚动环比；连续3周下跌、连续2周累计跌超阈值（默认20%）、最新周跌超阈值 → 预警，消息写明各周区间与金额，阈值见 config.ini。零营业额为每日检测。' },
+    { h: '告警与抓取状态', p: '严重告警/预警/抓取状态三类分区；抓取状态显示最近抓取时间与下次抓取倒计时。KPI「上周告警」按上一个完整自然周（周一至周日）统计，点击卡片弹窗查看当前筛选范围的上周告警明细（级别、规则中文名、门店、业务日、消息）；明细表「告警」列同样可点击，查看该门店上周告警内容。周环比规则：每周一算一次，对最近四个完整自然周按门店合计营业额做滚动环比；连续3周下跌、连续2周累计跌超阈值（默认20%）、最新周跌超阈值 → 预警。消息按日期从旧到新排列，每周金额后紧跟相对上周的跌幅（如「11-16~11-22 ¥4.8万 → 11-23~11-29 ¥3.5万（跌26.0%）」），不再使用「上上上周」等易混淆称呼；阈值见 config.ini。零营业额为每日检测。' },
     { h: '数据操作', p: '「立即抓取」手动触发最新数据抓取；「生成日报」先抓取再生成宋式门店实时榜单并自动发送微信群；抓取完成后页面自动刷新，无需手动操作。' },
     { h: '局域网访问', p: '工作台运行于 http://192.168.1.45:5000，同一局域网设备可访问；生成日报与微信发送始终在 BI 服务所在本机执行。' }
   ];
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.12.0', date: '2026-12-09', tag: 'new', title: '告警文案与入口优化', items: [
+      '告警消息改为按日期从旧到新排列，每周金额后紧跟相对上周的跌幅，去掉「上上周/上上上周/上上上上周」等绕口称呼；明细弹窗不再重复展示跌幅数值。',
+      'KPI「近 7 天告警」改为「上周告警」，口径改为上一个完整自然周（按业务日过滤），卡片、弹窗与明细表告警标记保持同源。',
+      '门店全渠道数据明细「告警」列支持点击，弹出该门店上周告警明细（单店单独取数，不受全量条数截断影响）。'
+    ]},
     { v: 'v2.11.0', date: '2026-12-09', tag: 'fix', title: '周环比告警逻辑重构', items: [
       '周环比改为每周一计算一次（漏抓则本周首次抓取补算），对上周/上上周/上上上周/上上上上周四个完整自然周按门店合计做滚动环比，不再每天用「最新日 vs 7天前同一天」误报。',
       '预警规则：连续3周下跌、连续2周累计跌超20%、最新周跌超20%；告警消息写明各周日期区间与金额。历史告警已全量重建。',

@@ -79,6 +79,12 @@ def _fmt_money(v: float) -> str:
     return f'{v:.0f}'
 
 
+def _wk(bounds, value: float) -> str:
+    """单个周区间 + 金额，如 11-30~12-06 ¥3.0万（不带「上周/上上周」称呼）。"""
+    ws, we = bounds
+    return f'{ws[5:]}~{we[5:]} ¥{_fmt_money(value)}'
+
+
 def _ratio(cur: float, base: float):
     """环比 =（本期 - 基期）/ 基期；基期 <= 0 返回 None。"""
     if base is None or base <= 0:
@@ -145,26 +151,31 @@ def detect_weekly_wow(db: Database, rules: AlertConfig, run_monday=None,
                     'message': f'{name} {title}：{detail}',
                     'value': round(r1 * 100, 2)}
 
-        interval = (f'上周 {w1s[5:]}~{w1e[5:]} ¥{_fmt_money(s1)} / '
-                    f'上上周 {w2s[5:]}~{w2e[5:]} ¥{_fmt_money(s2)} / '
-                    f'上上上周 {w3s[5:]}~{w3e[5:]} ¥{_fmt_money(s3)} / '
-                    f'上上上上周 {w4s[5:]}~{w4e[5:]} ¥{_fmt_money(s4)}')
+        # 文案统一用「日期区间 + 金额 + 跌幅」逐周对应，不再堆「上上周/上上上上周」：
+        # 按时间从旧到新排列，箭头表示时间推进，每周跌幅就是相对箭头左边那周，
+        # 读者顺着读即可，不必自己对齐两组数字。
+        w1, w2, w3, w4 = weeks
 
         # 规则1：连续 3 周下跌
         if r3 is not None and r1 < 0 and r2 < 0 and r3 < 0:
-            alerts.append(mk('wow_3week_drop', '连续3周下跌',
-                             f'环比 {r1*100:.1f}% / {r2*100:.1f}% / {r3*100:.1f}%；' + interval))
+            detail = (f'{_wk(w4, s4)}（基准）'
+                      f' → {_wk(w3, s3)}（跌 {abs(r3)*100:.1f}%）'
+                      f' → {_wk(w2, s2)}（跌 {abs(r2)*100:.1f}%）'
+                      f' → {_wk(w1, s1)}（跌 {abs(r1)*100:.1f}%）')
+            alerts.append(mk('wow_3week_drop', '连续3周下跌', detail))
 
         # 规则2：连续 2 周下跌且两周累计跌幅超过阈值
         cum2 = _ratio(s1, s3)  # 上上周 → 上周 的累计跌幅
         if r1 < 0 and r2 < 0 and cum2 is not None and cum2 <= -threshold:
+            detail = (f'{_wk(w3, s3)} → {_wk(w2, s2)} → {_wk(w1, s1)}，'
+                      f'两周累计跌 {abs(cum2)*100:.1f}%')
             alerts.append(mk('wow_2week_drop20',
-                             f'连续2周下跌累计超{threshold*100:.0f}%',
-                             f'两周累计 {cum2*100:.1f}%（环比 {r1*100:.1f}% / {r2*100:.1f}%）；' + interval))
+                             f'连续2周累计跌超{threshold*100:.0f}%', detail))
 
         # 规则3：最新一周跌幅超过阈值
         if r1 <= -threshold:
+            detail = (f'{_wk(w2, s2)} → {_wk(w1, s1)}，'
+                      f'一周跌 {abs(r1)*100:.1f}%')
             alerts.append(mk('wow_lastweek_drop20',
-                             f'最新周下跌超{threshold*100:.0f}%',
-                             f'上周环比 {r1*100:.1f}%；' + interval))
+                             f'上周跌超{threshold*100:.0f}%', detail))
     return alerts

@@ -419,8 +419,8 @@ class Database:
                      biz_date=None, value=None, created_at=None):
         """写入告警；同店同规则同日去重，返回是否为新告警。
 
-        created_at 可选：历史回填时传对应周一的日期，使「近7天告警」口径
-        按真实产生时间过滤，而不是都堆在回填当天。
+        created_at 可选：历史回填时传对应周一的日期，保留真实产生时间；
+        看板「上周告警」口径按 biz_date 落在上一个完整自然周过滤。
         """
         with self.connect() as conn:
             cur = conn.execute(
@@ -1031,7 +1031,15 @@ class Database:
             row = conn.execute(sql, params).fetchone()
             return dict(row) if row else None
 
-    def alerts(self, limit=50, store_id='all'):
+    @staticmethod
+    def last_week_bounds():
+        """上一个完整自然周（周一~周日）的起止 ISO 日期。"""
+        today = date.today()
+        this_monday = today - timedelta(days=today.weekday())
+        return ((this_monday - timedelta(days=7)).isoformat(),
+                (this_monday - timedelta(days=1)).isoformat())
+
+    def alerts(self, limit=50, store_id='all', last_week=False):
         sql = ("SELECT a.id, a.created_at, a.level, a.rule, a.store_id,\n"
                "                        COALESCE(s.store_name, a.store_name, '系统') AS store_name,\n"
                "                        a.biz_date, a.message, a.value\n"
@@ -1039,6 +1047,10 @@ class Database:
                "                 LEFT JOIN stores s ON s.store_id = a.store_id\n"
                "                 WHERE 1 = 1")
         params = []
+        if last_week:
+            ws, we = self.last_week_bounds()
+            sql += ' AND a.biz_date BETWEEN ? AND ?'
+            params.extend([ws, we])
         if store_id and store_id != 'all':
             sql += ' AND a.store_id = ?'
             params.append(store_id)
@@ -1047,10 +1059,15 @@ class Database:
         with self.connect() as conn:
             return [dict(r) for r in conn.execute(sql, params)]
 
-    def alert_counts(self, days=7, store_id='all'):
-        cutoff = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
-        where = 'created_at >= ?'
-        params = [cutoff]
+    def alert_counts(self, days=7, store_id='all', last_week=False):
+        if last_week:
+            ws, we = self.last_week_bounds()
+            where = 'biz_date BETWEEN ? AND ?'
+            params = [ws, we]
+        else:
+            cutoff = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
+            where = 'created_at >= ?'
+            params = [cutoff]
         if store_id and store_id != 'all':
             where += ' AND store_id = ?'
             params.append(store_id)
@@ -1069,13 +1086,20 @@ class Database:
             counts['alert_count'] += row['c']
         return counts
 
-    def store_alert_levels(self, days=7):
-        """每门店最近 N 天的最高告警级别。"""
-        cutoff = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
+    def store_alert_levels(self, days=7, last_week=False):
+        """每门店告警最高级别；默认最近 N 天，last_week=True 则取上一个完整自然周。"""
+        if last_week:
+            ws, we = self.last_week_bounds()
+            where = 'biz_date BETWEEN ? AND ?'
+            params = [ws, we]
+        else:
+            cutoff = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
+            where = 'created_at >= ?'
+            params = [cutoff]
         with self.connect() as conn:
             rows = conn.execute(
-                'SELECT store_id, level FROM alerts WHERE created_at >= ? AND store_id IS NOT NULL',
-                (cutoff,)).fetchall()
+                f'SELECT store_id, level FROM alerts WHERE {where} AND store_id IS NOT NULL',
+                params).fetchall()
         best = {}
         for row in rows:
             sid = row['store_id']
@@ -1160,7 +1184,7 @@ class Database:
                 'latest_recharge': round(sum(r.get('recharge') or 0 for r in records
                                              if r['biz_date'] == latest_date), 2),
             })
-            kpi.update(self.alert_counts(7, store_id=store_id))
+            kpi.update(self.alert_counts(store_id=store_id, last_week=True))
         return {'kpi': kpi}
 
     def table(self, start, end, store_id='all'):
@@ -1185,7 +1209,7 @@ class Database:
             for rec in self.query_records(span[0], span[-1]):
                 prev_by_store[(rec.get('store_id'), rec.get('biz_date'))] = (
                     rec['revenue'], rec.get('guests', 0) or 0)
-        levels = self.store_alert_levels(7)
+        levels = self.store_alert_levels(last_week=True)
         rows = []
         for sid, recs in grouped.items():
             latest = recs[-1]

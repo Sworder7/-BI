@@ -375,7 +375,9 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
     @app.get('/api/alerts')
     def api_alerts():
         limit = min(200, max(1, int(request.args.get('limit', 50) or 50)))
-        return jsonify(db.alerts(limit, request.args.get('store_id', 'all')))
+        last_week = request.args.get('last_week', '').lower() in ('1', 'true', 'yes')
+        return jsonify(db.alerts(limit, request.args.get('store_id', 'all'),
+                                 last_week=last_week))
 
     @app.get('/api/mapconfig')
     def api_mapconfig():
