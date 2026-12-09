@@ -97,6 +97,36 @@ def _refresh_traffic(cfg: AppConfig, db: Database, dates: list,
     return result
 
 
+def _refresh_recharge_tiers(cfg: AppConfig, db: Database, dates: list,
+                            on_stage: Optional[Callable[[str, int], None]] = None) -> dict:
+    '''按营业日抓取报表 6.12.2 会员充值明细，写入各档位笔数。
+
+    失败只记日志，不影响营业额主抓取；档位数据缺失时弹窗按 0 展示。
+    '''
+    from scraper.crawler import PzcateringCrawler
+
+    crawler = PzcateringCrawler(cfg.site)
+    stores = crawler.fetch_stores()
+    name_to_id = {s.store_name: s.store_id for s in stores}
+    result = {'stores': 0, 'updated': 0, 'failures': []}
+    days = sorted(set(dates))
+    for idx, day in enumerate(days):
+        try:
+            by_name = crawler.fetch_recharge_tiers_day(day, stores)
+            mapping = {name_to_id[name]: tiers for name, tiers in by_name.items()
+                       if name in name_to_id}
+            result['updated'] += db.apply_recharge_tiers(day, mapping)
+            result['stores'] += len(mapping)
+            log.info('充值档位抓取 %s：%d 家门店', day, len(mapping))
+        except Exception as exc:
+            result['failures'].append(f'{day}: {exc}')
+            log.warning('充值档位抓取失败 %s：%s', day, exc)
+        if on_stage:
+            on_stage(f'充值档位 {idx + 1}/{len(days)} 天',
+                     95 + int((idx + 1) * 2 / max(1, len(days))))
+    return result
+
+
 def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
                     trigger: str = '手动') -> dict:
     '''执行一次完整抓取周期；抓取失败时记录日志并抛出异常。
@@ -150,6 +180,13 @@ def run_fetch_cycle(cfg: AppConfig, db: Database, weather=None, ratings=None,
                 on_stage=lambda stage, pct: _set_progress(stage=stage, progress=pct))
         except Exception as exc:
             log.warning('客流抓取阶段失败（不影响营业额）：%s', exc)
+        _set_progress(stage='充值档位抓取', progress=95)
+        try:
+            _refresh_recharge_tiers(
+                cfg, db, [r.biz_date for r in rows],
+                on_stage=lambda stage, pct: _set_progress(stage=stage, progress=pct))
+        except Exception as exc:
+            log.warning('充值档位抓取阶段失败（不影响营业额）：%s', exc)
     latest_date = max((r.biz_date for r in rows), default='')
     _save_snapshot(db, rows, latest_date)
     db.record_crawl_snapshot(rows, batch_ts=started, source='crawl')
