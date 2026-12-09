@@ -1643,8 +1643,10 @@ class Database:
     def recharge_detail(self, start, end, store_id='all', days=None):
         """会员储值弹窗整体数据：窗口期/当日储值金额与笔数、档位笔数、当月完成率。
 
-        days 为弹窗周期筛选（7/30/90 天）：给定时以库内最新业务日（不晚于昨天）
-        为锚点回算 start/end，与看板主日期窗口无关；不给定时沿用传入的 start/end。
+        days 为弹窗周期筛选（1/7/30/90 天）：days=1 表示当日；7/30/90 以库内
+        最新业务日（不晚于昨天）为锚点回算 start/end，与看板主日期窗口无关；
+        不给定时沿用传入的 start/end。「当日储值金额/笔数」始终取今天的数据，
+        不随所选窗口退化为窗口最后一天（昨天）。
         同时返回同窗口的逐店数据，供弹窗表格随筛选器同步刷新。
         """
         if days:
@@ -1653,8 +1655,8 @@ class Database:
                 row = conn.execute(
                     'SELECT MAX(biz_date) AS d FROM revenue_records').fetchone()
             latest_db = row['d'] if row else None
-            anchor = date.today() - timedelta(days=1)
-            if latest_db:
+            anchor = date.today() if days == 1 else date.today() - timedelta(days=1)
+            if days != 1 and latest_db:
                 try:
                     anchor = min(anchor, date.fromisoformat(latest_db))
                 except ValueError:
@@ -1678,11 +1680,16 @@ class Database:
                     tiers[r['tier']] = int(r['n'] or 0)
             tr = conn.execute('SELECT MIN(biz_date) AS d FROM recharge_tiers').fetchone()
             tier_start = tr['d'] if tr else None
-        latest_date = max((r['biz_date'] for r in records), default='')
-        latest_amount = sum(r.get('recharge') or 0 for r in records
-                            if r['biz_date'] == latest_date)
-        latest_count = sum(r.get('recharge_count') or 0 for r in records
-                           if r['biz_date'] == latest_date)
+        # 「当日」固定取今天，与所选窗口无关；今天尚未抓取到数据时回退到窗口内最新日
+        today = date.today().isoformat()
+        day_records = self.query_records(start=today, end=today, store_id=store_id)
+        if day_records:
+            latest_date = today
+        else:
+            latest_date = max((r['biz_date'] for r in records), default=today)
+            day_records = [r for r in records if r['biz_date'] == latest_date]
+        latest_amount = sum(r.get('recharge') or 0 for r in day_records)
+        latest_count = sum(r.get('recharge_count') or 0 for r in day_records)
 
         # 同窗口逐店数据：弹窗表格随周期筛选一起刷新
         grouped = {}
