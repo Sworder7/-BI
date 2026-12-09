@@ -594,6 +594,48 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         trend = db.rating_trend(sid, days=days)
         return jsonify(ok=True, days=days, **trend)
 
+    @app.get('/api/store-report')
+    def api_store_report():
+        """门店综合数据报告（点击明细表店名时一次拉取全部数据）。
+
+        返回 summary（窗口期核心指标与完成率快照）、revenue/spend/recharge
+        三条近 N 天趋势、rating 近15天评分走势、reviews 近7天差评、alerts
+        告警列表。end 为表格昨日基准日，避免当天未抓取的 0 值混入趋势。
+        """
+        sid = (request.args.get('store_id') or '').strip()
+        if not sid:
+            return jsonify(ok=False, message='缺少 store_id'), 400
+        try:
+            days = max(1, min(90, int(request.args.get('days') or 14)))
+        except ValueError:
+            days = 14
+        end_date = date.today()
+        if request.args.get('end'):
+            try:
+                end_date = date.fromisoformat(str(request.args.get('end'))[:10])
+            except (TypeError, ValueError):
+                pass
+        end_str = end_date.isoformat()
+        start = (end_date - timedelta(days=days - 1)).isoformat()
+        rows = db.table(start, end_str, sid)
+        _attach_target_completions(rows)
+        summary = rows[0] if rows else {}
+        return jsonify(
+            ok=True, store_id=sid,
+            store_name=summary.get('store_name', ''),
+            window={'start': start, 'end': end_str, 'days': days},
+            summary=summary,
+            revenue=db.channel_trend(sid, 'total', days=days, end=end_str),
+            spend=db.channel_trend(sid, 'spend', days=days, end=end_str),
+            recharge=db.channel_trend(sid, 'recharge', days=days, end=end_str),
+            rating=db.rating_trend(sid, days=15),
+            reviews={
+                'mt': db.recent_reviews(sid, platform=['meituan', 'dianping'], days=7),
+                'douyin': db.recent_reviews(sid, platform='douyin', days=7),
+            },
+            alerts=db.alerts(limit=20, store_id=sid),
+        )
+
     @app.get('/api/stores')
     def api_stores():
         return jsonify(db.stores())

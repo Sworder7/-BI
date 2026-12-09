@@ -256,6 +256,40 @@
   .trend-empty.hidden { display: none; }
   .trend-canvas-wrap { position: relative; height: 340px; }
   .trend-canvas-wrap.hidden { display: none; }
+  /* 门店综合数据报告弹窗 */
+  .report-dialog { max-width: 1080px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+  .report-body { padding: 16px 26px 26px; overflow-y: auto; flex: 1; }
+  .report-section { margin-bottom: 20px; }
+  .report-section:last-child { margin-bottom: 0; }
+  .report-sec-title { color: var(--text-2); font-size: calc(12px * var(--fs-scale)); letter-spacing: .08em; margin-bottom: 10px; border-left: 3px solid var(--accent, #38e1ff); padding-left: 8px; }
+  .report-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .report-card { padding: 12px 14px; border: 1px solid rgba(86,190,255,.18); border-radius: 8px; background: rgba(86,190,255,.05); }
+  .report-card .lbl { color: var(--text-2); font-size: calc(11px * var(--fs-scale)); margin-bottom: 5px; }
+  .report-card .val { font-size: calc(20px * var(--fs-scale)); font-weight: 600; color: #eaf6ff; line-height: 1.2; }
+  .report-card .sub { color: var(--text-2); font-size: calc(10px * var(--fs-scale)); margin-top: 4px; }
+  .report-card .val.up { color: var(--up); }
+  .report-card .val.down { color: var(--down); }
+  .report-issues { display: flex; flex-wrap: wrap; gap: 8px; min-height: 30px; }
+  .report-issue { padding: 6px 11px; border-radius: 14px; font-size: calc(12px * var(--fs-scale)); border: 1px solid transparent; }
+  .report-issue.bad { color: var(--up); background: var(--up-soft); border-color: rgba(255,77,109,.35); }
+  .report-issue.warn { color: #ffd166; background: rgba(255,209,102,.1); border-color: rgba(255,209,102,.3); }
+  .report-issue.good { color: var(--down); background: var(--down-soft); border-color: rgba(46,230,168,.3); }
+  .report-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .report-tab { padding: 6px 16px; border: 1px solid rgba(86,190,255,.22); border-radius: 6px; background: transparent; color: var(--text-2); font-size: calc(12px * var(--fs-scale)); cursor: pointer; }
+  .report-tab:hover { color: #eaf6ff; border-color: rgba(86,190,255,.5); }
+  .report-tab.active { color: #06121f; background: #38e1ff; border-color: #38e1ff; font-weight: 600; }
+  .report-chart-wrap { position: relative; height: 300px; }
+  .report-chart-pane { position: relative; height: 100%; }
+  .report-chart-pane.hidden { display: none; }
+  .report-pane-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: calc(13px * var(--fs-scale)); }
+  .report-pane-empty.hidden { display: none; }
+  .report-reviews { max-height: 190px; overflow-y: auto; border: 1px solid rgba(86,190,255,.14); border-radius: 8px; padding: 4px 12px; }
+  .report-review { padding: 8px 0; border-bottom: 1px solid rgba(86,190,255,.1); font-size: calc(12px * var(--fs-scale)); }
+  .report-review:last-child { border-bottom: none; }
+  .report-review .meta { color: var(--text-2); font-size: calc(11px * var(--fs-scale)); margin-bottom: 3px; }
+  .report-review .meta .star { color: #ffd166; }
+  .report-review .txt { color: #d9ecff; line-height: 1.5; }
+  .report-review-empty { padding: 16px; text-align: center; color: var(--down); font-size: calc(12px * var(--fs-scale)); }
   .progress-body { padding: 20px 24px 24px; }
   .progress-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 22px; }
   .progress-item { padding: 12px 14px; border: 1px solid rgba(86,190,255,.18); border-radius: 8px; background: rgba(86,190,255,.05); }
@@ -1564,6 +1598,51 @@
       <div class="trend-empty" id="spend-empty">加载中…</div>
       <div class="trend-canvas-wrap hidden" id="spend-canvas-wrap">
         <canvas id="chart-spend-trend"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 门店综合数据报告弹窗：点击店名展示核心指标、问题诊断与多图表 -->
+<div class="overlay hidden" id="store-report-overlay">
+  <div class="dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="report-title">
+    <div class="review-head">
+      <div>
+        <h3 id="report-title">门店数据报告</h3>
+        <div class="review-sub" id="report-sub"></div>
+      </div>
+      <button class="review-close" id="report-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="report-body">
+      <div class="trend-empty" id="report-empty">加载中…</div>
+      <div id="report-content" class="hidden">
+        <div class="report-section">
+          <div class="report-sec-title">核心指标</div>
+          <div class="report-cards" id="report-cards"></div>
+        </div>
+        <div class="report-section">
+          <div class="report-sec-title">问题诊断</div>
+          <div class="report-issues" id="report-issues"></div>
+        </div>
+        <div class="report-section">
+          <div class="report-sec-title">趋势图表</div>
+          <div class="report-tabs" id="report-tabs">
+            <button class="report-tab active" data-tab="revenue" type="button">营业额</button>
+            <button class="report-tab" data-tab="rating" type="button">评分</button>
+            <button class="report-tab" data-tab="spend" type="button">客单价</button>
+            <button class="report-tab" data-tab="recharge" type="button">会员储值</button>
+          </div>
+          <div class="report-chart-wrap">
+            <div class="report-chart-pane" id="report-pane-revenue"><canvas id="chart-report-revenue"></canvas></div>
+            <div class="report-chart-pane hidden" id="report-pane-rating"><canvas id="chart-report-rating"></canvas></div>
+            <div class="report-chart-pane hidden" id="report-pane-spend"><canvas id="chart-report-spend"></canvas></div>
+            <div class="report-chart-pane hidden" id="report-pane-recharge"><canvas id="chart-report-recharge"></canvas></div>
+          </div>
+        </div>
+        <div class="report-section">
+          <div class="report-sec-title">近7天差评 <span id="report-review-count"></span></div>
+          <div class="report-reviews" id="report-reviews"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -3463,7 +3542,9 @@
       var nameTitle = s.store_name + (zeroChg ? "（今日储值为 0）" : "");
       return "<tr" + (zeroChg ? ' class="zero-chg"' : "") + ">" +
         '<td><span class="rank-badge' + (idx < 3 ? " top" : "") + '">' + (idx + 1) + "</span></td>" +
-        '<td class="store-name" title="' + escapeHtml(nameTitle) + '">' +
+        '<td class="store-name store-report-clickable" data-report-store="' + s.store_id +
+          '" data-report-name="' + escapeHtml(s.store_name) +
+          '" title="' + escapeHtml(nameTitle) + '；点击查看门店综合数据报告">' +
           escapeHtml(s.store_name.replace(/十尾鲜/g, "")) + "</td>" +
         '<td class="wx" data-wx-city="' + escapeHtml(state.cityMap[s.store_id] || "") + '">--</td>' +
         '<td class="mom-clickable" data-mom-store="' + s.store_id +
@@ -5021,6 +5102,307 @@
     });
   }
 
+  /* ---------- 门店综合数据报告弹窗：点击店名展示核心指标、问题诊断与多图表 ---------- */
+  var srOverlay = document.getElementById("store-report-overlay");
+  var srEmpty = document.getElementById("report-empty");
+  var srContent = document.getElementById("report-content");
+  var srCharts = {};
+  var srData = null;
+
+  function closeStoreReportOverlay() {
+    if (srOverlay) srOverlay.classList.add("hidden");
+  }
+  function fmtPct1(v) {
+    if (v === null || v === undefined) return "--";
+    return (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+  }
+  function pctOrDash(v) {
+    return (v === null || v === undefined) ? "--" : (v * 100).toFixed(1) + "%";
+  }
+
+  function openStoreReportOverlay(storeId, storeName) {
+    if (!srOverlay) return;
+    document.getElementById("report-title").textContent = "门店数据报告 · " + (storeName || "");
+    document.getElementById("report-sub").textContent = "加载中…";
+    srEmpty.textContent = "加载中…";
+    srEmpty.classList.remove("hidden");
+    srContent.classList.add("hidden");
+    srOverlay.classList.remove("hidden");
+    srData = null;
+
+    var endParam = (state.yday && state.yday.date)
+      ? "&end=" + encodeURIComponent(state.yday.date) : "";
+    fetch("/api/store-report?store_id=" + encodeURIComponent(storeId) + "&days=14" + endParam)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j.ok) throw new Error((j && j.message) || "接口返回异常");
+        srData = j;
+        var s = j.summary || {}, w = j.window || {};
+        document.getElementById("report-sub").textContent =
+          (storeName || j.store_name || "") + " · 数据截至 " + (s.latest_date || w.end || "") +
+          " · 统计窗口 " + (w.start || "") + " ~ " + (w.end || "");
+        srEmpty.classList.add("hidden");
+        srContent.classList.remove("hidden");
+        renderReportCards(s);
+        renderReportIssues(j);
+        renderReportReviews(j.reviews || {});
+        var active = document.querySelector(".report-tab.active");
+        showReportTab(active ? active.getAttribute("data-tab") : "revenue");
+      })
+      .catch(function (err) {
+        srEmpty.classList.remove("hidden");
+        srContent.classList.add("hidden");
+        srEmpty.textContent = "加载失败：" + escHtml(err && err.message ? err.message : err);
+      });
+  }
+
+  function renderReportCards(s) {
+    var cards = [
+      { lbl: "最新日实收", val: fmtTrendMoney(s.latest_revenue || 0), sub: s.latest_date || "" },
+      { lbl: "日环比", val: fmtPct1(s.mom),
+        cls: (s.mom === null || s.mom === undefined) ? "" : (s.mom >= 0 ? "up" : "down"), sub: "对比前一日" },
+      { lbl: "客单价", val: (s.latest_spend === null || s.latest_spend === undefined) ? "--" : s.latest_spend.toFixed(1), sub: "元/人" },
+      { lbl: "线上占比", val: pctOrDash(s.online_pct), sub: "美团+抖音" },
+      { lbl: "窗口期营收", val: fmtTrendMoney(s.total_revenue || 0), sub: "近14天累计" },
+      { lbl: "会员储值", val: fmtTrendMoney(s.recharge || 0), sub: "近14天累计" },
+      { lbl: "月营收完成率", val: pctOrDash(s.rev_target_pct), sub: s.rev_target ? "目标 " + fmtTrendMoney(s.rev_target) : "未导入目标" },
+      { lbl: "月储值完成率", val: pctOrDash(s.chg_target_pct), sub: s.chg_target ? "目标 " + fmtTrendMoney(s.chg_target) : "未导入目标" }
+    ];
+    document.getElementById("report-cards").innerHTML = cards.map(function (c) {
+      return '<div class="report-card"><div class="lbl">' + c.lbl + '</div>' +
+        '<div class="val ' + (c.cls || "") + '">' + c.val + '</div>' +
+        '<div class="sub">' + (c.sub || "") + '</div></div>';
+    }).join("");
+  }
+
+  function renderReportIssues(j) {
+    var s = j.summary || {}, issues = [];
+    function add(level, text) { issues.push({ level: level, text: text }); }
+    var mom = s.mom;
+    if (mom !== null && mom !== undefined) {
+      if (mom <= -0.15) add("bad", "营业额环比大幅下滑 " + fmtPct1(mom));
+      else if (mom <= -0.05) add("warn", "营业额环比下滑 " + fmtPct1(mom));
+      else if (mom >= 0.15) add("good", "营业额环比增长 " + fmtPct1(mom));
+    }
+    var sp = s.latest_spend;
+    if (sp !== null && sp !== undefined) {
+      if (sp < 45) add("warn", "客单价偏低 " + sp.toFixed(1) + " 元/人");
+      else if (sp > 60) add("good", "客单价较高 " + sp.toFixed(1) + " 元/人");
+    }
+    var cur = (j.rating && j.rating.current) || {};
+    var pnames = { meituan: "美团", dianping: "大众点评", douyin: "抖音" };
+    Object.keys(pnames).forEach(function (p) {
+      var v = cur[p];
+      if (v === null || v === undefined) return;
+      if (v < 4.0) add("bad", pnames[p] + "评分偏低 " + v.toFixed(1));
+      else if (v < 4.3) add("warn", pnames[p] + "评分 " + v.toFixed(1) + " 待提升");
+      else add("good", pnames[p] + "评分良好 " + v.toFixed(1));
+    });
+    var rv = j.reviews || {};
+    var badN = (rv.mt || []).length + (rv.douyin || []).length;
+    if (badN > 5) add("bad", "近7天中差评 " + badN + " 条");
+    else if (badN > 0) add("warn", "近7天中差评 " + badN + " 条");
+    else add("good", "近7天无中差评");
+    if (!s.latest_recharge) add("warn", "最新日无新增储值");
+    var op = s.online_pct;
+    if (op !== null && op !== undefined && op < 0.25) add("warn", "线上占比偏低 " + pctOrDash(op));
+    var rp = s.rev_target_pct, ep = s.rev_expected_pct;
+    if (rp !== null && rp !== undefined && ep !== null && ep !== undefined) {
+      var gap = (rp - ep) * 100;
+      if (gap < -5) add("bad", "月营收进度落后 " + Math.abs(gap).toFixed(1) + " 个百分点");
+      else if (gap > 5) add("good", "月营收进度超前 " + gap.toFixed(1) + " 个百分点");
+    }
+    var alerts = j.alerts || [];
+    var critical = alerts.filter(function (a) { return a.level === "critical"; }).length;
+    if (critical > 0) add("bad", "近30天严重告警 " + critical + " 条");
+    else if (alerts.length) add("warn", "近30天告警 " + alerts.length + " 条");
+    if (!issues.length) add("good", "各项指标正常，暂无明显问题");
+    document.getElementById("report-issues").innerHTML = issues.map(function (i) {
+      return '<span class="report-issue ' + i.level + '">' + escHtml(i.text) + '</span>';
+    }).join("");
+  }
+
+  function renderReportReviews(reviews) {
+    var list = (reviews.mt || []).concat(reviews.douyin || [])
+      .sort(function (a, b) { return String(b.review_time || "").localeCompare(String(a.review_time || "")); })
+      .slice(0, 12);
+    document.getElementById("report-review-count").textContent = "（" + list.length + " 条）";
+    var box = document.getElementById("report-reviews");
+    if (!list.length) {
+      box.innerHTML = '<div class="report-review-empty">近7天暂无中差评</div>';
+      return;
+    }
+    var pname = { meituan: "美团", dianping: "大众点评", douyin: "抖音" };
+    box.innerHTML = list.map(function (r) {
+      return '<div class="report-review"><div class="meta">' +
+        (pname[r.platform] || r.platform || "") + ' · <span class="star">' + (r.star || "?") + '星</span> · ' +
+        escHtml((r.review_time || "").slice(0, 16)) + ' · ' + escHtml(r.nickname || "") + '</div>' +
+        '<div class="txt">' + escHtml(r.content || "") + '</div></div>';
+    }).join("");
+  }
+
+  function srSetPaneEmpty(tab, msg) {
+    var pane = document.getElementById("report-pane-" + tab);
+    var el = pane.querySelector(".report-pane-empty");
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "report-pane-empty";
+      pane.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+  function srClearPaneEmpty(tab) {
+    var el = document.getElementById("report-pane-" + tab).querySelector(".report-pane-empty");
+    if (el) el.classList.add("hidden");
+  }
+  function srMakeChart(id, cfg) {
+    cfg = adaptCfgForV2(cfg);
+    if (srCharts[id]) { srCharts[id].destroy(); srCharts[id] = null; }
+    srCharts[id] = new Chart(document.getElementById(id), cfg);
+  }
+  function srOptions(fmtVal, fmtTick, zeroBased) {
+    return {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: true, position: "top", labels: { boxWidth: 14, padding: 12, usePointStyle: true } },
+        tooltip: {
+          backgroundColor: "rgba(6,14,26,.94)", borderColor: "rgba(56,225,255,.4)", borderWidth: 1,
+          padding: 10, cornerRadius: 6,
+          callbacks: { label: function (c) {
+            var v = c.parsed && c.parsed.y;
+            return c.dataset.label + "：" + (v === null || v === undefined ? "--" : fmtVal(v));
+          } }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
+        y: { position: "left", beginAtZero: zeroBased !== false,
+             grid: { color: "rgba(86,190,255,.12)" }, ticks: { callback: fmtTick } }
+      }
+    };
+  }
+
+  function showReportTab(tab) {
+    ["revenue", "rating", "spend", "recharge"].forEach(function (t) {
+      var pane = document.getElementById("report-pane-" + t);
+      if (pane) pane.classList.toggle("hidden", t !== tab);
+    });
+    document.querySelectorAll(".report-tab").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-tab") === tab);
+    });
+    if (!srData) return;
+    if (tab === "revenue") srRenderRevenue();
+    else if (tab === "rating") srRenderRating();
+    else if (tab === "spend") srRenderSpend();
+    else if (tab === "recharge") srRenderRecharge();
+  }
+
+  function srRenderRevenue() {
+    var t = srData.revenue || {}, dates = t.dates || [];
+    if (!dates.length) { srSetPaneEmpty("revenue", "近14天暂无营业额数据"); return; }
+    srClearPaneEmpty("revenue");
+    var rev = (t.series && t.series.revenue) || [], base = (t.series && t.series.base_revenue) || [];
+    var mom = (t.series && t.series.mom) || [], vmax = 0;
+    rev.concat(base).forEach(function (v) { if (v !== null && v !== undefined) vmax = Math.max(vmax, Number(v)); });
+    var cfg = {
+      type: "line",
+      data: { labels: dates.map(function (d) { return d.slice(5); }), datasets: [
+        { label: "营业额（元）", data: rev, borderColor: "#a78bfa", backgroundColor: "rgba(167,139,250,.12)",
+          borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: false, order: 3 },
+        { label: "7天前营业额", data: base, borderColor: "#ffffff", backgroundColor: "#ffffff",
+          borderWidth: 2, pointRadius: 2, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: false, order: 2 },
+        { label: "环比", data: mom, yAxisID: "y1", borderColor: "#ff4d6d", backgroundColor: "#ff4d6d",
+          borderWidth: 2.5, pointRadius: 2, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: false, order: 1 }
+      ] },
+      options: srOptions(fmtTrendMoney, function (v) { return "¥" + v; }, true)
+    };
+    cfg.options.scales.y.max = Math.max(100, Math.ceil(vmax / 100) * 100);
+    cfg.options.scales.y.ticks.callback = function (v) { return "¥" + Number(v).toLocaleString("zh-CN"); };
+    cfg.options.scales.y1 = { position: "right", grid: { display: false },
+      ticks: { callback: function (v) { return (v * 100).toFixed(0) + "%"; } } };
+    srMakeChart("chart-report-revenue", cfg);
+  }
+
+  function srRenderRating() {
+    var t = srData.rating || {}, dates = t.dates || [];
+    if (!dates.length) { srSetPaneEmpty("rating", "近15天暂无评分数据"); return; }
+    srClearPaneEmpty("rating");
+    var series = t.series || {};
+    var colors = { meituan: "#ffd166", dianping: "#ff9f68", douyin: "#38e1ff" };
+    var names = { meituan: "美团", dianping: "大众点评", douyin: "抖音" };
+    var ds = Object.keys(colors).map(function (p) {
+      return { label: names[p], data: series[p] || [], borderColor: colors[p], backgroundColor: colors[p],
+        borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: false };
+    });
+    var cfg = { type: "line",
+      data: { labels: dates.map(function (d) { return d.slice(5); }), datasets: ds },
+      options: srOptions(function (v) { return Number(v).toFixed(1) + " 分"; },
+                         function (v) { return v; }, false) };
+    cfg.options.scales.y.min = 3;
+    cfg.options.scales.y.max = 5;
+    srMakeChart("chart-report-rating", cfg);
+  }
+
+  function srRenderSpend() {
+    var t = srData.spend || {}, dates = t.dates || [];
+    if (!dates.length) { srSetPaneEmpty("spend", "近14天暂无客单价数据"); return; }
+    srClearPaneEmpty("spend");
+    var vals = (t.series && t.series.revenue) || [], vmax = 0, vmin = Infinity;
+    vals.forEach(function (v) {
+      if (v !== null && v !== undefined) { vmax = Math.max(vmax, Number(v)); vmin = Math.min(vmin, Number(v)); }
+    });
+    var span = Math.max(5, (vmax - vmin) * 0.4);
+    var cfg = { type: "line",
+      data: { labels: dates.map(function (d) { return d.slice(5); }), datasets: [
+        { label: "客单价（元/人）", data: vals, borderColor: "#4ade80", backgroundColor: "rgba(74,222,128,.12)",
+          borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: true }
+      ] },
+      options: srOptions(function (v) { return Number(v).toFixed(1) + " 元/人"; },
+                         function (v) { return v; }, false) };
+    cfg.options.scales.y.min = Math.max(0, Math.floor((vmin - span) / 5) * 5);
+    cfg.options.scales.y.max = Math.ceil((vmax + span) / 5) * 5;
+    srMakeChart("chart-report-spend", cfg);
+  }
+
+  function srRenderRecharge() {
+    var t = srData.recharge || {}, dates = t.dates || [];
+    if (!dates.length) { srSetPaneEmpty("recharge", "近14天暂无会员储值数据"); return; }
+    srClearPaneEmpty("recharge");
+    var vals = (t.series && t.series.revenue) || [], base = (t.series && t.series.base_revenue) || [];
+    var vmax = 0;
+    vals.concat(base).forEach(function (v) { if (v !== null && v !== undefined) vmax = Math.max(vmax, Number(v)); });
+    var cfg = { type: "line",
+      data: { labels: dates.map(function (d) { return d.slice(5); }), datasets: [
+        { label: "会员储值（元）", data: vals, borderColor: "#ffd166", backgroundColor: "rgba(255,209,102,.12)",
+          borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: true, order: 2 },
+        { label: "7天前会员储值", data: base, borderColor: "#ffffff", backgroundColor: "#ffffff",
+          borderWidth: 2, pointRadius: 2, pointHoverRadius: 5, tension: .3, spanGaps: true, fill: false,
+          borderDash: [5, 4], order: 1 }
+      ] },
+      options: srOptions(fmtTrendMoney, function (v) { return "¥" + Number(v).toLocaleString("zh-CN"); }, true) };
+    cfg.options.scales.y.max = Math.max(100, Math.ceil(vmax / 100) * 100);
+    srMakeChart("chart-report-recharge", cfg);
+  }
+
+  if (srOverlay) {
+    document.getElementById("report-close").addEventListener("click", closeStoreReportOverlay);
+    srOverlay.addEventListener("click", function (e) {
+      if (e.target === srOverlay) closeStoreReportOverlay();
+    });
+    document.getElementById("report-tabs").addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest(".report-tab") : null;
+      if (b) showReportTab(b.getAttribute("data-tab"));
+    });
+    document.getElementById("tbody").addEventListener("click", function (e) {
+      var td = e.target.closest ? e.target.closest("td.store-report-clickable") : null;
+      if (!td) return;
+      openStoreReportOverlay(td.getAttribute("data-report-store"),
+                             td.getAttribute("data-report-name"));
+    });
+  }
+
   /* ---------- 月度进度详情弹窗：点击月储值/月营收完成率展示进度条与详细值 ---------- */
   var progOverlay = document.getElementById("progress-overlay");
   var progBody = document.getElementById("progress-body");
@@ -5121,7 +5503,7 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
       closeTrendOverlay(); closeChannelTrendOverlay(); closeSpendOverlay();
-      closeRechargeOverlay(); closeReviewOverlay(); closeProgressOverlay();
+      closeRechargeOverlay(); closeStoreReportOverlay(); closeReviewOverlay(); closeProgressOverlay();
     }
   });
 
@@ -5132,7 +5514,8 @@
   // 看板功能说明书（按模块）
   var GUIDE_SECTIONS = [
     { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
-    { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线。' },
+    { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线；点会员储值弹窗查看近14天储值与7天前储值两条曲线；点店名弹出门店综合数据报告。' },
+    { h: '门店综合数据报告', p: '点击明细表店名弹出：8 个核心数字卡片（最新日实收/环比/客单价/线上占比/窗口期营收/会员储值/月营收与月储值完成率）；问题诊断按红黄绿三级自动标注营收下滑、客单价偏低、平台评分偏低、近7天中差评、储值为 0、线上占比偏低、月进度落后与告警；趋势图表分营业额（当日/7天前/环比）、评分（美团/点评/抖音）、客单价、会员储值四个标签；底部列出近7天中差评明细。数据来自 /api/store-report 聚合接口。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
     { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。点击评分数字可查看该门店近15天三平台评分走势图；美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
     { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。点击月储值/月营收完成率弹出进度详情，展示目标、已完成、剩余、理论（应完成）进度与差额。' },
@@ -5146,6 +5529,11 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.9.0', date: '2026-12-09', tag: 'new', title: '门店综合数据报告', items: [
+      '点击明细表「店名」弹出门店综合报告：最新日实收/环比/客单价/线上占比/窗口期营收/会员储值/月度完成率共 8 个数字卡片。',
+      '「问题诊断」自动标注环比下滑、客单价偏低、评分偏低、中差评、储值为 0、线上占比低、月进度落后与告警，红/黄/绿分级显示。',
+      '趋势图表支持营业额（含7天前基准与环比）、评分（三平台）、客单价、会员储值四个标签页；下方列出近7天中差评明细。'
+    ]},
     { v: 'v2.8.1', date: '2026-12-09', tag: 'new', title: '会员储值走势弹窗', items: [
       '点击明细表「会员储值」（含合计行）弹出独立走势弹窗：近14天会员储值曲线 + 对应日期7天前会员储值基准曲线，共两条线。',
       '副标题显示最新业务日储值及7天前对比金额；/api/channel-trend 新增 recharge 口径。'
