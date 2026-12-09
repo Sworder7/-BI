@@ -162,10 +162,13 @@ def main() -> None:
     daily_ratings = DailyScheduler(hour=8, minute=0, fn=ratings.refresh_async,
                                    task_name='平台评分抓取')
 
-    def _first_fetch() -> bool:
-        '''执行启动时首轮抓取，返回是否成功。'''
+    def _first_fetch(force: bool = False) -> bool:
+        '''执行启动时首轮抓取，返回是否成功。
+
+        夜间静默时段内默认跳过（不访问餐行健）；--once 为显式命令，
+        传 force=True 强制执行。'''
         try:
-            scheduler.run_once()
+            scheduler.run_once(force=force)
             if cfg.site.mode == 'mock':
                 out = write_demo_data(db, cfg.display.period_days)
                 log.info('演示数据快照已导出：%s', out)
@@ -175,7 +178,7 @@ def main() -> None:
             return False
 
     if args.once:
-        first_ok = _first_fetch()
+        first_ok = _first_fetch(force=True)
         if mysql_sync:
             mysql_sync.sync_once()
         sys.exit(0 if first_ok else 1)

@@ -928,6 +928,7 @@ def _status(cfg: AppConfig, db: Database, scheduler) -> dict:
         'last_run_at': None,
         'next_run_at': None,
         'running': False,
+        'quiet_hours': None,
         'crawling': crawl['running'],
         'crawl_message': crawl['message'],
         'report': {'running': report['running'], 'ok': report['ok'],
@@ -949,6 +950,7 @@ def _status(cfg: AppConfig, db: Database, scheduler) -> dict:
         payload['last_run_at'] = snap.get('last_run_at')
         payload['next_run_at'] = snap.get('next_run_at')
         payload['running'] = bool(snap.get('running'))
+        payload['quiet_hours'] = snap.get('quiet_hours')
     return payload
 
 

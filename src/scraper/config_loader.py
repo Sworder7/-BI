@@ -73,6 +73,10 @@ class ScheduleConfig:
     backfill_batch_days: int = 7
     backfill_batch_pause: float = 10.0
     backfill_workers: int = 3
+    # 夜间静默时段：每天 [quiet_start_hour, quiet_end_hour) 不执行自动抓取
+    # （含启动首轮抓取）；跨午夜如 23→6 表示 23:00 至次日 06:00。手动抓取不受限。
+    quiet_start_hour: int = 23
+    quiet_end_hour: int = 6
 
 
 @dataclass
@@ -261,6 +265,8 @@ def load_config(path: str | Path) -> AppConfig:
         backfill_batch_days=max(1, _int(parser, 'schedule', 'backfill_batch_days', 7)),
         backfill_batch_pause=max(0.0, _float(parser, 'schedule', 'backfill_batch_pause', 10.0)),
         backfill_workers=max(1, _int(parser, 'schedule', 'backfill_workers', 3)),
+        quiet_start_hour=max(0, min(23, _int(parser, 'schedule', 'quiet_start_hour', 23))),
+        quiet_end_hour=max(0, min(23, _int(parser, 'schedule', 'quiet_end_hour', 6))),
     )
     alert = AlertConfig(
         webhook_url=parser.get('alert', 'webhook_url', fallback=''),

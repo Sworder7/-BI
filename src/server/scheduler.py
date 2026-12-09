@@ -13,6 +13,27 @@ log = get_logger('scheduler')
 _TIME_FMT = '%Y-%m-%d %H:%M:%S'
 
 
+def _in_quiet_hours(now: datetime, start: int, end: int) -> bool:
+    '''当前小时是否落在每天静默时段 [start, end) 内。
+
+    支持跨午夜（如 start=23, end=6 → 23:00 至次日 06:00）；
+    start == end 视为不启用静默。'''
+    if start == end:
+        return False
+    hour = now.hour
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end
+
+
+def _next_quiet_end(now: datetime, end: int) -> datetime:
+    '''静默期内下一个恢复时刻（当天或次日 end:00）。'''
+    moment = now.replace(hour=end, minute=0, second=0, microsecond=0)
+    if moment <= now:
+        moment += timedelta(days=1)
+    return moment
+
+
 class MonitorScheduler(threading.Thread):
     '''守护线程：每隔 interval_minutes 调用一次 worker。'''
 
@@ -21,15 +42,42 @@ class MonitorScheduler(threading.Thread):
         self.cfg = cfg
         self.worker = worker
         self.interval = max(1, cfg.schedule.interval_minutes) * 60
+        self.quiet_start = cfg.schedule.quiet_start_hour
+        self.quiet_end = cfg.schedule.quiet_end_hour
         self._stop = threading.Event()
         self.last_run_at = None
         self.last_result = None
         self.last_error = None
         self._current_started_at = None
 
+    def quiet_label(self) -> str:
+        return '%02d:00-%02d:00' % (self.quiet_start, self.quiet_end)
+
+    def is_quiet(self, now: datetime | None = None) -> bool:
+        '''当前是否处于夜间静默时段（只有自动抓取受此限制）。'''
+        return _in_quiet_hours(now or datetime.now(),
+                               self.quiet_start, self.quiet_end)
+
+    def quiet_info(self, now: datetime | None = None) -> dict:
+        '''给页面展示的静默状态：每日时段、当前是否生效、恢复时刻。'''
+        moment = now or datetime.now()
+        active = self.is_quiet(moment)
+        return {
+            'start': self.quiet_start,
+            'end': self.quiet_end,
+            'label': self.quiet_label(),
+            'active': active,
+            'resume_at': (_next_quiet_end(moment, self.quiet_end)
+                          .strftime(_TIME_FMT) if active else None),
+        }
+
     def run(self) -> None:
-        log.info('定时任务启动，间隔 %d 分钟', self.interval // 60)
+        log.info('定时任务启动，间隔 %d 分钟；夜间静默 %s 不自动抓取',
+                 self.interval // 60, self.quiet_label())
         while not self._stop.wait(self.interval):
+            if self.is_quiet():
+                log.info('夜间静默 %s，跳过本轮自动抓取', self.quiet_label())
+                continue
             try:
                 self.run_once()
             except Exception as exc:
@@ -37,11 +85,18 @@ class MonitorScheduler(threading.Thread):
                 log.error('定时抓取失败：%s', exc)
         log.info('定时任务已停止')
 
-    def run_once(self) -> dict:
+    def run_once(self, force: bool = False) -> dict:
         '''执行一次抓取（可在启动时直接调用）。
 
-        last_run_at 在 worker 结束后无论成败都会记录：失败时页面也能
-        看到「下次抓取」倒计时，而不是因为 next_run_at 为空无从预期。'''
+        静默时段内自动调用会跳过（不访问餐行健）；显式命令如 --once
+        可传 force=True 强制执行。last_run_at 在 worker 结束后无论成败
+        都会记录：失败时页面也能看到「下次抓取」倒计时。'''
+        if not force and self.is_quiet():
+            info = self.quiet_info()
+            log.info('夜间静默 %s，跳过抓取；%s 恢复',
+                     self.quiet_label(), info['resume_at'])
+            return {'skipped': True, 'reason': 'quiet_hours',
+                    'resume_at': info['resume_at']}
         self._current_started_at = utc_now_str()
         try:
             result = self.worker()
@@ -57,19 +112,30 @@ class MonitorScheduler(threading.Thread):
 
     def status(self) -> dict:
         next_run = None
-        base = self.last_run_at or self._current_started_at
-        if base:
-            try:
-                moment = datetime.strptime(base, _TIME_FMT) + timedelta(seconds=self.interval)
-                next_run = moment.strftime(_TIME_FMT)
-            except ValueError:
-                pass
+        now = datetime.now()
+        if self.is_quiet(now):
+            # 静默期内不会抓取：页面倒计时应指向恢复时刻，而不是早已过期的
+            # last_run + interval（否则前端按 20 秒反复刷新，造成无意义请求）
+            next_run = _next_quiet_end(now, self.quiet_end).strftime(_TIME_FMT)
+        else:
+            base = self.last_run_at or self._current_started_at
+            if base:
+                try:
+                    moment = datetime.strptime(base, _TIME_FMT) + timedelta(
+                        seconds=self.interval)
+                    if self.is_quiet(moment):
+                        # 下一次计划时间落在静默期 → 顺延到次日恢复时刻
+                        moment = _next_quiet_end(moment, self.quiet_end)
+                    next_run = moment.strftime(_TIME_FMT)
+                except ValueError:
+                    pass
         return {
             'running': self.is_alive(),
             'interval_minutes': self.interval // 60,
             'last_run_at': self.last_run_at,
             'last_error': self.last_error,
             'next_run_at': next_run,
+            'quiet_hours': self.quiet_info(now),
         }
 
 
