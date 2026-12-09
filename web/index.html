@@ -243,12 +243,32 @@
   /* 评分走势弹窗 */
   td.rt.rt-clickable { cursor: pointer; }
   td.rt.rt-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
+  td.mom-clickable { cursor: pointer; }
+  td.mom-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
+  td.prog-clickable { cursor: pointer; }
+  td.prog-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
   .trend-dialog { width: 100%; max-width: 760px; padding: 0; overflow: hidden; }
   .trend-body { padding: 18px 24px 22px; }
   .trend-empty { padding: 40px 0; text-align: center; color: var(--text-2); font-size: calc(13px * var(--fs-scale)); }
   .trend-empty.hidden { display: none; }
   .trend-canvas-wrap { position: relative; height: 340px; }
   .trend-canvas-wrap.hidden { display: none; }
+  .progress-body { padding: 20px 24px 24px; }
+  .progress-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 22px; }
+  .progress-item { padding: 12px 14px; border: 1px solid rgba(86,190,255,.18); border-radius: 8px; background: rgba(86,190,255,.05); }
+  .progress-item .lbl { color: var(--text-2); font-size: calc(11px * var(--fs-scale)); }
+  .progress-item .val { margin-top: 5px; font-size: calc(17px * var(--fs-scale)); font-weight: 700; }
+  .progress-item.hl .val { color: var(--up); }
+  .progress-item.low .val { color: var(--down); }
+  .progress-row { margin-bottom: 18px; }
+  .progress-row .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 7px; font-size: calc(12px * var(--fs-scale)); }
+  .progress-row .top .name { color: var(--text-2); }
+  .progress-row .top .value { font-weight: 700; }
+  .progress-track { height: 14px; border-radius: 8px; background: rgba(86,190,255,.12); overflow: hidden; }
+  .progress-fill { height: 100%; border-radius: 8px; background: linear-gradient(90deg, #22c55e, #38e1ff); transition: width .5s ease; }
+  .progress-fill.over { background: linear-gradient(90deg, #ffb84d, #ff4d6d); }
+  .progress-fill.ref { background: rgba(160,180,200,.5); }
+  .progress-note { padding: 12px 14px; border-radius: 8px; background: rgba(86,190,255,.06); color: var(--text-2); font-size: calc(12px * var(--fs-scale)); line-height: 1.7; }
   .review-dialog {
     width: 100%; max-width: 720px; max-height: 86vh; padding: 0;
     display: flex; flex-direction: column; overflow: hidden;
@@ -1508,6 +1528,39 @@
   </div>
 </div>
 
+<!-- 渠道环比走势弹窗：点击美团环比/抖音环比展示近14天实收与环比 -->
+<div class="overlay hidden" id="channel-trend-overlay">
+  <div class="dialog trend-dialog" role="dialog" aria-modal="true" aria-labelledby="channel-trend-title">
+    <div class="review-head">
+      <div>
+        <h3 id="channel-trend-title">实收与环比走势</h3>
+        <div class="review-sub" id="channel-trend-sub"></div>
+      </div>
+      <button class="review-close" id="channel-trend-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="trend-body">
+      <div class="trend-empty" id="channel-trend-empty">加载中…</div>
+      <div class="trend-canvas-wrap hidden" id="channel-trend-canvas-wrap">
+        <canvas id="chart-channel-trend"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 月度进度详情弹窗：点击月储值/月营收完成率展示进度条与详细值 -->
+<div class="overlay hidden" id="progress-overlay">
+  <div class="dialog trend-dialog" role="dialog" aria-modal="true" aria-labelledby="progress-title">
+    <div class="review-head">
+      <div>
+        <h3 id="progress-title">月度进度详情</h3>
+        <div class="review-sub" id="progress-sub"></div>
+      </div>
+      <button class="review-close" id="progress-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="progress-body" id="progress-body"></div>
+  </div>
+</div>
+
 <!-- 版本日志弹窗：功能说明书 + 版本升级日志 -->
 <div class="overlay hidden" id="version-overlay">
   <div class="dialog version-dialog" role="dialog" aria-modal="true" aria-labelledby="version-title">
@@ -2010,7 +2063,7 @@
         callbacks: tt.callbacks ? {
           label: function (t) {
             var fake = {
-              dataset: { label: t._chart && t._chart.data.datasets[t.datasetIndex] ? t._chart.data.datasets[t.datasetIndex].label : "" },
+              dataset: (t._chart && t._chart.data.datasets[t.datasetIndex]) || { label: "" },
               parsed: { y: t.value }, dataIndex: t.index
             };
             return tt.callbacks.label(fake);
@@ -2019,12 +2072,21 @@
       };
     }
     if (o.scales && (o.scales.x || o.scales.y)) {
+      var yAxes = [{
+        gridLines: { color: (o.scales.y && o.scales.y.grid && o.scales.y.grid.color) || GRID_COLOR },
+        ticks: (o.scales.y && o.scales.y.ticks) || {}
+      }];
+      // 双轴图表（实收 + 环比）：右轴单独配置，避免 v2 下环比线被实收金额压平
+      if (o.scales.y1) {
+        yAxes.push({
+          position: "right",
+          gridLines: { display: false },
+          ticks: o.scales.y1.ticks || {}
+        });
+      }
       v2o.scales = {
         xAxes: [{ gridLines: { display: !(o.scales.x && o.scales.x.grid && o.scales.x.grid.display === false) } }],
-        yAxes: [{
-          gridLines: { color: (o.scales.y && o.scales.y.grid && o.scales.y.grid.color) || GRID_COLOR },
-          ticks: (o.scales.y && o.scales.y.ticks) || {}
-        }]
+        yAxes: yAxes
       };
     }
     if (o.cutout !== undefined) v2o.cutoutPercentage = parseInt(o.cutout, 10) || 50;
@@ -3380,33 +3442,45 @@
           (s.recharge ? fmtMoney(s.recharge)
             : (zeroChg ? fmtMoney(0) : '<span class="muted">0</span>')) + "</td>" +
         "<td>" + onlinePct + "</td>" +
-        '<td class="' + momCls(ydayMtMom(s)) + '" title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
-          ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + '">' +
+        '<td class="' + momCls(ydayMtMom(s)) + ' mom-clickable" data-mom-store="' + s.store_id +
+          '" data-mom-platform="meituan" data-mom-name="' + escapeHtml(s.store_name) +
+          '" title="昨日美团实收 ' + fmtMoney(chanVal(state.yday.mtRev, s)) +
+          ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.mtPrev, s)) + ' · 点击查看近14天走势">' +
           momText(ydayMtMom(s)) + "</td>" +
-        '<td class="' + momCls(ydayDyMom(s)) + '" title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
-          ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + '">' +
+        '<td class="' + momCls(ydayDyMom(s)) + ' mom-clickable" data-mom-store="' + s.store_id +
+          '" data-mom-platform="douyin" data-mom-name="' + escapeHtml(s.store_name) +
+          '" title="昨日抖音实收 ' + fmtMoney(chanVal(state.yday.dyRev, s)) +
+          ' · ' + prevLabel + ' ' + fmtMoney(chanVal(state.yday.dyPrev, s)) + ' · 点击查看近14天走势">' +
           momText(ydayDyMom(s)) + "</td>" +
         '<td class="rt rt-clickable" data-rt-store="' + s.store_id + '" data-rt-platform="meituan" data-rt-name="' + escapeHtml(s.store_name) + '" title="点击查看近15天评分走势">--</td>' +
         '<td class="rt rt-clickable" data-rt-store="' + s.store_id + '" data-rt-platform="dianping" data-rt-name="' + escapeHtml(s.store_name) + '" title="点击查看近15天评分走势">--</td>' +
         '<td class="rt rt-clickable" data-rt-store="' + s.store_id + '" data-rt-platform="douyin" data-rt-name="' + escapeHtml(s.store_name) + '" title="点击查看近15天评分走势">--</td>' +
         '<td class="mid mid-clickable" data-mid-store="' + s.store_id + '" data-mid-platform="mt" data-mid-name="' + escapeHtml(s.store_name) + '" title="点击查看近7天差评内容（美团+点评）">--</td>' +
         '<td class="mid mid-clickable" data-mid-store="' + s.store_id + '" data-mid-platform="douyin" data-mid-name="' + escapeHtml(s.store_name) + '" title="点击查看近7天差评内容（抖音）">--</td>' +
-        "<td" + (s.chg_target_pct !== null && s.chg_target_pct !== undefined
-          ? (s.chg_target_pct < theory
-              ? ' class="chg-below" title="本月1日至今累计储值 ÷ 当月储值目标 ' + fmtMoney(s.chg_target) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，未达进度"'
-              : ' class="chg-above" title="本月1日至今累计储值 ÷ 当月储值目标 ' + fmtMoney(s.chg_target) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，已达进度"')
-          : ' title="未导入该门店当月储值目标"') + ">" +
+        '<td class="' + ((s.chg_target_pct !== null && s.chg_target_pct !== undefined)
+          ? (s.chg_target_pct < theory ? 'chg-below' : 'chg-above') : '') + ' prog-clickable"' +
+          ' data-prog-kind="chg" data-prog-store="' + s.store_id + '" data-prog-name="' + escapeHtml(s.store_name) + '"' +
+          (s.chg_target_pct !== null && s.chg_target_pct !== undefined
+            ? (s.chg_target_pct < theory
+                ? ' title="本月1日至今累计储值 ÷ 当月储值目标 ' + fmtMoney(s.chg_target) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，未达进度；点击查看详细进度"'
+                : ' title="本月1日至今累计储值 ÷ 当月储值目标 ' + fmtMoney(s.chg_target) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，已达进度；点击查看详细进度"')
+            : ' title="未导入该门店当月储值目标；点击查看详细进度"') + ">" +
           ((s.chg_target_pct !== null && s.chg_target_pct !== undefined)
             ? (s.chg_target_pct * 100).toFixed(1) + "%" : '<span class="muted">--</span>') + "</td>" +
-        "<td" + (s.rev_target_pct !== null && s.rev_target_pct !== undefined
-          ? (s.rev_expected_pct !== null && s.rev_expected_pct !== undefined
-              ? (s.rev_target_pct > s.rev_expected_pct
-                  ? ' class="chg-above" title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + ' · 应完成 ' + (s.rev_expected_pct * 100).toFixed(1) + '%（应完成 ' + fmtMoney(s.rev_expected_amount) + '），超出进度"'
-                  : s.rev_target_pct < s.rev_expected_pct
-                    ? ' class="chg-below" title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + ' · 应完成 ' + (s.rev_expected_pct * 100).toFixed(1) + '%（应完成 ' + fmtMoney(s.rev_expected_amount) + '），落后进度"'
-                    : ' title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + ' · 与应完成 ' + (s.rev_expected_pct * 100).toFixed(1) + '% 持平"')
-              : ' title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + '"')
-          : ' title="未导入该门店当月营收目标"') + ">" +
+        '<td class="' + ((s.rev_target_pct !== null && s.rev_target_pct !== undefined)
+          ? ((s.rev_expected_pct !== null && s.rev_expected_pct !== undefined)
+              ? (s.rev_target_pct > s.rev_expected_pct ? 'chg-above'
+                : (s.rev_target_pct < s.rev_expected_pct ? 'chg-below' : '')) : '') : '') + ' prog-clickable"' +
+          ' data-prog-kind="rev" data-prog-store="' + s.store_id + '" data-prog-name="' + escapeHtml(s.store_name) + '"' +
+          (s.rev_target_pct !== null && s.rev_target_pct !== undefined
+            ? (s.rev_expected_pct !== null && s.rev_expected_pct !== undefined
+                ? (s.rev_target_pct > s.rev_expected_pct
+                    ? ' title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + ' · 应完成 ' + (s.rev_expected_pct * 100).toFixed(1) + '%（应完成 ' + fmtMoney(s.rev_expected_amount) + '），超出进度；点击查看详细进度"'
+                    : s.rev_target_pct < s.rev_expected_pct
+                      ? ' title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + ' · 应完成 ' + (s.rev_expected_pct * 100).toFixed(1) + '%（应完成 ' + fmtMoney(s.rev_expected_amount) + '），落后进度；点击查看详细进度"'
+                      : ' title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + ' · 与应完成 ' + (s.rev_expected_pct * 100).toFixed(1) + '% 持平；点击查看详细进度"')
+                : ' title="本月1日至今累计营收 ÷ 当月营收目标 ' + fmtMoney(s.rev_target) + '；点击查看详细进度"')
+            : ' title="未导入该门店当月营收目标；点击查看详细进度"') + ">" +
           ((s.rev_target_pct !== null && s.rev_target_pct !== undefined)
             ? (s.rev_target_pct * 100).toFixed(1) + "%" : '<span class="muted">--</span>') + "</td>" +
         "<td>" + alertChip(s.alert_level) + "</td>" +
@@ -3515,20 +3589,18 @@
       '<td title="列内 ' + agg.dyr.length + ' 家有值门店评分的平均">' + footDyr + "</td>" +
       '<td title="当前筛选范围列内求和（' + agg.mtnC + ' 家有数据）">' + footMtn + "</td>" +
       '<td title="当前筛选范围列内求和（' + agg.dynC + ' 家有数据）">' + footDyn + "</td>" +
-      '<td' + (chgPctVal !== null
-        ? (chgPctVal < theory
-            ? ' class="chg-below" title="整体口径：' + chgCount + ' 家有目标门店本月累计储值 ÷ 目标合计 ' + fmtMoney(chgTargetSum) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，未达进度"'
-            : ' class="chg-above" title="整体口径：' + chgCount + ' 家有目标门店本月累计储值 ÷ 目标合计 ' + fmtMoney(chgTargetSum) + ' · 理论进度 ' + (theory * 100).toFixed(1) + '%，已达进度"')
-        : ' title="整体口径：' + chgCount + ' 家有目标门店本月累计储值 ÷ 目标合计 ' + fmtMoney(chgTargetSum) + '"') + ">" + footChg + "</td>" +
-      "<td" + (revTargetSum > 0
-        ? (expPctVal !== null
-            ? (revDoneSum / revTargetSum > expPctVal
-                ? ' class="chg-above" title="整体口径：' + revCount + ' 家有目标门店本月累计营收 ÷ 目标合计 ' + fmtMoney(revTargetSum) + ' · 应完成 ' + (expPctVal * 100).toFixed(1) + '%（应完成 ' + fmtMoney(expSum) + '），超出进度"'
-                : revDoneSum / revTargetSum < expPctVal
-                  ? ' class="chg-below" title="整体口径：' + revCount + ' 家有目标门店本月累计营收 ÷ 目标合计 ' + fmtMoney(revTargetSum) + ' · 应完成 ' + (expPctVal * 100).toFixed(1) + '%（应完成 ' + fmtMoney(expSum) + '），落后进度"'
-                  : ' title="整体口径：' + revCount + ' 家有目标门店本月累计营收 ÷ 目标合计 ' + fmtMoney(revTargetSum) + ' · 与应完成 ' + (expPctVal * 100).toFixed(1) + '% 持平"')
-            : ' title="整体口径：' + revCount + ' 家有目标门店本月累计营收 ÷ 目标合计 ' + fmtMoney(revTargetSum) + '"')
-        : ' title="整体口径：' + revCount + ' 家有目标门店本月累计营收 ÷ 目标合计 ' + fmtMoney(revTargetSum) + '"') + ">" + footRev + "</td>" +
+      '<td class="' + (chgPctVal !== null ? (chgPctVal < theory ? 'chg-below' : 'chg-above') : '') + ' prog-clickable"' +
+        ' data-prog-kind="chg" data-prog-store="all" data-prog-name="合计（当前筛选范围）"' +
+        ' data-prog-target="' + chgTargetSum + '" data-prog-pct="' + (chgPctVal === null ? '' : chgPctVal) + '"' +
+        ' data-prog-ref="' + theory + '"' +
+        ' title="整体口径：' + chgCount + ' 家有目标门店本月累计储值 ÷ 目标合计 ' + fmtMoney(chgTargetSum) + '；点击查看详细进度">' + footChg + "</td>" +
+      '<td class="' + (revTargetSum > 0 && expPctVal !== null
+          ? (revDoneSum / revTargetSum > expPctVal ? 'chg-above'
+            : (revDoneSum / revTargetSum < expPctVal ? 'chg-below' : '')) : '') + ' prog-clickable"' +
+        ' data-prog-kind="rev" data-prog-store="all" data-prog-name="合计（当前筛选范围）"' +
+        ' data-prog-target="' + revTargetSum + '" data-prog-pct="' + (revTargetSum > 0 ? revDoneSum / revTargetSum : '') + '"' +
+        ' data-prog-ref="' + (expPctVal === null ? '' : expPctVal) + '" data-prog-refamt="' + expSum + '"' +
+        ' title="整体口径：' + revCount + ' 家有目标门店本月累计营收 ÷ 目标合计 ' + fmtMoney(revTargetSum) + '；点击查看详细进度">' + footRev + "</td>" +
       "<td>--</td></tr>";
 
     var arrows = {};
@@ -4497,8 +4569,242 @@
       openTrendOverlay(sid, name, plat);
     });
   }
+  /* ---------- 渠道环比走势弹窗：点击美团/抖音环比展示近14天实收与环比 ---------- */
+  var chOverlay = document.getElementById("channel-trend-overlay");
+  var chSub = document.getElementById("channel-trend-sub");
+  var chEmpty = document.getElementById("channel-trend-empty");
+  var chWrap = document.getElementById("channel-trend-canvas-wrap");
+  var chChart = null;
+
+  function closeChannelTrendOverlay() {
+    if (chOverlay) chOverlay.classList.add("hidden");
+  }
+
+  function fmtTrendMoney(v) {
+    return "¥" + Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function openChannelTrendOverlay(storeId, platform, storeName) {
+    if (!chOverlay) return;
+    var label = platform === "douyin" ? "抖音" : "美团";
+    var accent = platform === "douyin" ? "#38e1ff" : "#ffd166";
+    chSub.textContent = (storeName || "") + " · " + label + "近14天实收与环比（环比对比7天前）";
+    chEmpty.textContent = "加载中…";
+    chEmpty.classList.remove("hidden");
+    chWrap.classList.add("hidden");
+    chOverlay.classList.remove("hidden");
+
+    // 截止日对齐明细表的昨日基准日，避免当天尚未抓取的 0 值混入曲线
+    var endParam = (state.yday && state.yday.date)
+      ? "&end=" + encodeURIComponent(state.yday.date) : "";
+    fetch("/api/channel-trend?store_id=" + encodeURIComponent(storeId) +
+          "&platform=" + encodeURIComponent(platform) + "&days=14" + endParam)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j.ok) throw new Error((j && j.message) || "接口返回异常");
+        var dates = j.dates || [];
+        if (!dates.length) {
+          chEmpty.textContent = "该门店近14天暂无" + label + "实收数据";
+          return;
+        }
+        var revenue = (j.series && j.series.revenue) || [];
+        var momRaw = (j.series && j.series.mom) || [];
+        // 环比后端为小数，转换为百分比；缺失保留 null 以便折线断点
+        var mom = momRaw.map(function (v) {
+          return (v === null || v === undefined) ? null : Number((v * 100).toFixed(1));
+        });
+        var latest = j.latest || {};
+        var momCount = mom.filter(function (v) { return v !== null && v !== undefined; }).length;
+        chSub.textContent = (storeName || "") + " · " + label + "近14天实收与环比" +
+          (latest.date ? " · " + latest.date + " " + fmtTrendMoney(latest.revenue) : "") +
+          (latest.mom === null || latest.mom === undefined ? ""
+            : " · 环比 " + (latest.mom > 0 ? "+" : "") + (latest.mom * 100).toFixed(1) + "%（对比7天前）") +
+          (momCount === 0 ? " · 该店有效数据不足，暂无7天环比基准" : "");
+        chEmpty.classList.add("hidden");
+        chWrap.classList.remove("hidden");
+
+        var revMax = 0, momMax = 1;
+        revenue.forEach(function (v) { if (v !== null && v !== undefined) revMax = Math.max(revMax, Number(v)); });
+        mom.forEach(function (v) { if (v !== null && v !== undefined) momMax = Math.max(momMax, Math.abs(v)); });
+        var revCeil = Math.max(100, Math.ceil(revMax / 100) * 100);
+
+        var cfg = {
+          type: "line",
+          data: {
+            labels: dates.map(function (d) { return d.slice(5); }),
+            datasets: [
+              {
+                label: label + "实收（元）", data: revenue, yAxisID: "y",
+                borderColor: accent, backgroundColor: accent,
+                borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5,
+                tension: 0.3, spanGaps: true, fill: true
+              },
+              {
+                label: "环比（vs 7天前）", data: mom, yAxisID: "y1",
+                borderColor: "#ff7a90", backgroundColor: "#ff7a90",
+                borderWidth: 2, pointRadius: 2, pointHoverRadius: 5,
+                tension: 0.3, spanGaps: true, fill: false, borderDash: [5, 4]
+              }
+            ]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { display: true, position: "top", labels: { boxWidth: 14, padding: 12, usePointStyle: true } },
+              tooltip: {
+                backgroundColor: "rgba(6,14,26,.94)", borderColor: "rgba(56,225,255,.4)", borderWidth: 1,
+                padding: 10, cornerRadius: 6,
+                callbacks: { label: function (c) {
+                  var v = c.parsed && c.parsed.y;
+                  if (v === null || v === undefined) return c.dataset.label + "：--";
+                  if (c.dataset.yAxisID === "y1") {
+                    return c.dataset.label + "：" + (v > 0 ? "+" : "") + Number(v).toFixed(1) + "%";
+                  }
+                  return c.dataset.label + "：" + fmtTrendMoney(v);
+                } }
+              }
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
+              y: { position: "left", beginAtZero: true, max: revCeil,
+                   grid: { color: "rgba(86,190,255,.12)" },
+                   ticks: { callback: function (v) { return "¥" + v; } } },
+              y1: { position: "right", min: -Math.ceil(momMax / 10) * 10 - 10,
+                    max: Math.ceil(momMax / 10) * 10 + 10,
+                    grid: { display: false },
+                    ticks: { callback: function (v) { return v + "%"; } } }
+            }
+          }
+        };
+        cfg = adaptCfgForV2(cfg);
+        var canvas = document.getElementById("chart-channel-trend");
+        if (chChart) { chChart.destroy(); chChart = null; }
+        chChart = new Chart(canvas, cfg);
+      })
+      .catch(function (err) {
+        chEmpty.classList.remove("hidden");
+        chWrap.classList.add("hidden");
+        chEmpty.textContent = "加载失败：" + escHtml(err && err.message ? err.message : err);
+      });
+  }
+
+  if (chOverlay) {
+    document.getElementById("channel-trend-close").addEventListener("click", closeChannelTrendOverlay);
+    chOverlay.addEventListener("click", function (e) {
+      if (e.target === chOverlay) closeChannelTrendOverlay();
+    });
+    // 事件委托：表格重绘后仍有效
+    document.getElementById("tbody").addEventListener("click", function (e) {
+      var td = e.target.closest ? e.target.closest("td.mom-clickable") : null;
+      if (!td) return;
+      var sid = td.getAttribute("data-mom-store");
+      var plat = td.getAttribute("data-mom-platform");
+      var name = td.getAttribute("data-mom-name");
+      openChannelTrendOverlay(sid, plat, name);
+    });
+  }
+  /* ---------- 月度进度详情弹窗：点击月储值/月营收完成率展示进度条与详细值 ---------- */
+  var progOverlay = document.getElementById("progress-overlay");
+  var progBody = document.getElementById("progress-body");
+  var progTitle = document.getElementById("progress-title");
+  var progSub = document.getElementById("progress-sub");
+
+  function closeProgressOverlay() {
+    if (progOverlay) progOverlay.classList.add("hidden");
+  }
+
+  function numOrNull(v) {
+    return (v === null || v === undefined || v === "" || isNaN(v)) ? null : Number(v);
+  }
+
+  function openProgressOverlay(td) {
+    if (!progOverlay) return;
+    var kind = td.getAttribute("data-prog-kind");
+    var sid = td.getAttribute("data-prog-store");
+    var name = td.getAttribute("data-prog-name") || "";
+    var isAll = sid === "all";
+    var row = null;
+    if (!isAll) {
+      (state.tableView || []).some(function (s) {
+        if (String(s.store_id) === String(sid)) { row = s; return true; }
+        return false;
+      });
+    }
+    var target = row ? numOrNull(row[kind === "chg" ? "chg_target" : "rev_target"])
+                     : numOrNull(td.getAttribute("data-prog-target"));
+    var pct = row ? numOrNull(row[kind === "chg" ? "chg_target_pct" : "rev_target_pct"])
+                  : numOrNull(td.getAttribute("data-prog-pct"));
+    var now = new Date();
+    var month = now.getFullYear() + "年" + (now.getMonth() + 1) + "月";
+    var refPct, refAmt, refName;
+    if (kind === "chg") {
+      var dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      refPct = isAll ? numOrNull(td.getAttribute("data-prog-ref")) : now.getDate() / dim;
+      refName = "理论进度（" + now.getDate() + "/" + dim + " 天）";
+      refAmt = target !== null ? target * refPct : null;
+    } else {
+      refPct = row ? numOrNull(row.rev_expected_pct)
+                   : numOrNull(td.getAttribute("data-prog-ref"));
+      refAmt = row ? numOrNull(row.rev_expected_amount)
+                   : numOrNull(td.getAttribute("data-prog-refamt"));
+      refName = "应完成进度（按当月逐日目标）";
+    }
+    progTitle.textContent = kind === "chg" ? "月储值完成率详情" : "月营收完成率详情";
+    progSub.textContent = name + " · " + month + (isAll ? " · 当前筛选范围合计" : "");
+
+    if (target === null || pct === null || target <= 0) {
+      progBody.innerHTML = '<div class="progress-note">该门店当月目标未导入或目标为 0，暂无进度数据。请在目标管理中导入当月计划。</div>';
+      progOverlay.classList.remove("hidden");
+      return;
+    }
+    var done = target * pct;
+    var remain = Math.max(0, target - done);
+    var gap = refPct === null ? null : pct - refPct;
+    var actualCls = (gap !== null && gap > 0) ? "over" : "";
+    var statusText = gap === null
+      ? "暂无时间进度基准"
+      : (gap > 0 ? "超前时间进度 " + (gap * 100).toFixed(1) + " 个百分点"
+        : gap < 0 ? "落后时间进度 " + Math.abs(gap * 100).toFixed(1) + " 个百分点"
+        : "与时间进度持平");
+    var pctTxt = (pct * 100).toFixed(1) + "%";
+    var refTxt = refPct === null ? "--" : (refPct * 100).toFixed(1) + "%";
+    var refWidth = refPct === null ? 0 : Math.min(100, Math.max(0, refPct * 100));
+    progBody.innerHTML =
+      '<div class="progress-grid">' +
+        '<div class="progress-item"><div class="lbl">当月目标</div><div class="val">' + fmtTrendMoney(target) + '</div></div>' +
+        '<div class="progress-item"><div class="lbl">累计完成</div><div class="val">' + fmtTrendMoney(done) + '</div></div>' +
+        '<div class="progress-item"><div class="lbl">剩余未完成</div><div class="val">' + fmtTrendMoney(remain) + '</div></div>' +
+      '</div>' +
+      '<div class="progress-row"><div class="top"><span class="name">实际完成率</span><span class="value">' + pctTxt + '</span></div>' +
+        '<div class="progress-track"><div class="progress-fill ' + actualCls + '" style="width:' + Math.min(100, Math.max(0, pct * 100)) + '%"></div></div></div>' +
+      '<div class="progress-row"><div class="top"><span class="name">' + refName + '</span><span class="value">' + refTxt + '</span></div>' +
+        '<div class="progress-track"><div class="progress-fill ref" style="width:' + refWidth + '%"></div></div></div>' +
+      '<div class="progress-note">' +
+        '完成率计算：本月1日至今累计' + (kind === "chg" ? "储值" : "营收") + ' ÷ 当月目标 ' + fmtTrendMoney(target) +
+        '。' + (refPct === null ? '' : '时间基准 ' + refTxt + (refAmt !== null ? '（应完成 ' + fmtTrendMoney(refAmt) + '）' : '') + '，') +
+        statusText + '。' +
+      '</div>';
+    progOverlay.classList.remove("hidden");
+  }
+
+  if (progOverlay) {
+    document.getElementById("progress-close").addEventListener("click", closeProgressOverlay);
+    progOverlay.addEventListener("click", function (e) {
+      if (e.target === progOverlay) closeProgressOverlay();
+    });
+    ["tbody", "tfoot"].forEach(function (id) {
+      document.getElementById(id).addEventListener("click", function (e) {
+        var td = e.target.closest ? e.target.closest("td.prog-clickable") : null;
+        if (!td) return;
+        openProgressOverlay(td);
+      });
+    });
+  }
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { closeTrendOverlay(); closeReviewOverlay(); }
+    if (e.key === "Escape") {
+      closeTrendOverlay(); closeChannelTrendOverlay(); closeReviewOverlay(); closeProgressOverlay();
+    }
   });
 
   /* ---------- 版本日志：功能说明书 + 升级记录 ---------- */
@@ -4511,7 +4817,7 @@
     { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
     { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。点击评分数字可查看该门店近15天三平台评分走势图；美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
-    { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。' },
+    { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。点击月储值/月营收完成率弹出进度详情，展示目标、已完成、剩余、理论（应完成）进度与差额。' },
     { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头。' },
     { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
     { h: '评分日报', p: '美团/点评与抖音两张评分日报卡片，展示各门店评分、新增中差评数、回复情况，按业务日动态更新。' },
@@ -4522,6 +4828,15 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.7.1', date: '2026-12-09', tag: 'new', title: '月进度详情弹窗', items: [
+      '点击明细表「月储值完成率 / 月营收完成率」，弹窗以进度条对比实际完成与时间进度（储值为理论进度、营收为按逐日目标计算的应完成进度）。',
+      '展示当月目标、累计完成、剩余金额、完成率、时间进度与差额，合计行同样可点击查看整体口径。'
+    ]},
+    { v: 'v2.7.0', date: '2026-12-09', tag: 'new', title: '渠道环比走势弹窗', items: [
+      '点击明细表「美团环比 / 抖音环比」，弹出该门店近14天实收与环比走势图（双轴：左轴实收、右轴环比）。',
+      '环比口径与明细表一致（当日 vs 7 天前），缺失日期自动断点；悬停查看当日实收与环比。',
+      '新增 /api/channel-trend 接口，数据源为 revenue_records 支付渠道明细。'
+    ]},
     { v: 'v2.6.0', date: '2026-12-09', tag: 'new', title: '评分走势弹窗', items: [
       '点击明细表「美团分/点评分/抖音分」任一评分数字，弹出该门店近15天三平台评分走势图（5分制折线图）。',
       '所点击平台曲线加粗高亮，缺失日期自动断点，悬停查看当日各平台分值。',
