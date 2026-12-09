@@ -13,6 +13,8 @@
 - GET  /api/stores      门店列表
 - GET  /api/weather     门店城市实时天气（缓存，与抓取周期同频）
 - GET  /api/ratings     平台评分（美团/大众点评/抖音，来自导入或商家后台）
+- GET  /api/rating-trend 门店近 N 天三平台评分走势（评分日报历史）
+- GET  /api/channel-trend 门店近 N 天美团/抖音实收与环比走势
 - POST /api/crawl       手动触发一次抓取
 - POST /api/report/daily 立即抓取→生成门店快报日报图（保存到桌面「日报」）→可自动发微信群
 - POST /api/shutdown    关闭服务（停调度并退出进程，供页面「关闭服务」按钮调用）
@@ -549,6 +551,28 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         rows = db.recent_reviews(sid, platform=platform, days=days)
         return jsonify(ok=True, store_id=sid, platform=platform,
                        days=days, count=len(rows), reviews=rows)
+
+    @app.get('/api/channel-trend')
+    def api_channel_trend():
+        """某门店近 N 天美团/抖音实收与环比走势（点击明细表环比数字时弹窗展示）。
+
+        参数：store_id（必填）、platform（meituan / douyin）、days（默认14，范围 1~90）、
+        end（可选，截止业务日，前端传表格昨日基准日以避免当天未抓取的 0 值混入）。
+        数据源 revenue_records.metrics_json 支付渠道，环比口径与明细表一致（vs 7 天前）。
+        """
+        sid = (request.args.get('store_id') or '').strip()
+        if not sid:
+            return jsonify(ok=False, message='缺少 store_id'), 400
+        platform = (request.args.get('platform') or '').strip()
+        if platform not in ('meituan', 'douyin'):
+            return jsonify(ok=False, message='platform 仅支持 meituan / douyin'), 400
+        try:
+            days = max(1, min(90, int(request.args.get('days') or 14)))
+        except ValueError:
+            days = 14
+        trend = db.channel_trend(sid, platform, days=days,
+                                 end=request.args.get('end'))
+        return jsonify(ok=True, days=days, **trend)
 
     @app.get('/api/rating-trend')
     def api_rating_trend():
