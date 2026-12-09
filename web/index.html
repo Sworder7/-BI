@@ -245,6 +245,8 @@
   td.rt.rt-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
   td.mom-clickable { cursor: pointer; }
   td.mom-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
+  td.spend-clickable { cursor: pointer; }
+  td.spend-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
   td.prog-clickable { cursor: pointer; }
   td.prog-clickable:hover { text-decoration: underline dotted; filter: brightness(1.25); }
   .trend-dialog { width: 100%; max-width: 760px; padding: 0; overflow: hidden; }
@@ -1528,7 +1530,7 @@
   </div>
 </div>
 
-<!-- 渠道环比走势弹窗：点击美团环比/抖音环比展示近14天实收与环比 -->
+<!-- 走势弹窗：点击环比/美团环比/抖音环比/客单价展示近14天走势与环比 -->
 <div class="overlay hidden" id="channel-trend-overlay">
   <div class="dialog trend-dialog" role="dialog" aria-modal="true" aria-labelledby="channel-trend-title">
     <div class="review-head">
@@ -1542,6 +1544,25 @@
       <div class="trend-empty" id="channel-trend-empty">加载中…</div>
       <div class="trend-canvas-wrap hidden" id="channel-trend-canvas-wrap">
         <canvas id="chart-channel-trend"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 客单价走势弹窗：点击客单价展示近14天单条客单价曲线 -->
+<div class="overlay hidden" id="spend-overlay">
+  <div class="dialog trend-dialog" role="dialog" aria-modal="true" aria-labelledby="spend-title">
+    <div class="review-head">
+      <div>
+        <h3 id="spend-title">客单价走势</h3>
+        <div class="review-sub" id="spend-sub"></div>
+      </div>
+      <button class="review-close" id="spend-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="trend-body">
+      <div class="trend-empty" id="spend-empty">加载中…</div>
+      <div class="trend-canvas-wrap hidden" id="spend-canvas-wrap">
+        <canvas id="chart-spend-trend"></canvas>
       </div>
     </div>
   </div>
@@ -3425,10 +3446,15 @@
         '<td class="store-name" title="' + escapeHtml(nameTitle) + '">' +
           escapeHtml(s.store_name.replace(/十尾鲜/g, "")) + "</td>" +
         '<td class="wx" data-wx-city="' + escapeHtml(state.cityMap[s.store_id] || "") + '">--</td>' +
-        "<td>" + ratioChip(ydayMom(s), noPrevText) + "</td>" +
+        '<td class="mom-clickable" data-mom-store="' + s.store_id +
+          '" data-mom-platform="total" data-mom-name="' + escapeHtml(s.store_name) +
+          '" title="点击查看近14天营业额与环比走势">' +
+          ratioChip(ydayMom(s), noPrevText) + "</td>" +
         "<td" + (yTip ? ' title="' + escapeHtml(yTip) + '"' : "") + ">" + yCell + "</td>" +
         "<td>" + fmtMoney(s.total_revenue) + "</td>" +
-        '<td class="spend-cell" title="' + spendTip + '">' +
+        '<td class="spend-cell spend-clickable" data-spend-store="' + s.store_id +
+          '" data-spend-name="' + escapeHtml(s.store_name) +
+          '" title="' + spendTip + '；点击查看近14天客单价走势">' +
           (spendVal === null || spendVal === undefined
             ? '<span class="muted">--</span>'
             : '<span class="rt-val"><span class="rt-num ' + spendNumCls + '">' + spendVal.toFixed(1) + spendArrow + "</span></span>") +
@@ -3564,12 +3590,15 @@
     document.getElementById("tfoot").innerHTML =
       "<tr><td colspan='2'>合计（当前筛选范围）</td>" +
       "<td></td>" +
-      '<td title="按两日均有数据的可比门店 ' + yPairCount + "/" + yCount + ' 家计算">' +
+      '<td class="mom-clickable" data-mom-store="all" data-mom-platform="total" data-mom-name="合计（当前筛选范围）"' +
+        ' title="按两日均有数据的可比门店 ' + yPairCount + "/" + yCount + ' 家计算；点击查看近14天营业额与环比走势">' +
         ratioChip(yTotalMom, noPrevText) + "</td>" +
       '<td title="按当前门店筛选的全部门店统计 ' + (state.yday.date || "") + ' 营业额；与窗口期内当日抓取进度无关">' +
         (yCount ? fmtMoney(ySum) : "--") + "</td>" +
       "<td>" + fmtMoney(totalRev) + "</td>" +
-      '<td title="整体口径：当前筛选范围最新业务日实收合计 ÷ 客流合计（<50绿 / >50红 / =50白）">' +
+      '<td class="spend-cell spend-clickable" data-spend-store="all"' +
+        ' data-spend-name="合计（当前筛选范围）"' +
+        ' title="整体口径：当前筛选范围最新业务日实收合计 ÷ 客流合计（<50绿 / >50红 / =50白）；点击查看近14天客单价走势">' +
         (function () {
           var revSum = rows.reduce(function (acc, s) { return acc + (s.latest_revenue || 0); }, 0);
           if (!(totalGuests > 0)) return '<span class="muted">--</span>';
@@ -4569,7 +4598,7 @@
       openTrendOverlay(sid, name, plat);
     });
   }
-  /* ---------- 渠道环比走势弹窗：点击美团/抖音环比展示近14天实收与环比 ---------- */
+  /* ---------- 走势弹窗：点击环比/美团环比/抖音环比/客单价展示近14天走势 ---------- */
   var chOverlay = document.getElementById("channel-trend-overlay");
   var chSub = document.getElementById("channel-trend-sub");
   var chEmpty = document.getElementById("channel-trend-empty");
@@ -4583,12 +4612,24 @@
   function fmtTrendMoney(v) {
     return "¥" + Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  var CH_LABELS = {
+    meituan: { text: "美团", accent: "#ffd166", unit: "元" },
+    douyin: { text: "抖音", accent: "#38e1ff", unit: "元" },
+    total: { text: "营业额", accent: "#a78bfa", unit: "元" }
+  };
+  function fmtChannelValue(v, platform) {
+    if (platform === "spend") {
+      return Number(v).toFixed(1) + " 元/人";
+    }
+    return fmtTrendMoney(v);
+  }
 
   function openChannelTrendOverlay(storeId, platform, storeName) {
     if (!chOverlay) return;
-    var label = platform === "douyin" ? "抖音" : "美团";
-    var accent = platform === "douyin" ? "#38e1ff" : "#ffd166";
-    chSub.textContent = (storeName || "") + " · " + label + "近14天实收与环比（环比对比7天前）";
+    var meta = CH_LABELS[platform] || CH_LABELS.meituan;
+    var label = meta.text;
+    var accent = meta.accent;
+    chSub.textContent = (storeName || "") + " · " + label + "近14天走势与环比（环比对比7天前）";
     chEmpty.textContent = "加载中…";
     chEmpty.classList.remove("hidden");
     chWrap.classList.add("hidden");
@@ -4604,7 +4645,7 @@
         if (!j || !j.ok) throw new Error((j && j.message) || "接口返回异常");
         var dates = j.dates || [];
         if (!dates.length) {
-          chEmpty.textContent = "该门店近14天暂无" + label + "实收数据";
+          chEmpty.textContent = "该门店近14天暂无" + label + "数据";
           return;
         }
         var revenue = (j.series && j.series.revenue) || [];
@@ -4616,21 +4657,34 @@
         });
         var latest = j.latest || {};
         var momCount = mom.filter(function (v) { return v !== null && v !== undefined; }).length;
-        chSub.textContent = (storeName || "") + " · " + label + "近14天实收与环比" +
-          (latest.date ? " · " + latest.date + " " + fmtTrendMoney(latest.revenue) : "") +
+        chSub.textContent = (storeName || "") + " · " + label + "近14天走势与环比" +
+          (latest.date ? " · " + latest.date + " " + fmtChannelValue(latest.revenue, platform) : "") +
           (latest.base_revenue === null || latest.base_revenue === undefined ? ""
-            : " · 7天前 " + fmtTrendMoney(latest.base_revenue)) +
+            : " · 7天前 " + fmtChannelValue(latest.base_revenue, platform)) +
           (latest.mom === null || latest.mom === undefined ? ""
             : " · 环比 " + (latest.mom > 0 ? "+" : "") + (latest.mom * 100).toFixed(1) + "%（对比7天前）") +
           (momCount === 0 ? " · 该店有效数据不足，暂无7天环比基准" : "");
         chEmpty.classList.add("hidden");
         chWrap.classList.remove("hidden");
 
-        var revMax = 0, momMax = 1;
-        revenue.forEach(function (v) { if (v !== null && v !== undefined) revMax = Math.max(revMax, Number(v)); });
-        baseRevenue.forEach(function (v) { if (v !== null && v !== undefined) revMax = Math.max(revMax, Number(v)); });
+        var revMax = 0, revMin = Infinity, momMax = 1;
+        revenue.concat(baseRevenue).forEach(function (v) {
+          if (v !== null && v !== undefined) {
+            revMax = Math.max(revMax, Number(v));
+            revMin = Math.min(revMin, Number(v));
+          }
+        });
         mom.forEach(function (v) { if (v !== null && v !== undefined) momMax = Math.max(momMax, Math.abs(v)); });
-        var revCeil = Math.max(100, Math.ceil(revMax / 100) * 100);
+        var revCeil, revFloor;
+        if (platform === "spend") {
+          // 客单价区间窄（如 40~80），按实际数据上下留白，不从 0 起避免曲线被压平
+          var span = Math.max(5, (revMax - revMin) * 0.4);
+          revCeil = Math.ceil((revMax + span) / 5) * 5;
+          revFloor = Math.max(0, Math.floor((revMin - span) / 5) * 5);
+        } else {
+          revCeil = Math.max(100, Math.ceil(revMax / 100) * 100);
+          revFloor = 0;
+        }
 
         var cfg = {
           type: "line",
@@ -4638,13 +4692,13 @@
             labels: dates.map(function (d) { return d.slice(5); }),
             datasets: [
               {
-                label: label + "实收（元）", data: revenue, yAxisID: "y",
+                label: label + "（" + meta.unit + "）", data: revenue, yAxisID: "y",
                 borderColor: accent, backgroundColor: accent,
                 borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5,
                 tension: 0.3, spanGaps: true, fill: false, order: 2
               },
               {
-                label: "7天前实收（基准）", data: baseRevenue, yAxisID: "y",
+                label: "7天前" + label + "（基准）", data: baseRevenue, yAxisID: "y",
                 borderColor: "#ffffff", backgroundColor: "#ffffff",
                 borderWidth: 2, pointRadius: 2, pointHoverRadius: 5,
                 tension: 0.3, spanGaps: true, fill: false, order: 2
@@ -4671,15 +4725,17 @@
                   if (c.dataset.yAxisID === "y1") {
                     return c.dataset.label + "：" + (v > 0 ? "+" : "") + Number(v).toFixed(1) + "%";
                   }
-                  return c.dataset.label + "：" + fmtTrendMoney(v);
+                  return c.dataset.label + "：" + fmtChannelValue(v, platform);
                 } }
               }
             },
             scales: {
               x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
-              y: { position: "left", beginAtZero: true, max: revCeil,
+              y: { position: "left", min: revFloor, max: revCeil,
                    grid: { color: "rgba(86,190,255,.12)" },
-                   ticks: { callback: function (v) { return "¥" + v; } } },
+                   ticks: { callback: function (v) {
+                     return platform === "spend" ? v : "¥" + v;
+                   } } },
               y1: { position: "right", min: -Math.ceil(momMax / 10) * 10 - 10,
                     max: Math.ceil(momMax / 10) * 10 + 10,
                     grid: { display: false },
@@ -4704,16 +4760,127 @@
     chOverlay.addEventListener("click", function (e) {
       if (e.target === chOverlay) closeChannelTrendOverlay();
     });
-    // 事件委托：表格重绘后仍有效
-    document.getElementById("tbody").addEventListener("click", function (e) {
-      var td = e.target.closest ? e.target.closest("td.mom-clickable") : null;
-      if (!td) return;
-      var sid = td.getAttribute("data-mom-store");
-      var plat = td.getAttribute("data-mom-platform");
-      var name = td.getAttribute("data-mom-name");
-      openChannelTrendOverlay(sid, plat, name);
+    // 事件委托：表格重绘后仍有效；tbody 门店行 + tfoot 合计行
+    ["tbody", "tfoot"].forEach(function (id) {
+      document.getElementById(id).addEventListener("click", function (e) {
+        var td = e.target.closest ? e.target.closest("td.mom-clickable") : null;
+        if (!td) return;
+        var sid = td.getAttribute("data-mom-store");
+        var plat = td.getAttribute("data-mom-platform");
+        var name = td.getAttribute("data-mom-name");
+        openChannelTrendOverlay(sid, plat, name);
+      });
     });
   }
+  /* ---------- 客单价走势弹窗：点击客单价展示近14天单条客单价曲线 ---------- */
+  var spendOverlay = document.getElementById("spend-overlay");
+  var spendSub = document.getElementById("spend-sub");
+  var spendEmpty = document.getElementById("spend-empty");
+  var spendWrap = document.getElementById("spend-canvas-wrap");
+  var spendChart = null;
+
+  function closeSpendOverlay() {
+    if (spendOverlay) spendOverlay.classList.add("hidden");
+  }
+
+  function openSpendOverlay(storeId, storeName) {
+    if (!spendOverlay) return;
+    spendSub.textContent = (storeName || "") + " · 近14天客单价走势";
+    spendEmpty.textContent = "加载中…";
+    spendEmpty.classList.remove("hidden");
+    spendWrap.classList.add("hidden");
+    spendOverlay.classList.remove("hidden");
+
+    var endParam = (state.yday && state.yday.date)
+      ? "&end=" + encodeURIComponent(state.yday.date) : "";
+    fetch("/api/channel-trend?store_id=" + encodeURIComponent(storeId) +
+          "&platform=spend&days=14" + endParam)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j.ok) throw new Error((j && j.message) || "接口返回异常");
+        var dates = j.dates || [], values = (j.series && j.series.revenue) || [];
+        if (!dates.length) {
+          spendEmpty.textContent = "该门店近14天暂无客单价数据";
+          return;
+        }
+        var latest = j.latest || {};
+        spendSub.textContent = (storeName || "") + " · 近14天客单价走势" +
+          (latest.date ? " · " + latest.date + " " + fmtChannelValue(latest.revenue, "spend") : "");
+        spendEmpty.classList.add("hidden");
+        spendWrap.classList.remove("hidden");
+
+        var vmax = 0, vmin = Infinity;
+        values.forEach(function (v) {
+          if (v !== null && v !== undefined) {
+            vmax = Math.max(vmax, Number(v));
+            vmin = Math.min(vmin, Number(v));
+          }
+        });
+        var span = Math.max(5, (vmax - vmin) * 0.4);
+        var ceil = Math.ceil((vmax + span) / 5) * 5;
+        var floor = Math.max(0, Math.floor((vmin - span) / 5) * 5);
+
+        var cfg = {
+          type: "line",
+          data: {
+            labels: dates.map(function (d) { return d.slice(5); }),
+            datasets: [{
+              label: "客单价（元/人）", data: values, yAxisID: "y",
+              borderColor: "#4ade80", backgroundColor: "rgba(74,222,128,.12)",
+              borderWidth: 2.5, pointRadius: 2.5, pointHoverRadius: 5,
+              tension: 0.3, spanGaps: true, fill: true
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { display: true, position: "top", labels: { boxWidth: 14, padding: 12, usePointStyle: true } },
+              tooltip: {
+                backgroundColor: "rgba(6,14,26,.94)", borderColor: "rgba(56,225,255,.4)", borderWidth: 1,
+                padding: 10, cornerRadius: 6,
+                callbacks: { label: function (c) {
+                  var v = c.parsed && c.parsed.y;
+                  return c.dataset.label + "：" +
+                    (v === null || v === undefined ? "--" : fmtChannelValue(v, "spend"));
+                } }
+              }
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
+              y: { position: "left", min: floor, max: ceil,
+                   grid: { color: "rgba(86,190,255,.12)" },
+                   ticks: { callback: function (v) { return v; } } }
+            }
+          }
+        };
+        cfg = adaptCfgForV2(cfg);
+        var canvas = document.getElementById("chart-spend-trend");
+        if (spendChart) { spendChart.destroy(); spendChart = null; }
+        spendChart = new Chart(canvas, cfg);
+      })
+      .catch(function (err) {
+        spendEmpty.classList.remove("hidden");
+        spendWrap.classList.add("hidden");
+        spendEmpty.textContent = "加载失败：" + escHtml(err && err.message ? err.message : err);
+      });
+  }
+
+  if (spendOverlay) {
+    document.getElementById("spend-close").addEventListener("click", closeSpendOverlay);
+    spendOverlay.addEventListener("click", function (e) {
+      if (e.target === spendOverlay) closeSpendOverlay();
+    });
+    ["tbody", "tfoot"].forEach(function (id) {
+      document.getElementById(id).addEventListener("click", function (e) {
+        var td = e.target.closest ? e.target.closest("td.spend-clickable") : null;
+        if (!td) return;
+        openSpendOverlay(td.getAttribute("data-spend-store"),
+                         td.getAttribute("data-spend-name"));
+      });
+    });
+  }
+
   /* ---------- 月度进度详情弹窗：点击月储值/月营收完成率展示进度条与详细值 ---------- */
   var progOverlay = document.getElementById("progress-overlay");
   var progBody = document.getElementById("progress-body");
@@ -4813,7 +4980,8 @@
   }
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
-      closeTrendOverlay(); closeChannelTrendOverlay(); closeReviewOverlay(); closeProgressOverlay();
+      closeTrendOverlay(); closeChannelTrendOverlay(); closeSpendOverlay();
+      closeReviewOverlay(); closeProgressOverlay();
     }
   });
 
@@ -4824,11 +4992,11 @@
   // 看板功能说明书（按模块）
   var GUIDE_SECTIONS = [
     { h: '数据总览与趋势', p: '顶部 KPI 展示窗口期客流/客单、会员储值、线上占比等核心指标；营业额趋势图按所选统计窗口展示走势，支持切换时间粒度。' },
-    { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容。' },
+    { h: '门店全渠道数据明细', p: '核心明细表：按门店展示窗口期营业额、美团/抖音实收与环比、会员储值、线上占比、平台评分、新中差评、完成率、告警等。支持按门店、城市、门店类型（全/直/加）筛选，点列头排序；点差评数字弹窗查看该门店近7天差评内容；点环比/美团环比/抖音环比弹窗查看近14天走势（当日值、7天前基准、环比三条线）；点客单价弹窗查看近14天单条客单价曲线。' },
     { h: '日期与窗口期', p: '支持今日/昨日/近7天等快捷区间与自定义日期；近7天口径为截至所选结束日的连续7天，环比、评分、中差评均按窗口对齐。跨天自动滚动到新一天。' },
     { h: '评分与差评', p: '美团/大众点评/抖音五星评分与新增中差评数，随评分日报每日自动回填；较上一统计日涨跌用小箭头标识（评分涨红跌绿、中差评涨绿跌红）。点击评分数字可查看该门店近15天三平台评分走势图；美团+点评差评内容每日从美团经营宝「评价下载」导出入库，抖音差评内容每日从抖音来客导出入库；点击新中差评数字可查看近7天明细。' },
     { h: '目标与完成率', p: '会员储值目标、营收目标按月导入；月营收完成率=本月累计营收÷当月目标，月储值完成率=本月累计储值÷当月目标；当月计划未导入时显示「--」。点击月储值/月营收完成率弹出进度详情，展示目标、已完成、剩余、理论（应完成）进度与差额。' },
-    { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头。' },
+    { h: '客流与客单价', p: '客流数按报表 6.6.2 折算（锅底×1、套餐名含锅底按人数倍，排除不含锅底/内置类/单点小食）；客单价=窗口期实收÷客流，低于50绿、高于50红、等于50白，附前一日对比箭头；点击客单价弹出独立弹窗，单条曲线展示近14天客单价走势。' },
     { h: '区域分布与渠道构成', p: '江浙沪区域实收分布地图展示各城市营收；实收渠道构成图展示美团、抖音、会员预存、其他支付等占比。' },
     { h: '评分日报', p: '美团/点评与抖音两张评分日报卡片，展示各门店评分、新增中差评数、回复情况，按业务日动态更新。' },
     { h: '告警与抓取状态', p: '严重告警/预警/抓取状态三类分区，含周同比等规则（规则见 config.ini）；抓取状态显示最近抓取时间与下次抓取倒计时。' },
@@ -4838,6 +5006,11 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.8.0', date: '2026-12-09', tag: 'new', title: '环比列与客单价走势弹窗', items: [
+      '点击明细表「环比」（营业额环比）弹出近14天营业额走势，含当日实收、7天前同日实收（白色基准线）与环比三条线，与美团/抖音环比弹窗一致。',
+      '点击「客单价」弹出独立的客单价弹窗，只展示一条近14天客单价曲线（当日实收÷客流），左轴按客单价区间自适应。两个弹窗相互独立。',
+      '合计行的环比与客单价同样可点击查看整体口径；/api/channel-trend 支持 total 与 spend 口径。'
+    ]},
     { v: 'v2.7.3', date: '2026-12-09', tag: 'new', title: '7天前实收基准线', items: [
       '美团/抖音环比走势图新增白色「7天前实收（基准）」曲线，与当日实收同用左轴，直观对比环比基准日（如 8 号对比 1 号）。',
       '弹窗副标题同步显示最新日期对应的 7 天前实收金额。'
