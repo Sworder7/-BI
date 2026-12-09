@@ -150,6 +150,16 @@ def _migrate(conn):
         for column, ddl in columns.items():
             if column not in existing:
                 conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}')
+    # 会员充值档位笔数（来自报表 6.12.2 会员充值明细表逐笔解析）
+    # 200/300/500/598/other 五档；按日期+门店+档位唯一
+    conn.execute('''CREATE TABLE IF NOT EXISTS recharge_tiers (
+        biz_date TEXT NOT NULL,
+        store_id TEXT NOT NULL,
+        tier     TEXT NOT NULL,
+        count    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (biz_date, store_id, tier)
+    )''')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_rc_tiers_date ON recharge_tiers(biz_date)')
     # 门店储值月度目标与完成率（目标由导入脚本写入，completion 由每次抓取后
     # refresh_target_completions 计算快照并持久化）
     # plan_month：计划所属月份 YYYY-MM；与当前月份不一致时完成率显示「--」
@@ -345,6 +355,24 @@ class Database:
                     (float(amount or 0), int(count or 0), sid, biz_date))
                 updated += 1
             return updated
+
+    def apply_recharge_tiers(self, biz_date, tiers_by_store):
+        '''写入单日各门店充值档位笔数：{store_id: {tier: count}}。
+
+        先删该日旧档位再插入，保证重抓幂等；只影响 recharge_tiers 表。
+        '''
+        with self.connect() as conn:
+            conn.execute('DELETE FROM recharge_tiers WHERE biz_date=?', (biz_date,))
+            n = 0
+            for sid, tiers in tiers_by_store.items():
+                for tier, cnt in tiers.items():
+                    c = int(cnt or 0)
+                    if c > 0:
+                        conn.execute(
+                            'INSERT INTO recharge_tiers(biz_date,store_id,tier,count) '
+                            'VALUES(?,?,?,?)', (biz_date, sid, tier, c))
+                        n += 1
+            return n
 
     def apply_guests(self, biz_date, guests_by_store):
         """把报表 6.6.2 折算的客流写回既有营业记录，返回更新条数。
@@ -1198,7 +1226,7 @@ class Database:
             'latest_date': '', 'latest_total': 0, 'prev_total': 0, 'mom': None,
             'avg_ticket': 0, 'total_guests': 0, 'total_tables': 0,
             'total_recharge': 0, 'total_recharge_count': 0,
-            'recharge_store_count': 0, 'latest_recharge': 0,
+            'recharge_store_count': 0, 'latest_recharge': 0, 'latest_recharge_count': 0,
             'latest_store_count': 0, 'latest_partial': False,
             'mom_base_date': '', 'in_progress': False,
             # 上期窗口（同长度向前平移）：单日今日窗口 → 上期就是昨日
@@ -1290,6 +1318,8 @@ class Database:
                                              if (r.get('recharge') or 0) != 0}),
                 'latest_recharge': round(sum(r.get('recharge') or 0 for r in records
                                              if r['biz_date'] == latest_date), 2),
+                'latest_recharge_count': sum(r.get('recharge_count') or 0 for r in records
+                                             if r['biz_date'] == latest_date),
             })
             kpi.update(self.alert_counts(store_id=store_id, last_week=True))
         return {'kpi': kpi}
@@ -1608,6 +1638,58 @@ class Database:
             'labels': [d[5:] for d in cur_dates],
             'current': current, 'previous': previous,
             'current_total': cur_total, 'previous_total': prev_total, 'mom': mom,
+        }
+
+    def recharge_detail(self, start, end, store_id='all'):
+        """会员储值弹窗整体数据：窗口期/当日储值金额与笔数、档位笔数、当月完成率。
+
+        档位笔数来自 metrics_json.recharge_tiers（抓取时写入，200/300/500/598/other），
+        历史数据缺该字段时按 0 展示，不影响其他指标。
+        """
+        records = self.query_records(start=start, end=end, store_id=store_id)
+        tiers = {k: 0 for k in ('200', '300', '500', '598', 'other')}
+        with self.connect() as conn:
+            if store_id == 'all':
+                rows = conn.execute(
+                    'SELECT tier, SUM(count) AS n FROM recharge_tiers '
+                    'WHERE biz_date BETWEEN ? AND ? GROUP BY tier', (start, end))
+            else:
+                rows = conn.execute(
+                    'SELECT tier, SUM(count) AS n FROM recharge_tiers '
+                    'WHERE biz_date BETWEEN ? AND ? AND store_id=? GROUP BY tier',
+                    (start, end, store_id))
+            for r in rows:
+                if r['tier'] in tiers:
+                    tiers[r['tier']] = int(r['n'] or 0)
+        latest_date = max((r['biz_date'] for r in records), default='')
+        latest_amount = sum(r.get('recharge') or 0 for r in records
+                            if r['biz_date'] == latest_date)
+        latest_count = sum(r.get('recharge_count') or 0 for r in records
+                           if r['biz_date'] == latest_date)
+
+        # 当月储值完成率：按筛选门店汇总，目标与完成率均取 recharge_targets 快照
+        targets = self.recharge_targets()
+        month = date.today().strftime('%Y-%m')
+        ids = ({r['store_id'] for r in records} if store_id == 'all'
+               else {store_id})
+        t_sum = sum(float(t['target'] or 0) for sid, t in targets.items()
+                    if sid in ids and (t.get('plan_month') or '') == month)
+        # 当月累计储值（截至今天，不局限当前窗口）
+        month_start = date.today().replace(day=1).isoformat()
+        month_recs = self.query_records(start=month_start,
+                                        end=date.today().isoformat(),
+                                        store_id=store_id)
+        month_amount = sum(r.get('recharge') or 0 for r in month_recs)
+        completion = round(month_amount / t_sum, 4) if t_sum > 0 else None
+        return {
+            'start': start, 'end': end, 'latest_date': latest_date,
+            'window_recharge': round(sum(r.get('recharge') or 0 for r in records), 2),
+            'window_count': sum(r.get('recharge_count') or 0 for r in records),
+            'latest_recharge': round(latest_amount, 2),
+            'latest_count': latest_count,
+            'tiers': tiers,
+            'month_target': round(t_sum, 2), 'month_recharge': round(month_amount, 2),
+            'month_completion': completion, 'month': month,
         }
 
     def status(self):
