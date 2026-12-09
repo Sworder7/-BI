@@ -1204,20 +1204,36 @@ class Database:
             # 上期窗口（同长度向前平移）：单日今日窗口 → 上期就是昨日
             'prev_window_start': '', 'prev_window_end': '',
             'prev_window_revenue': 0, 'prev_window_mom': None,
+            'prev_window_recharge_count': 0, 'prev_window_recharge_count_mom': None,
+            'base_window_start': '', 'base_window_end': '',
         }
-        # 上期窗口合计：窗口 [start, end] 向前平移自身跨度（天数）
+        # 上期窗口 = 当前窗口向前平移自身跨度；环比基准 = 上期窗口再向前平移 7 天（上期的上周同日）。
+        # 即单日 12-09：上期=12-08，环比算 12-08 vs 12-01（与看板「上周同日」口径一致）。
         span = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
         pw_end = date.fromisoformat(start) - timedelta(days=1)
         pw_start = pw_end - timedelta(days=span - 1)
+        bw_end = pw_end - timedelta(days=7)
+        bw_start = pw_start - timedelta(days=7)
         pwr = self.query_records(start=pw_start.isoformat(), end=pw_end.isoformat(),
                                  store_id=store_id)
+        bwr = self.query_records(start=bw_start.isoformat(), end=bw_end.isoformat(),
+                                 store_id=store_id)
         prev_window_revenue = sum(r['revenue'] for r in pwr)
+        base_window_revenue = sum(r['revenue'] for r in bwr)
+        prev_window_rc_count = sum(r.get('recharge_count') or 0 for r in pwr)
+        base_window_rc_count = sum(r.get('recharge_count') or 0 for r in bwr)
         kpi['prev_window_start'] = pw_start.isoformat()
         kpi['prev_window_end'] = pw_end.isoformat()
+        kpi['base_window_start'] = bw_start.isoformat()
+        kpi['base_window_end'] = bw_end.isoformat()
         kpi['prev_window_revenue'] = round(prev_window_revenue, 2)
-        cur_total = sum(r['revenue'] for r in records)
-        if prev_window_revenue > 0:
-            kpi['prev_window_mom'] = round((cur_total - prev_window_revenue) / prev_window_revenue, 4)
+        kpi['prev_window_recharge_count'] = prev_window_rc_count
+        if base_window_revenue > 0:
+            kpi['prev_window_mom'] = round(
+                (prev_window_revenue - base_window_revenue) / base_window_revenue, 4)
+        if base_window_rc_count > 0:
+            kpi['prev_window_recharge_count_mom'] = round(
+                (prev_window_rc_count - base_window_rc_count) / base_window_rc_count, 4)
         if records:
             orders = sum(r['orders'] for r in records)
             revenue = sum(r['revenue'] for r in records)
@@ -1559,6 +1575,37 @@ class Database:
                 stores.append({'store_id': sid, 'store_name': name,
                                'data': [day.get(sid) for day in by_date.values()]})
         return {'labels': dates, 'total': total, 'average': average, 'stores': stores}
+
+    def week_compare(self, store_id='all', days=7):
+        """近 N 天全门店每日营业额 vs 上一个 N 天（上周同期），按星期逐日对齐。
+
+        以库内最新有数据的营业日为锚点（避免今天未抓取导致末尾空档）。
+        近 N 天 = [anchor-(N-1), anchor]，上周同期 = [anchor-(2N-1), anchor-N]。
+        两条线按下标对齐（同为周一则同为周一），日期缺失日补 0。
+        """
+        with self.connect() as conn:
+            row = conn.execute("SELECT MAX(biz_date) AS d FROM revenue_records").fetchone()
+        anchor = row['d'] if row and row['d'] else date.today().isoformat()
+        a = date.fromisoformat(anchor)
+        cur_dates = [(a - timedelta(days=days - 1 - i)).isoformat() for i in range(days)]
+        prev_dates = [(a - timedelta(days=2 * days - 1 - i)).isoformat() for i in range(days)]
+        start, end = prev_dates[0], cur_dates[-1]
+        records = self.query_records(start=start, end=end, store_id=store_id)
+        by_date = {}
+        for r in records:
+            by_date[r['biz_date']] = by_date.get(r['biz_date'], 0) + r['revenue']
+        current = [round(by_date.get(d, 0), 2) for d in cur_dates]
+        previous = [round(by_date.get(d, 0), 2) for d in prev_dates]
+        cur_total = round(sum(current), 2)
+        prev_total = round(sum(previous), 2)
+        mom = round((cur_total - prev_total) / prev_total, 4) if prev_total > 0 else None
+        return {
+            'anchor': anchor, 'days': days,
+            'current_dates': cur_dates, 'previous_dates': prev_dates,
+            'labels': [d[5:] for d in cur_dates],
+            'current': current, 'previous': previous,
+            'current_total': cur_total, 'previous_total': prev_total, 'mom': mom,
+        }
 
     def status(self):
         success = self.last_fetch_log(status='success')

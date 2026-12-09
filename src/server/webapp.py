@@ -6,6 +6,7 @@
 - GET  /demo-data.js    演示数据快照（接口不可达时前端降级用）
 - GET  /api/overview    KPI 汇总（start, end 或 days）
 - GET  /api/series      趋势序列（start, end, store_id）
+- GET  /api/week-compare 近N天全门店每日营业额 vs 上周同期（store_id, days）
 - GET  /api/table       门店明细（start, end, store_id）
 - GET  /api/channels    渠道构成：美团/抖音/会员储值等占比（start, end, store_id）
 - GET  /api/alerts      告警列表（limit）
@@ -289,6 +290,15 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                                      request.args.get('store_id', 'all')))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
+
+    @app.get('/api/week-compare')
+    def api_week_compare():
+        try:
+            days = int(request.args.get('days', 7))
+        except (TypeError, ValueError):
+            days = 7
+        days = max(1, min(days, 30))
+        return jsonify(db.week_compare(request.args.get('store_id', 'all'), days))
 
     @app.get('/api/table')
     def api_table():
