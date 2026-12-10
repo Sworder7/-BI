@@ -170,7 +170,7 @@ def main() -> int:
     cfg.site.retry = min(cfg.site.retry, 2)  # 验证脚本不重试过多
 
     from scraper.crawler import PzcateringCrawler
-    crawler = PzcateringCrawler(cfg, workers=1)  # 单线程，杜绝并发压力
+    crawler = PzcateringCrawler(cfg.site, workers=1)  # 传 SiteConfig；单线程杜绝并发压力
 
     state: dict = {}
 
