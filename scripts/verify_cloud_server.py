@@ -124,8 +124,9 @@ def main() -> int:
 
     # 1. 环境检查
     def check_env():
-        if sys.version_info < (3, 10):
-            raise RuntimeError(f'Python 需 >= 3.10，当前 {sys.version.split()[0]}')
+        # 相关模块均有 from __future__ import annotations，3.9 可正常解析 str | Path
+        if sys.version_info < (3, 9):
+            raise RuntimeError(f'Python 需 >= 3.9，当前 {sys.version.split()[0]}')
         import requests
         return f'Python {sys.version.split()[0]}，requests {requests.__version__}'
 
