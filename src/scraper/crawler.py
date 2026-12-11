@@ -388,8 +388,12 @@ class PzcateringCrawler:
             self._ar_post('SetParameters', {'token': token, 'parametersSetAtClient': params})
             self._ar_post('RunReportEx', {'token': token, 'settings': '{"RenderMode":"Galley"}'},
                           timeout=max(self.cfg.timeout, 60))
-            for _ in range(30):
-                time.sleep(0.6)
+            # 先查后睡：RunReportEx 返回后单店小报表通常已渲染完成，首轮直接查
+            # 可省去固定 0.6s 空等。总查询次数上限仍为 30（先查 1 次 + 睡查 29 次），
+            # 与旧逻辑一致，GetStatus 请求数绝不增加——纯砍等待，不给餐行健加压。
+            for i in range(30):
+                if i > 0:
+                    time.sleep(0.6)
                 status = self._ar_post('GetStatus', {'token': token})
                 load_state = status.get('LoadState')
                 pages = status.get('AvailablePages', 0)
