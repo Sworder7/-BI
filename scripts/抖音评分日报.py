@@ -626,8 +626,14 @@ class _UI:
 
     def _ensure_marketplace(self):
         """确认停在报表集市工作区（有数据范围/创建下载任务等特征）；
-        若停在生意经其他子页（如下载列表），点顶部导航「报表集市」跳转。"""
-        for _ in range(6):
+        若停在生意经其他子页（如下载列表），点顶部导航「报表集市」跳转。
+
+        2026-12-11 失败复盘：F5 强刷后停在「下载列表」子页，UIA 的
+        descendants() 偶发拿不到页面文字节点（标签多/页面重时），导致
+        find('报表集市') 一直落空而误报「登录失效」，实际登录与页面都正常。
+        修复：UIA 找不到时用顶部导航的固定相对坐标兜底点击（最大化 Edge
+        下「报表集市」约在窗口左 39%、顶部 101px），不依赖 UIA 树。"""
+        for i in range(8):
             if self.find('数据范围', 'Text', (200, 250, 600, 900)) or \
                self.find('指标选择', 'Text', (200, 250, 600, 900)) or \
                self.find('创建下载任务', 'Button', (700, 500, 1500, 1500)):
@@ -635,7 +641,29 @@ class _UI:
             nav = self.find('报表集市', 'Text', (200, 60, 1000, 200))
             if nav:
                 self.click_rect_center(nav)
-            time.sleep(self.cfg['load_seconds'] if _ == 0 else 6)
+            else:
+                # UIA 偶发拿不到导航节点：先全量枚举再捞一次（放宽名称精确匹配）
+                got = None
+                try:
+                    for nm, c, r, d in self.texts(None):
+                        if nm == '报表集市':
+                            got = d
+                            break
+                except Exception:
+                    pass
+                if got is not None:
+                    self.click_rect_center(got)
+                else:
+                    # 最后兜底：最大化窗口时顶部导航「报表集市」约 x=750,y=101
+                    try:
+                        r = self.win.element_info.rectangle
+                        x = r.left + int((r.right - r.left) * 0.39)
+                        y = r.top + 101
+                    except Exception:
+                        x, y = 750, 101
+                    self.click_xy(x, y)
+                    log(self.cfg, '_ensure_marketplace: UIA 未命中，坐标兜底点击 (%s,%s)' % (x, y))
+            time.sleep(self.cfg['load_seconds'] if i == 0 else 6)
         raise RuntimeError('未能进入「报表集市」页面（登录可能已失效）')
 
     def _ensure_category(self):
