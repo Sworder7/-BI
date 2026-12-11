@@ -237,15 +237,25 @@ def _connect_wechat():
     '''定位本机微信主窗口并返回轻量 wrapper。找不到抛 RuntimeError。
     2026-11-26：若主窗口被压成 160x28（新版微信白屏常见形态），
     先 SW_RESTORE 恢复再连接——全程不动微信进程。'''
+    u = _u()
+    # 【2026-12-11 修复】先把隐藏/最小化的主窗口恢复再连接：
+    # 托盘 toggle 会把主窗口设为 IsWindowVisible=0，旧逻辑两个循环都要求可见，
+    # 于是直接抛「未找到微信主窗口」。这里对有效尺寸的主窗口一律先 SW_RESTORE。
+    hwnds = _find_main_hwnds()
+    for hwnd in hwnds:
+        r = _rect(hwnd)
+        if r.right - r.left > 200 and (not _is_visible(hwnd) or u.IsIconic(hwnd)):
+            u.ShowWindow(hwnd, 9)      # SW_RESTORE
+            time.sleep(1.2)
     for hwnd in _find_main_hwnds():
-        if _is_visible(hwnd):
+        if _is_visible(hwnd) and not u.IsIconic(hwnd):
             r = _rect(hwnd)
             if r.right - r.left > 200:
                 return _HwndWin(hwnd)
-    u = _u()
+    # 压成小窗（白屏形态）：SW_RESTORE 后再试
     for hwnd in _find_main_hwnds():
         r = _rect(hwnd)
-        if _is_visible(hwnd) and 0 < (r.right - r.left) < 500:
+        if 0 < (r.right - r.left) < 500:
             u.ShowWindow(hwnd, 9)      # SW_RESTORE
             time.sleep(1.5)
             r = _rect(hwnd)
@@ -373,14 +383,27 @@ def _force_foreground(hwnd) -> bool:
         time.sleep(1.2)
     u.ShowWindow(hwnd, 9)
     time.sleep(0.3)
-    for _ in range(3):
+    # 【2026-12-11 加固】任务栏(Shell_TrayWnd)常在托盘恢复后抢焦点，
+    # ALT trick 偶尔一次不生效；提高到 6 次并交错两种置前手法，确保落点校验通过。
+    for attempt in range(6):
         if u.GetForegroundWindow() == hwnd:
             return True
-        # ALT 键击 trick：绕过 SetForegroundWindow 的前台锁定限制
-        u.keybd_event(0x12, 0, 0, 0)       # ALT down
-        u.SetForegroundWindow(hwnd)
-        u.keybd_event(0x12, 0, 2, 0)       # ALT up
-        time.sleep(0.8)
+        if attempt % 2 == 0:
+            # ALT 键击 trick：绕过 SetForegroundWindow 的前台锁定限制
+            u.keybd_event(0x12, 0, 0, 0)   # ALT down
+            u.SetForegroundWindow(hwnd)
+            u.keybd_event(0x12, 0, 2, 0)   # ALT up
+        else:
+            # 附加线程输入 trick：把前台线程的输入队列临时挂到本线程
+            fg = u.GetForegroundWindow()
+            if fg:
+                tid_fg = u.GetWindowThreadProcessId(fg, None)
+                tid_me = ctypes.windll.kernel32.GetCurrentThreadId()
+                u.AttachThreadInput(tid_me, tid_fg, True)
+                u.SetForegroundWindow(hwnd)
+                u.BringWindowToTop(hwnd)
+                u.AttachThreadInput(tid_me, tid_fg, False)
+        time.sleep(0.7)
     return u.GetForegroundWindow() == hwnd
 
 
@@ -435,13 +458,30 @@ def _restore_and_focus(win) -> bool:
     重连/截图校验——用户实测恢复后再切窗口会立刻再次白屏。
     任何情况下都不关闭/重启微信进程。'''
     hwnd = getattr(win, 'handle', win)
+    u = _u()
     if _just_recovered():
         return True                     # 快速通道：刚恢复，别再动窗口
+    # 【2026-12-11 修复】最小化窗口优先用 SW_RESTORE 恢复：
+    # 托盘图标是「显示/隐藏」toggle，对已最小化窗口双击可能把它彻底隐藏，
+    # 导致后续点击落点不在微信窗口内（报错 Coordinate 'right' is less than 'left'）。
+    # 只有「窗口可见但截图空白」才是白屏，才走托盘 toggle 逻辑。
+    if u.IsIconic(hwnd):
+        log.info('微信窗口处于最小化，用 SW_RESTORE 恢复（不走托盘 toggle）')
+        u.ShowWindow(hwnd, 9)           # SW_RESTORE
+        time.sleep(1.5)
+        if u.IsIconic(hwnd):
+            log.warning('SW_RESTORE 后仍最小化，再试一次')
+            u.ShowWindow(hwnd, 9)
+            time.sleep(1.5)
+        if not u.IsIconic(hwnd) and _is_visible(hwnd):
+            _force_foreground(hwnd)
+            return True
+        return False
     if _window_healthy(win):
-        if _u().GetForegroundWindow() != hwnd:
+        if u.GetForegroundWindow() != hwnd:
             _force_foreground(hwnd)     # 常规路径（非托盘恢复）才置前
         return True
-    # 白屏：点托盘两下即返回，立即交给发送链路点置顶
+    # 白屏（窗口可见但截图空白）：点托盘两下即返回，立即交给发送链路点置顶
     log.info('微信画面空白，点击右下角托盘微信图标两下自愈…')
     _click_tray_wechat()
     time.sleep(1.2)
