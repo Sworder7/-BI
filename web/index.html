@@ -4730,6 +4730,24 @@
     }, 2000);
   }
 
+  /* ---------- 页面内轻提示（替代阻塞式 alert：系统 alert 会抢焦点把微信窗口切白） ---------- */
+  function showToast(message, ok) {
+    try {
+      var old = document.getElementById('app-toast');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      var box = document.createElement('div');
+      box.id = 'app-toast';
+      box.textContent = message;
+      box.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);'
+        + 'max-width:88vw;padding:12px 20px;border-radius:10px;'
+        + 'background:' + (ok ? '#16794a' : '#a8322a') + ';color:#fff;'
+        + 'font-size:14px;line-height:1.6;box-shadow:0 8px 28px rgba(0,0,0,.25);'
+        + 'z-index:99999;word-break:break-all;text-align:center;';
+      document.body.appendChild(box);
+      setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 6000);
+    } catch (e) { console.warn('showToast:', e); }
+  }
+
   /* ---------- 生成日报 ---------- */
   document.getElementById("btn-report").addEventListener("click", function () {
     var btn = this;
@@ -4742,7 +4760,7 @@
         if (!data.ok) {
           btn.textContent = "生成失败";
           setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2000);
-          window.alert("日报失败：" + (data.message || "未知错误"));
+          showToast("日报失败：" + (data.message || "未知错误"), false);
           return;
         }
         btn.textContent = "抓取生成中…";
@@ -4757,13 +4775,13 @@
               var ok = rep.ok === true;
               btn.textContent = ok ? "已发送" : (rep.ok === false ? "发送失败" : "已生成");
               setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
-              window.alert((ok ? "✅ " : "⚠️ ") + (rep.message || data.message));
+              showToast((ok ? "✅ " : "⚠️ ") + (rep.message || data.message), ok);
               loadAll();
             } else if (tries > 180) {  // 兜底：约 6 分钟仍在进行则提示手动查看
               clearInterval(timer);
               btn.textContent = "处理超时";
               setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
-              window.alert("抓取+生成+发送超过 6 分钟未返回，请查看服务日志确认结果。");
+              showToast("抓取+生成+发送超过 6 分钟未返回，请查看服务日志确认结果。", false);
             }
           }).catch(function () { clearInterval(timer); });
         }, 2000);
@@ -4771,7 +4789,7 @@
       .catch(function () {
         btn.textContent = "生成失败";
         setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2000);
-        window.alert("日报请求失败：服务不可达");
+        showToast("日报请求失败：服务不可达", false);
       });
   });
 
@@ -6580,6 +6598,11 @@
 
   // 版本升级日志（倒序：最新在前）；每次功能改动新增一条并递增版本号
   var CHANGELOG = [
+    { v: 'v2.19.6', date: '2026-12-12', tag: 'fix', title: '修复日报发送把微信窗口切白：去掉切服务与反复切窗口', items: [
+      '根因：发完微信后脚本会把 BI 看板（Edge）置前去点掉 alert 确认框，微信 4.x 随即渲染挂起变白；发送过程中的 ALT 抢焦点六连、托盘 toggle 等自愈动作同样会触发白屏。',
+      '发送流程做减法：窗口正常时只置前一次便直接点置顶会话发送，不再做截图健康检查、托盘自愈、反复 ShowWindow/抢焦点；发送后不再置前任何浏览器窗口。',
+      '看板日报结果提示由阻塞式 alert 改为页面内自动消失的轻提示，无需脚本切回浏览器点「确定」。'
+    ]},
     { v: 'v2.19.5', date: '2026-12-09', tag: 'fix', title: '休眠期 UI 明确显示「休眠中」，不再误判为连接中断', items: [
       '夜间休眠时段顶部状态栏改为蓝色「休眠中」并显示恢复时间，区别于正常「实时数据」与故障「连接中断」，避免休眠被误读为服务断线。',
       '休眠期增加中性说明横幅：数据为上次抓取结果、06:00 自动恢复、手动抓取仍可用；并修正板块渲染逻辑会清空该横幅的问题。'

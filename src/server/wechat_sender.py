@@ -363,47 +363,21 @@ def _window_healthy(win, require_fg: bool = False) -> bool:
 
 
 def _force_foreground(hwnd) -> bool:
-    '''把微信窗口恢复显示并置前台（不重启任何进程）。
-    【快速通道 2026-11-26 修订】恢复后不重复 ShowWindow/ALT trick（会再白屏），
-    但必须先确认窗口【可见且非最小化】——否则双击若没真正恢复，窗口仍是隐藏
-    状态，直接点置顶必然落空。可见就不再切；不可见才做最小必要恢复。'''
+    '''把微信窗口置前：只在窗口最小化/隐藏时 SW_RESTORE 一次，再置前一次。
+
+    【2026-12-12 按用户要求大幅简化】用户实测「打开微信窗口本来就是正常的，
+    一切换窗口立刻白屏」。旧版在恢复后仍反复 ShowWindow + ALT trick 六连 +
+    AttachThreadInput 抢焦点，这些切换动作正是微信 4.x（Qt 渲染）白屏的元凶。
+    现在只做一次必要的 SW_RESTORE 和一次 SetForegroundWindow，置前失败就如实
+    返回 False 交由调用方报错，不再反复抢焦点。'''
     u = _u()
-    if _just_recovered():
-        # 双击恢复后窗口应已显示：可见且非最小化就直接放行，不再切窗口
-        if u.IsWindow(hwnd) and _is_visible(hwnd) and not u.IsIconic(hwnd):
-            return u.GetForegroundWindow() == hwnd
-        # 未真正恢复——做最小必要恢复，不能带着隐藏窗口去点击
-        u.ShowWindow(hwnd, 9)      # SW_RESTORE
-        time.sleep(1.0)
-        return u.GetForegroundWindow() == hwnd
     if not u.IsWindow(hwnd):
         return False
     if u.IsIconic(hwnd) or not _is_visible(hwnd):
         u.ShowWindow(hwnd, 9)      # SW_RESTORE
-        time.sleep(1.2)
-    u.ShowWindow(hwnd, 9)
-    time.sleep(0.3)
-    # 【2026-12-11 加固】任务栏(Shell_TrayWnd)常在托盘恢复后抢焦点，
-    # ALT trick 偶尔一次不生效；提高到 6 次并交错两种置前手法，确保落点校验通过。
-    for attempt in range(6):
-        if u.GetForegroundWindow() == hwnd:
-            return True
-        if attempt % 2 == 0:
-            # ALT 键击 trick：绕过 SetForegroundWindow 的前台锁定限制
-            u.keybd_event(0x12, 0, 0, 0)   # ALT down
-            u.SetForegroundWindow(hwnd)
-            u.keybd_event(0x12, 0, 2, 0)   # ALT up
-        else:
-            # 附加线程输入 trick：把前台线程的输入队列临时挂到本线程
-            fg = u.GetForegroundWindow()
-            if fg:
-                tid_fg = u.GetWindowThreadProcessId(fg, None)
-                tid_me = ctypes.windll.kernel32.GetCurrentThreadId()
-                u.AttachThreadInput(tid_me, tid_fg, True)
-                u.SetForegroundWindow(hwnd)
-                u.BringWindowToTop(hwnd)
-                u.AttachThreadInput(tid_me, tid_fg, False)
-        time.sleep(0.7)
+        time.sleep(1.0)
+    u.SetForegroundWindow(hwnd)
+    time.sleep(0.4)
     return u.GetForegroundWindow() == hwnd
 
 
@@ -452,40 +426,21 @@ def _click_tray_wechat() -> None:
 
 
 def _restore_and_focus(win) -> bool:
-    '''把微信恢复到可交互状态。
-    【2026-11-26 用户明确要求】白屏 → 只点右下角托盘图标两下 → 立即返回，
-    让调用方【马上点置顶会话发送】；此后绝不再 ShowWindow/SetForeground/
-    重连/截图校验——用户实测恢复后再切窗口会立刻再次白屏。
-    任何情况下都不关闭/重启微信进程。'''
+    '''把微信恢复到可交互状态：最小化/隐藏就 SW_RESTORE 一次，再置前一次。
+
+    【2026-12-12 按用户要求简化】用户实测「打开微信窗口本来就是正常的，
+    一旦切窗口立刻白屏」。旧版会做截图健康检查、点右下角托盘 toggle、反复
+    重连窗口，这些自愈动作非空即白。现在只保留必要的显示恢复与一次置前，
+    其余"自愈式"切窗口试探全部去掉。绝不关闭/重启微信进程。'''
     hwnd = getattr(win, 'handle', win)
     u = _u()
-    if _just_recovered():
-        return True                     # 快速通道：刚恢复，别再动窗口
-    # 【2026-12-11 修复】最小化窗口优先用 SW_RESTORE 恢复：
-    # 托盘图标是「显示/隐藏」toggle，对已最小化窗口双击可能把它彻底隐藏，
-    # 导致后续点击落点不在微信窗口内（报错 Coordinate 'right' is less than 'left'）。
-    # 只有「窗口可见但截图空白」才是白屏，才走托盘 toggle 逻辑。
-    if u.IsIconic(hwnd):
-        log.info('微信窗口处于最小化，用 SW_RESTORE 恢复（不走托盘 toggle）')
-        u.ShowWindow(hwnd, 9)           # SW_RESTORE
-        time.sleep(1.5)
-        if u.IsIconic(hwnd):
-            log.warning('SW_RESTORE 后仍最小化，再试一次')
-            u.ShowWindow(hwnd, 9)
-            time.sleep(1.5)
-        if not u.IsIconic(hwnd) and _is_visible(hwnd):
-            _force_foreground(hwnd)
-            return True
+    if not u.IsWindow(hwnd):
         return False
-    if _window_healthy(win):
-        if u.GetForegroundWindow() != hwnd:
-            _force_foreground(hwnd)     # 常规路径（非托盘恢复）才置前
-        return True
-    # 白屏（窗口可见但截图空白）：点托盘两下即返回，立即交给发送链路点置顶
-    log.info('微信画面空白，点击右下角托盘微信图标两下自愈…')
-    _click_tray_wechat()
-    time.sleep(1.2)
-    return True
+    if u.IsIconic(hwnd) or not _is_visible(hwnd):
+        log.info('微信窗口最小化/隐藏，SW_RESTORE 恢复后直接使用')
+        u.ShowWindow(hwnd, 9)           # SW_RESTORE
+        time.sleep(1.2)
+    return _force_foreground(hwnd)
 
 
 # ---------------------------------------------------------------- 键鼠输入
@@ -679,39 +634,18 @@ _PINNED_CHAT_Y = 97
 
 
 def _enter_chat(win, group: str) -> tuple[bool, str]:
-    '''进入置顶会话：只点击左侧会话列表【第一项】，不做群名/标题校验。
-    2026-11-26 用户明确要求：不需要校验是不是目标群，只保证发到置顶窗口。
-    目标群由用户手动置顶到第一位，脚本不搜索、不遍历、不判断群名。
-    若刚经过托盘白屏恢复，跳过所有切窗口/校验动作，立即点第一项。'''
+    '''进入置顶会话：直接点击左侧会话列表第一项，不做健康检查/切窗口试探。
+    【2026-12-12 用户要求】打开微信窗口后直接选置顶群发送即可，去掉所有会
+    引发白屏的切窗口、按 ESC、托盘自愈动作。目标群由用户手动置顶到第一位。'''
     hwnd = getattr(win, 'handle', win)
-    last_err = ''
-    for _ in range(2):
-        if _just_recovered():
-            # 【托盘恢复快速通道】立即点置顶：不校验健康、不查前台、
-            # 不按 ESC、不切任何窗口——用户实测再切窗口立刻又白屏。
-            log.info('托盘恢复快速通道：立即点击置顶会话第一项，不做切窗口动作')
-        else:
-            if not _window_healthy(win) and not _restore_and_focus(win):
-                last_err = '微信窗口无法恢复，已取消本次尝试'
-                continue
-            if _u().GetForegroundWindow() != hwnd:
-                _force_foreground(hwnd)
-                time.sleep(0.5)
-            if _u().GetForegroundWindow() != hwnd:
-                last_err = '微信不在前台，已取消本次尝试'
-                continue
-            _tap_vk(0x1B, pause=0.2)               # 收起可能残留的浮层
-            time.sleep(0.3)
-
-        # 只点置顶会话【第一项】——不校验标题，点开就直接发
-        if not _click_rel(win, _PINNED_CHAT_X, _PINNED_CHAT_Y):
-            last_err = '点击置顶会话第一项失败（落点不在微信窗口内）'
-            continue
-        time.sleep(1.2)
-        log.info('已点开置顶会话第一项，准备发送（按用户要求不校验群名；'
-                 '配置目标群「%s」仅作记录）', group)
-        return True, ''
-    return False, last_err
+    if _u().GetForegroundWindow() != hwnd and not _force_foreground(hwnd):
+        return False, '微信不在前台，已取消本次尝试'
+    if not _click_rel(win, _PINNED_CHAT_X, _PINNED_CHAT_Y):
+        return False, '点击置顶会话第一项失败（落点不在微信窗口内）'
+    time.sleep(1.2)
+    log.info('已点开置顶会话第一项，准备发送（配置目标群「%s」仅作记录）',
+             group)
+    return True, ''
 
 
 # ---------------------------------------------------------------- 发送后收尾
@@ -731,53 +665,18 @@ def _minimize_wechat() -> None:
         log.warning('微信最小化失败（不影响发送结果）：%s', exc)
 
 
-def _dismiss_browser_alert() -> bool:
-    '''关闭 Edge 浏览器页面上的 JS alert 确认框。
-    【2026-11-26 实测修正】
-    - 不再调用 SW_RESTORE：会把最大化的浏览器窗口还原成小窗（用户投诉）
-    - Edge 的 alert 不是 Pane，而是独立 Window 控件，标题形如
-      「127.0.0.1:5000 显示」/「此页面显示」，其下才有 Button「确定」
-    只点这类弹窗容器下的「确定」，不触碰网页里的其它按钮。
-    （Edge 失焦时 alert 的确定按钮不暴露在 UIA 树，需先置前激活。）'''
-    try:
-        from pywinauto import Desktop
-        for win in Desktop(backend='uia').windows():
-            title = win.window_text()
-            if 'Edge' not in title and '浏览器' not in title:
-                continue
-            # 只置前，不改变窗口大小/最大化和最小化状态
-            _u().SetForegroundWindow(win.handle)
-            time.sleep(0.6)
-            for dlg in win.descendants():
-                try:
-                    dlg_title = dlg.window_text()
-                    ctrl_type = dlg.element_info.control_type
-                except Exception:
-                    continue
-                if ctrl_type not in ('Window', 'Pane') or '显示' not in dlg_title:
-                    continue
-                for btn in dlg.descendants(control_type='Button'):
-                    if btn.window_text() == '确定':
-                        btn.click_input()
-                        log.info('已关闭浏览器 alert 确认框（发送后收尾）：%s',
-                                 dlg_title)
-                        return True
-    except Exception as exc:
-        log.warning('关闭浏览器弹窗失败（不影响发送结果）：%s', exc)
-    return False
+# 【2026-12-12 已移除 _dismiss_browser_alert】：该函数会把 Edge 浏览器看板
+# 置前去点 alert 确认框，导致微信窗口被切走后渲染挂起白屏。看板结果提示已改为
+# 页面内自动消失的轻提示，不再弹系统 alert，脚本也绝不置前任何浏览器窗口。
 
 
 def _post_send_cleanup() -> None:
-    '''发送成功后的收尾：
-    1. 先关浏览器 alert——网页是在微信发完后轮询到结果才弹「✅ 已发送」
-       确认框的，脚本返回那一刻弹窗可能刚出现或还在路上，稍等再关；
-    2. 再最小化微信窗口。'''
-    # 前端 timer 每 2s 轮询一次，alert 通常在发完后 2~4s 弹出；
-    # 等 3s 后关一次，若弹窗迟到再隔 2s 补关一次；从未出现弹窗则不重复置前 Edge。
-    time.sleep(3.0)
-    if not _dismiss_browser_alert():
-        time.sleep(2.0)
-        _dismiss_browser_alert()
+    '''发送成功后的收尾：只清标记 + 最小化微信。
+
+    【2026-12-12 按用户要求删除"切服务"动作】旧版会把 Edge 浏览器（BI 看板
+    服务）置前去点掉页面上的 alert 确认框——这正是用户说的「切一下服务立刻
+    白屏」：Edge 抢到前台后微信 4.x 渲染挂起。看板结果提示已改为页面内自动
+    消失的轻提示，不再弹系统 alert，脚本也绝不再置前任何浏览器窗口。'''
     _clear_tray_recovery()   # 清除快速通道标记，避免污染下一次发送
     _minimize_wechat()
 
@@ -816,11 +715,9 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
 
         last_error = ''
         for attempt in range(1, 3):  # 最多尝试 2 次
-            if not _window_healthy(win) and not _restore_and_focus(win):
-                last_error = '微信窗口无法恢复到可交互状态，已取消本次尝试'
-                log.warning('%s：群「%s」', last_error, group)
-                continue
-
+            # 【2026-12-12】去掉循环内的截图健康检查：它要求窗口前台且偶发
+            # 误判白屏，进而触发不必要的窗口切换。窗口已在循环前恢复并置前，
+            # 这里直接进入置顶会话即可。
             ok, err = _enter_chat(win, group)
             if not ok:
                 last_error = err
