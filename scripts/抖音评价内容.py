@@ -81,8 +81,21 @@ def ensure_runtime_deps():
               % (exc, ' '.join(need)), flush=True)
 
 
+def _log_path():
+    """定时任务用 pythonw 运行时 stdout 无处可去，日志落盘到 logs/ 供排障。"""
+    return os.path.join(BASE, 'logs', 'douyin_review.log')
+
+
 def log(msg):
-    print('%s | %s' % (datetime.now().strftime('%H:%M:%S'), msg), flush=True)
+    line = '%s | %s' % (datetime.now().strftime('%H:%M:%S'), msg)
+    print(line, flush=True)
+    try:
+        p = _log_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass  # 日志落盘失败不能影响抓取主流程
 
 
 def load_db_path():
@@ -559,7 +572,8 @@ def main():
     cmd = args.cmd or 'run'
 
     if cmd == 'import':
-        return do_import(args.file, args.days)
+        do_import(args.file, args.days)
+        return 0   # 修复：do_import 返回条数，直接 return 会被当退出码
 
     xlsx = getattr(args, 'file', None)
     if not xlsx:
@@ -582,4 +596,20 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        import traceback
+        tb = traceback.format_exc()
+        print(tb, flush=True)
+        try:
+            p = _log_path()
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'a', encoding='utf-8') as f:
+                f.write('%s | FAILED 未捕获异常\n%s\n'
+                        % (datetime.now().strftime('%H:%M:%S'), tb))
+        except Exception:
+            pass
+        sys.exit(1)

@@ -59,8 +59,21 @@ def ensure_runtime_deps():
               % (exc, ' '.join(need)), flush=True)
 
 
+def _log_path():
+    """定时任务用 pythonw 运行时 stdout 无处可去，日志落盘到 logs/ 供排障。"""
+    return os.path.join(BASE, 'logs', 'meituan_review.log')
+
+
 def log(msg):
-    print('%s | %s' % (datetime.now().strftime('%H:%M:%S'), msg), flush=True)
+    line = '%s | %s' % (datetime.now().strftime('%H:%M:%S'), msg)
+    print(line, flush=True)
+    try:
+        p = _log_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass  # 日志落盘失败不能影响抓取主流程
 
 
 def load_db_path():
@@ -337,39 +350,48 @@ class ReviewExporter:
         self._click('下载数据', exact=True)
         log('导出任务已提交，等待生成…')
 
-        # 到下载列表等「下载成功」并点该行「下载」
+        # 到下载列表：按 top 把同一行的 DataItem 聚起来，只认「文件名日期匹配 +
+        # 状态=下载成功」的精确行，再从该行取「下载」按钮。
+        # 【2026-12-15 修复】旧版用 abs(top-target_row)<45 容差匹配同一行，
+        # 但同一日期范围常同时存在「下载中」和「下载成功」两行（实测 top 差 39px），
+        # 导致误把「下载中」那行的灰色下载点了，xlsx 永远不落盘。改为按行精确归组。
         self._goto(DOWNLOAD_URL)
-        deadline = time.time() + 480
-        target_row = None
-        while time.time() < deadline:
-            time.sleep(8)
+        label = start.strftime('%Y.%m.%d')
+
+        def rows_snapshot():
+            cells = {}
             for e in self.win.descendants(control_type='DataItem'):
-                t = (e.window_text() or '').strip()
-                if '评价下载' in t and start.strftime('%Y.%m.%d') in t:
-                    target_row = e.rectangle().top
-                    break
-            if target_row is not None:
-                break
-            self._click('刷新状态', exact=True, ct='Button') if self._find(
-                '刷新状态', exact=True, ct='Button') else None
-        if target_row is None:
-            raise RuntimeError('导出任务超时未生成')
-        log('导出任务已生成，等待状态「下载成功」…')
-        deadline = time.time() + 240
+                try:
+                    t = (e.window_text() or '').strip()
+                    r = e.rectangle()
+                    # 同一行的 top 完全相同（实测 315/354/393/432），8px 归组足够
+                    cells.setdefault(round(r.top / 8), []).append((r.left, t, e))
+                except Exception:
+                    pass
+            return cells
+
+        deadline = time.time() + 480
+        hit = None
         while time.time() < deadline:
-            time.sleep(6)
-            ok = [e for e in self.win.descendants(control_type='DataItem')
-                  if (e.window_text() or '').strip() == '下载成功'
-                  and abs(e.rectangle().top - target_row) < 45]
-            if ok:
+            cells = rows_snapshot()
+            for row in cells.values():
+                texts = [t for left, t, e in row]
+                if any('评价下载' in t and label in t for t in texts) \
+                        and '下载成功' in texts:
+                    hit = row
+                    break
+            if hit:
                 break
-        else:
-            raise RuntimeError('导出任务未变为「下载成功」')
-        dl = [e for e in self.win.descendants(control_type='DataItem')
-              if (e.window_text() or '').strip() == '下载'
-              and abs(e.rectangle().top - target_row) < 45]
+            btn = self._find('刷新状态', exact=True, ct='Button')
+            if btn:
+                btn[0].click_input()
+            time.sleep(8)
+        if not hit:
+            raise RuntimeError('导出任务超时未生成或未变为「下载成功」')
+        log('导出任务已生成且状态「下载成功」')
+        dl = [e for left, t, e in hit if t == '下载' and left > 1650]
         if not dl:
-            raise RuntimeError('未找到该任务的「下载」按钮')
+            raise RuntimeError('成功行未找到「下载」按钮')
         dl[0].click_input()
         log('已点击下载，等待 xlsx 落盘…')
         deadline = time.time() + 120
@@ -413,15 +435,34 @@ def main():
     args = ap.parse_args()
 
     if args.cmd == 'import':
-        return do_import(args.file, getattr(args, 'platform', None), args.days)
+        do_import(args.file, getattr(args, 'platform', None), args.days)
+        return 0   # 【2026-12-15 修复】do_import 返回条数，旧版直接 return 导致
+                   # sys.exit(条数) 被计划任务判为失败（如写入82条→退出码82）
 
     days = getattr(args, 'days', 7)
     xlsx = ReviewExporter(days=days).run()
     if getattr(args, 'dry_run', False):
         log('dry-run：导出文件 %s' % xlsx)
         return 0
-    return do_import(xlsx, None, days)
+    do_import(xlsx, None, days)
+    return 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        import traceback
+        tb = traceback.format_exc()
+        print(tb, flush=True)
+        try:
+            p = _log_path()
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'a', encoding='utf-8') as f:
+                f.write('%s | FAILED 未捕获异常\n%s\n'
+                        % (datetime.now().strftime('%H:%M:%S'), tb))
+        except Exception:
+            pass
+        sys.exit(1)
