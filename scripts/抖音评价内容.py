@@ -259,19 +259,53 @@ class ReviewExporter:
         w = self._edge()
         self._focus()
         log('打开抖音来客评价管理页')
-        # 复用已打开的评价管理标签，没有则新开
-        tabs = [e.window_text() for e in w.descendants(control_type='TabItem')]
-        target = next((t for t in tabs if '抖音来客' in t), None)
-        if target:
-            tab = self._find(target, exact=True, ct='TabItem')[0]
-            tab.click_input()
-            time.sleep(1)
-        else:
-            subprocess.Popen([self._edge_exe(), PORTAL_URL],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(8)
+        # 【2026-12-15 修复】旧版按标签标题含"抖音来客"复用标签，但 Edge 里的
+        # 抖音标签标题其实是"抖音生活服务生意经"，匹配不到就新开标签；而 Edge
+        # 已开 8 个标签时新标签常没激活，脚本落在"美团经营宝"页上点不到"导出"。
+        # 改为：直接 Ctrl+L 在当前标签导航到评价管理 URL，确保活动页正确。
+        import ctypes
+        import ctypes.wintypes as wt
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        GMEM_MOVEABLE = 0x0002
+        CF_UNICODETEXT = 13
+        k.GlobalAlloc.restype = ctypes.c_void_p
+        k.GlobalAlloc.argtypes = (ctypes.c_uint, ctypes.c_size_t)
+        k.GlobalLock.restype = ctypes.c_void_p
+        k.GlobalLock.argtypes = (ctypes.c_void_p,)
+        k.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+        u.SetClipboardData.restype = ctypes.c_void_p
+        u.SetClipboardData.argtypes = (ctypes.c_uint, ctypes.c_void_p)
+        # URL 写入剪贴板（send_keys 会把 ? & = 当特殊键，必须粘贴）
+        data = (PORTAL_URL + '\x00').encode('utf-16-le') + b'\x00\x00'
+        if u.OpenClipboard(0):
+            try:
+                u.EmptyClipboard()
+                h = k.GlobalAlloc(GMEM_MOVEABLE, len(data))
+                p = k.GlobalLock(h)
+                ctypes.memmove(p, data, len(data))
+                k.GlobalUnlock(h)
+                u.SetClipboardData(CF_UNICODETEXT, h)
+            finally:
+                u.CloseClipboard()
+        u.keybd_event(0x11, 0, 0, 0)          # Ctrl
+        u.keybd_event(0x4C, 0, 0, 0)          # L
+        u.keybd_event(0x4C, 0, 2, 0)
+        u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.5)
+        u.keybd_event(0x11, 0, 0, 0)          # Ctrl+V
+        u.keybd_event(0x56, 0, 0, 0)
+        u.keybd_event(0x56, 0, 2, 0)
+        u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.4)
+        u.keybd_event(0x0D, 0, 0, 0)          # Enter
+        u.keybd_event(0x0D, 0, 2, 0)
+        time.sleep(10)                        # 等评价管理页加载
         self._focus()
         w = self._edge()
+        # 验证确实到了评价管理页（有"导出"按钮），否则报告
+        if not self._find('导出', exact=True, ct='Button'):
+            raise RuntimeError('未加载出评价管理页（无「导出」按钮），请确认 Edge 已登录抖音来客')
 
         # 滚到顶部
         pywinauto.mouse.move(coords=(700, 400))
@@ -281,8 +315,29 @@ class ReviewExporter:
         before = set(glob.glob(os.path.join(self.download_dir, '*.xlsx')))
         log('点导出 → 导出评价')
         self._click('导出', exact=True, ct='Button')
-        time.sleep(0.8)
-        self._click('导出评价')
+        # 【2026-12-15 修复】旧版 sleep(0.8) 后找一次「导出评价」：Chromium 菜单
+        # 渲染/UIA 枚举偶尔慢一拍，单次落空即报"未找到元素"直接失败（实测控件
+        # 约 1~2 秒后才进 UIA 树）。改轮询最多 10 秒，期间未出现则再点一次「导出」。
+        menu = None
+        for i in range(10):
+            time.sleep(1.0)
+            hits = self._find('导出评价')
+            if hits:
+                menu = hits[0]
+                break
+        if menu is None:
+            # 菜单可能根本没展开（点击落空）：确保置前后再点一次「导出」
+            self._focus()
+            self._click('导出', exact=True, ct='Button')
+            for i in range(8):
+                time.sleep(1.0)
+                hits = self._find('导出评价')
+                if hits:
+                    menu = hits[0]
+                    break
+        if menu is None:
+            raise RuntimeError('点「导出」后未出现「导出评价」菜单项')
+        menu.click_input()
         time.sleep(1.2)
         if not self._find('请选择要导出的评价范围'):
             raise RuntimeError('导出对话框未打开')
@@ -295,10 +350,66 @@ class ReviewExporter:
 
         log('提交导出任务')
         self._click('导出', exact=True, ct='Button')
-        time.sleep(2)
+        time.sleep(3)
+
+        # 【2026-12-15 修复】提交后必须切到「评价导出记录」页才能看到"生成成功/
+        # 生成中"状态；旧版停在评价管理页死等"生成成功"7 分钟直到超时。
+        log('打开评价导出记录页')
+        self._focus()
+        self._click('导出', exact=True, ct='Button')
+        time.sleep(1.5)
+        rec = None
+        for _ in range(8):
+            hits = self._find('评价导出记录')
+            if hits:
+                rec = hits[0]
+                break
+            time.sleep(1)
+        if rec:
+            rec.click_input()
+        else:
+            # 兜底：直接导航到导出记录 URL
+            self._navigate(EXPORT_RECORDS_URL)
+        time.sleep(4)
+        if not (self._find('生成成功') or self._find('生成中')):
+            log('导出记录页暂无状态，稍后重试读取')
 
         # 等导出记录生成成功 → 下载
         return self._wait_download(before)
+
+    def _navigate(self, url):
+        """在当前 Edge 标签用 Ctrl+L 粘贴 URL 导航（供导出记录页兜底）。"""
+        import ctypes
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        # 64 位必须声明指针原型，否则 GlobalLock 返回句柄被截断为 32 位 → 写内存崩溃
+        k.GlobalAlloc.restype = ctypes.c_void_p
+        k.GlobalAlloc.argtypes = (ctypes.c_uint, ctypes.c_size_t)
+        k.GlobalLock.restype = ctypes.c_void_p
+        k.GlobalLock.argtypes = (ctypes.c_void_p,)
+        k.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+        u.SetClipboardData.restype = ctypes.c_void_p
+        u.SetClipboardData.argtypes = (ctypes.c_uint, ctypes.c_void_p)
+        data = (url + '\x00').encode('utf-16-le') + b'\x00\x00'
+        if u.OpenClipboard(0):
+            try:
+                u.EmptyClipboard()
+                h = k.GlobalAlloc(0x0002, len(data))
+                p = k.GlobalLock(h)
+                ctypes.memmove(p, data, len(data))
+                k.GlobalUnlock(h)
+                u.SetClipboardData(13, h)
+            finally:
+                u.CloseClipboard()
+        self._focus()
+        u.keybd_event(0x11, 0, 0, 0); u.keybd_event(0x4C, 0, 0, 0)
+        u.keybd_event(0x4C, 0, 2, 0); u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.4)
+        u.keybd_event(0x11, 0, 0, 0); u.keybd_event(0x56, 0, 0, 0)
+        u.keybd_event(0x56, 0, 2, 0); u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.3)
+        u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
+        time.sleep(6)
 
     def _edge_exe(self):
         for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
@@ -310,10 +421,18 @@ class ReviewExporter:
     def _select_date_range(self, start, end):
         """点击日期框，在双月日历中点击起止日。"""
         import pywinauto
-        # 日期框：对话框内 Edit，值含'日期范围'
+        # 【2026-12-15 修复】旧版写死坐标 left 900-1100：实测日期框已左移到
+        # left=771,top=371（值形如 '2026/12/01 ～ 2026/12/15'），坐标落空报"未找到
+        # 日期输入框"。改为按值含日期区间分隔符（～ 或 ~）识别，不依赖固定坐标。
         edits = [e for e in self.win.descendants(control_type='Edit')
-                 if 900 < e.rectangle().left < 1100
-                 and 350 < e.rectangle().top < 420]
+                 if ('～' in (e.window_text() or '') or '~' in (e.window_text() or ''))
+                 and 0 < e.rectangle().top < 1040]
+        if not edits:
+            # 兜底：日期框在筛选区下方一行（top≈371），值是占位符时含 ~ 匹配不到，
+            # 用行坐标定位（top 360-410，left 700-1200），避开上方筛选区 Edit。
+            edits = [e for e in self.win.descendants(control_type='Edit')
+                     if 700 < e.rectangle().left < 1200
+                     and 355 < e.rectangle().top < 415]
         if not edits:
             raise RuntimeError('未找到日期输入框')
         edits[0].click_input()
