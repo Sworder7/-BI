@@ -892,10 +892,35 @@ class _UI:
         if r.top > H - 30:
             self.wheel(-4)
             r = btn.element_info.rectangle
-        self.click_rect_center(btn)
-        time.sleep(3)
-        if not self._dialog_open():
-            raise RuntimeError('点击创建下载任务后未出现确认弹窗（可能今日次数已用尽）')
+        # 【2026-12-15 修复】完整流程（F5刷新+勾选指标+设日期）耗时长，期间 Edge
+        # 可能失去前台；裸 mouse_event 坐标点击会落到别的窗口上，弹窗自然不出现。
+        # 点击前先 focus() 确保 Edge 前台，并用 click_input（控件级点击）替代裸坐标。
+        self.focus()
+        time.sleep(0.4)
+        # 重新取一次按钮（focus 可能使矩形/布局变化）
+        btn = self.find('创建下载任务', 'Button') or btn
+        try:
+            btn.click_input()
+        except Exception:
+            self.click_rect_center(btn)
+        # 弹窗进入 UIA 树有延迟，轮询最多 18 秒；若中途没出，再 focus+点一次兜底
+        dialog_ok = False
+        for i in range(12):
+            time.sleep(1.5)
+            if self._dialog_open():
+                dialog_ok = True
+                break
+            if i == 5:   # 已等 9 秒仍无弹窗：可能点击落空，再置前点一次
+                try:
+                    self.focus()
+                    b2 = self.find('创建下载任务', 'Button')
+                    if b2:
+                        b2.click_input()
+                        log(self.cfg, '弹窗未出现，已 focus 后重点一次「创建下载任务」')
+                except Exception:
+                    pass
+        if not dialog_ok:
+            raise RuntimeError('点击创建下载任务后 18 秒内未出现确认弹窗（请检查页面是否提示次数用尽或弹窗渲染异常）')
 
         for attempt in range(3):
             # 每次尝试都用带时分秒的新名字，规避重名校验
