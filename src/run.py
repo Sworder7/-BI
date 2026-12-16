@@ -20,6 +20,45 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+
+def _ensure_runtime_deps() -> None:
+    """WorkBuddy 升级会重置内置 Python 的 site-packages，导致服务启动即失败。
+
+    必须在导入任何第三方模块前调用：只在缺包时补装，正常情况下零开销。
+    """
+    import importlib.util
+    import subprocess
+
+    packages = (
+        ('flask', 'Flask'), ('requests', 'requests'), ('bs4', 'beautifulsoup4'),
+        ('numpy', 'numpy'), ('openpyxl', 'openpyxl'),
+        ('typing_extensions', 'typing_extensions'), ('pymysql', 'pymysql'),
+        ('pywinauto', 'pywinauto'), ('PIL', 'Pillow'),
+    )
+    need = []
+    for module, package in packages:
+        try:
+            if importlib.util.find_spec(module) is None:
+                need.append(package)
+        except (ImportError, ValueError):
+            need.append(package)
+    if not need:
+        return
+    print('[deps] 检测到缺失依赖，自动补装：%s' % ' '.join(need), flush=True)
+    try:
+        subprocess.run(
+            [sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
+             '--quiet', '--timeout', '30'] + need,
+            check=True, timeout=300,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        print('[deps] 补装完成', flush=True)
+    except Exception as exc:
+        print('[deps] 自动补装失败：%s；请手动执行 python -m pip install %s'
+              % (exc, ' '.join(need)), flush=True)
+
+
+_ensure_runtime_deps()
+
 from app_paths import app_root, ensure_runtime_dirs
 from scraper.config_loader import load_config
 from scraper.logging_setup import get_logger, setup_logging
