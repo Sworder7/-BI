@@ -506,17 +506,6 @@ class _UI:
         edge_tabs_before = self._tab_titles()
         opened_tab = False
 
-        # 复用已打开的报表集市标签，避免标签堆积；没有才新开
-        target_tab = self._find_tab(edge_tabs_before, '抖音生活服务生意经')
-        if target_tab is None:
-            subprocess.Popen([self.edge_exe(), cfg['portal_url']],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            opened_tab = True
-            time.sleep(cfg['load_seconds'])
-        else:
-            self._open_tab(target_tab)
-            time.sleep(4)
-
         wins = [w for w in Desktop(backend='uia').windows() if 'Edge' in w.window_text()]
         if not wins:
             raise RuntimeError('未找到已打开的 Edge 窗口（需保持浏览器登录抖音来客）')
@@ -525,12 +514,18 @@ class _UI:
         self.was_zoomed = bool(self.u.IsZoomed(self.hwnd))
         self.focus()
         time.sleep(2)
-        # 先 F5 强刷页面：日历的日期禁用态（灰格）可能是旧缓存，
+
+        # 【2026-12-16 修复】不再靠标签标题猜"抖音生活服务生意经"（实际标签常叫
+        # "抖音来客"，匹配不到就新开标签又没激活，F5 刷在首页 → 全流程落空）。
+        # 直接 Ctrl+L 导航到报表集市 URL，再验证集市特征出现。
+        self._navigate(cfg['portal_url'])
+        self.wheel(12)          # 回到页面顶部：分类页签/筛选项都在顶部
+        # F5 强刷一次：日历的日期禁用态（灰格）可能是旧缓存，
         # 刷新后平台最新出数状态才会生效，否则统计周期扩不进新的一天
         self.u.keybd_event(0x74, 0, 0, 0)
         self.u.keybd_event(0x74, 0, 2, 0)
         time.sleep(cfg['load_seconds'] + 8)     # 重载比普通跳转慢，多等 8 秒
-        self.wheel(12)          # 回到页面顶部：分类页签/筛选项都在顶部
+        self.wheel(12)
 
         before = {p for p in glob.glob(os.path.join(cfg['download_dir'], '*.xlsx'))}
         try:
@@ -624,6 +619,51 @@ class _UI:
         except Exception:
             pass
 
+    def _navigate(self, url):
+        """在当前 Edge 标签用 Ctrl+L 粘贴 URL 导航。
+        【2026-12-16 修复】不再靠标签标题猜"抖音生活服务生意经"——实际标签常叫
+        "抖音来客"，找不到标题就新开标签又没激活，F5 刷在首页导致全流程落空。
+        直接地址栏导航最稳，URL 含 ?&= 等字符用剪贴板粘贴（send_keys 会误解析）。"""
+        import ctypes
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        # 64 位剪贴板 API 必须声明指针原型，否则句柄被截断（历史踩坑）
+        k.GlobalAlloc.argtypes = (ctypes.c_uint, ctypes.c_size_t)
+        k.GlobalAlloc.restype = ctypes.c_void_p
+        k.GlobalLock.argtypes = (ctypes.c_void_p,)
+        k.GlobalLock.restype = ctypes.c_void_p
+        k.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+        k.GlobalUnlock.restype = ctypes.c_bool
+        k.GlobalFree.argtypes = (ctypes.c_void_p,)
+        u.SetClipboardData.argtypes = (ctypes.c_uint, ctypes.c_void_p)
+        u.SetClipboardData.restype = ctypes.c_void_p
+        data = (url + '\x00').encode('utf-16-le') + b'\x00\x00'
+        if not u.OpenClipboard(0):
+            raise RuntimeError('无法打开剪贴板')
+        try:
+            u.EmptyClipboard()
+            h = k.GlobalAlloc(0x0002, len(data))     # GMEM_MOVEABLE
+            p = k.GlobalLock(h)
+            ctypes.memmove(p, data, len(data))
+            k.GlobalUnlock(h)
+            u.SetClipboardData(13, h)                # CF_UNICODETEXT
+        finally:
+            u.CloseClipboard()
+        self.focus()
+        u.keybd_event(0x11, 0, 0, 0)                 # Ctrl
+        u.keybd_event(0x4C, 0, 0, 0)                 # L
+        u.keybd_event(0x4C, 0, 2, 0)
+        u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.4)
+        u.keybd_event(0x11, 0, 0, 0)                 # Ctrl+V
+        u.keybd_event(0x56, 0, 0, 0)
+        u.keybd_event(0x56, 0, 2, 0)
+        u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.4)
+        u.keybd_event(0x0D, 0, 0, 0)                 # Enter
+        u.keybd_event(0x0D, 0, 2, 0)
+        time.sleep(self.cfg['load_seconds'] + 6)     # 等报表集市加载
+
     def _ensure_marketplace(self):
         """确认停在报表集市工作区（有数据范围/创建下载任务等特征）；
         若停在生意经其他子页（如下载列表），点顶部导航「报表集市」跳转。
@@ -632,7 +672,7 @@ class _UI:
         descendants() 偶发拿不到页面文字节点（标签多/页面重时），导致
         find('报表集市') 一直落空而误报「登录失效」，实际登录与页面都正常。
         修复：UIA 找不到时用顶部导航的固定相对坐标兜底点击（最大化 Edge
-        下「报表集市」约在窗口左 39%、顶部 101px），不依赖 UIA 树。"""
+        下「报表集市」约在窗口左 7%~9%、顶部 94~108px），不依赖 UIA 树。"""
         for i in range(8):
             if self.find('数据范围', 'Text', (200, 250, 600, 900)) or \
                self.find('指标选择', 'Text', (200, 250, 600, 900)) or \
@@ -642,7 +682,8 @@ class _UI:
             if nav:
                 self.click_rect_center(nav)
             else:
-                # UIA 偶发拿不到导航节点：先全量枚举再捞一次（放宽名称精确匹配）
+                # UIA 偶发拿不到导航节点：用顶部导航固定相对坐标兜底。
+                # 从 UIA 全量枚举里再捞一次（放宽 control_type 与名称模糊匹配）。
                 got = None
                 try:
                     for nm, c, r, d in self.texts(None):
@@ -654,7 +695,8 @@ class _UI:
                 if got is not None:
                     self.click_rect_center(got)
                 else:
-                    # 最后兜底：最大化窗口时顶部导航「报表集市」约 x=750,y=101
+                    # 最后兜底：最大化窗口时顶部导航「报表集市」约 x=750,y=101。
+                    # 用屏幕绝对坐标点击（多标签页下该位置稳定）。
                     try:
                         r = self.win.element_info.rectangle
                         x = r.left + int((r.right - r.left) * 0.39)
