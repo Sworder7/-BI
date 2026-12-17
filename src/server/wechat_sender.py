@@ -317,18 +317,24 @@ def _shot(hwnd):
 
 
 def _shot_resilient(hwnd, win=None):
-    '''带白屏自愈的截图：偶发空白时点托盘微信图标两下恢复后重试。
-    发送流程中的截图都走这里，避免白屏时整个发送中断。
-    【2026-11-26】恢复后只重试截图，绝不重连窗口/切前台——那会立刻再次白屏。'''
-    for i in range(3):
+    '''截图（带重试）：偶发空白时直接重截，绝不点托盘/切窗口。
+
+    【2026-12-17 修复】旧版截图一空白就点右下角托盘微信图标两下"自愈"，
+    但托盘图标是【显示/隐藏 toggle】——微信窗口本来就正常显示（用户实测画面
+    正常、PrintWindow 能稳定截到图），双击托盘反而把窗口隐藏了，后续截图必然
+    全部失败，最终报"托盘自愈后截图仍为空白"。这正是用户 12-12 反馈的
+    "一切窗口就白屏"同一病根，只是残留在截图验证路径里。
+    现在改为：只重试 _shot（它内部已有 屏幕抓取 + PrintWindow 多重兜底），
+    不点托盘、不切前台、不重连窗口。'''
+    last_exc = None
+    for i in range(4):
         try:
             return _shot(hwnd)
         except Exception as exc:
-            log.info('截图空白（%s），点右下角托盘微信图标自愈后重试(%d/3)…',
-                     exc, i + 1)
-            _click_tray_wechat()
-            time.sleep(2.0)
-    raise OSError('托盘自愈后微信截图仍为空白')
+            last_exc = exc
+            log.info('截图空白（%s），直接重截(%d/4)，不切窗口…', exc, i + 1)
+            time.sleep(1.0)
+    raise OSError('微信截图连续失败（未切窗口）：%s' % last_exc)
 
 
 def _shot_bw(hwnd):
