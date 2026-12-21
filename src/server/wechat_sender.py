@@ -479,6 +479,71 @@ def _click_tray_wechat() -> None:
     log.info('已快速双击托盘微信图标，进入快速通道：后续跳过切窗口动作')
 
 
+def _heal_blank_screen(hwnd) -> bool:
+    '''检测并自愈微信白屏（2026-12-21 用户要求把白屏处置流程固化进脚本）。
+
+    流程与给用户的口诀一致：先确认是真白屏 → 快速双击托盘 → 验证恢复。
+
+    安全约束（务必保留，历史教训）：
+    - 托盘图标是【显示/隐藏 toggle】。对隐藏/最小化窗口双击会「显示→隐藏」
+      来回切，反而把窗口弄丢；所以仅在窗口【可见+非最小化+前台+尺寸正常】
+      时才考虑自愈，其余情况一律跳过（显示恢复交给 _restore_and_focus）。
+    - 绝不在截图偶发空白时点托盘（旧版 _shot_resilient 一空白就点托盘，把
+      正常窗口隐藏，是恶性白屏元凶）。这里用【连续 3 帧空白率>0.90】确认
+      真白屏，且恢复后复查；只点一次，不反复 toggle。
+    - 本函数只在发送流程开始时调用一次，不放进 _shot_resilient。
+
+    返回 True=画面正常（本来就好或已恢复）；False=仍白屏但已停止尝试。'''
+    u = _u()
+    if not u.IsWindow(hwnd):
+        return False
+    # 前提校验：隐藏/最小化/尺寸异常/不在前台 → 都不点托盘
+    if not _is_visible(hwnd) or u.IsIconic(hwnd):
+        log.info('白屏自愈跳过：窗口隐藏或最小化（交给显示恢复）')
+        return True
+    r = _rect(hwnd)
+    if r.right - r.left < 200 or r.bottom - r.top < 200:
+        log.info('白屏自愈跳过：窗口尺寸异常（%dx%d）',
+                 r.right - r.left, r.bottom - r.top)
+        return False
+    if u.GetForegroundWindow() != hwnd:
+        log.info('白屏自愈跳过：微信不在前台（不点托盘，避免误伤）')
+        return True
+
+    from PIL import ImageGrab
+    def blank_ratio():
+        try:
+            img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert('L')
+            return max(img.histogram()) / (img.size[0] * img.size[1])
+        except Exception:
+            return 0.0
+
+    ratios = []
+    for _ in range(3):
+        ratios.append(blank_ratio())
+        time.sleep(0.4)
+    peak = max(ratios)
+    if peak < 0.90:
+        log.info('白屏自愈：画面正常（空白率最高 %.2f），无需处理', peak)
+        return True
+
+    # 确认真白屏 → 快速双击托盘恢复
+    log.warning('检测到微信白屏（空白率 %.2f），快速双击托盘图标自愈', peak)
+    _click_tray_wechat()
+    time.sleep(1.0)
+    # 托盘双击是 toggle，复查窗口是否仍可见、尺寸正常，再决定是否重截
+    if (not u.IsWindow(hwnd) or not _is_visible(hwnd) or u.IsIconic(hwnd)
+            or u.GetForegroundWindow() != hwnd):
+        log.warning('白屏自愈：托盘双击后窗口状态异常，停止尝试以免反复 toggle')
+        return False
+    after = blank_ratio()
+    if after < 0.90:
+        log.info('白屏自愈成功（空白率 %.2f → %.2f）', peak, after)
+        return True
+    log.warning('白屏自愈后仍空白（%.2f），不重复点托盘以免 toggle 来回切', after)
+    return False
+
+
 def _restore_and_focus(win) -> bool:
     '''把微信恢复到可交互状态：最小化/隐藏就 SW_RESTORE 一次，再物理点击激活一次。
 
@@ -771,6 +836,17 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
         if not _restore_and_focus(win):
             message = ('微信窗口无法恢复到前台（被其他窗口持续覆盖或最小化），'
                        '已取消发送以防误发')
+            log.warning('%s：群「%s」', message, group)
+            return {'ok': False, 'message': message}
+
+        # 【2026-12-21 白屏自愈】发送前先检测并修复白屏（快速双击托盘）。
+        # 自愈可能改变窗口状态，之后重新确认前台；拉不回则放弃发送。
+        try:
+            _heal_blank_screen(hwnd)
+        except Exception as exc:
+            log.warning('白屏自愈异常（不影响后续流程）：%s', exc)
+        if _u().GetForegroundWindow() != hwnd and not _force_foreground(hwnd):
+            message = '白屏自愈后微信无法回到前台，已取消发送以防误发'
             log.warning('%s：群「%s」', message, group)
             return {'ok': False, 'message': message}
 
