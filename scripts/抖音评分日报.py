@@ -46,6 +46,46 @@ CONFIG_PATH = os.path.join(BASE, '抖音评分日报.ini')
 M = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 
 
+# ---- 2026-12-19: pywinauto Desktop.windows() 在本机偶发卡死，改用 Win32 枚举 ----
+def _edge_hwnds():
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    CB = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    out = []
+
+    def cb(h, l):
+        if u.IsWindowVisible(h):
+            n = u.GetWindowTextLengthW(h)
+            if n:
+                b = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(h, b, n + 1)
+                if 'Edge' in b.value:
+                    out.append(h)
+        return True
+
+    u.EnumWindows(CB(cb), 0)
+    return out
+
+
+def _install_fast_desktop_windows():
+    try:
+        from pywinauto import Desktop
+        if getattr(Desktop, '_sw_fast_windows', False):
+            return
+
+        def _fast(self, **kwargs):
+            return [Desktop(backend='uia').window(handle=h) for h in _edge_hwnds()]
+
+        Desktop.windows = _fast
+        Desktop._sw_fast_windows = True
+    except Exception:
+        pass
+
+
+_install_fast_desktop_windows()
+
+
 def ensure_runtime_deps():
     """WorkBuddy 内置 Python 升级会重置 site-packages，自动补回缺失依赖。"""
     need = []
@@ -57,6 +97,7 @@ def ensure_runtime_deps():
         import PIL  # noqa: F401
     except ImportError:
         need.append('Pillow')
+    _install_fast_desktop_windows()
     if not need:
         return
     try:
@@ -491,6 +532,61 @@ class _UI:
                 return p
         return 'msedge.exe'
 
+    def _tab_items(self):
+        """标签的稳定标识：runtime_id 不随页面标题变化，标题会变。"""
+        from pywinauto import Desktop
+        try:
+            wins = [w for w in Desktop(backend='uia').windows()
+                    if 'Edge' in w.window_text()]
+            if not wins:
+                return []
+            out = []
+            for d in wins[0].descendants(control_type='TabItem'):
+                try:
+                    ei = d.element_info
+                    out.append({'rid': ei.runtime_id, 'name': (ei.name or '').strip(),
+                                'rect': ei.rectangle, 'el': d})
+                except Exception:
+                    continue
+            return out
+        except Exception:
+            return []
+
+    def _open_dedicated_tab(self, url):
+        """新开专用标签并切到它，返回稳定标识；识别不到返回 None。"""
+        import subprocess
+        before = self._tab_items()
+        before_rids = {i['rid'] for i in before}
+        try:
+            subprocess.Popen([self.edge_exe(), '--new-tab', url],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            return None
+        newly = []
+        deadline = time.time() + 18
+        while time.time() < deadline:
+            time.sleep(1)
+            now = self._tab_items()
+            newly = [i for i in now if i['rid'] not in before_rids]
+            if newly:
+                break
+        if not newly:
+            return None
+        tab = newly[-1]
+        try:
+            from pywinauto import Desktop
+            wins = [w for w in Desktop(backend='uia').windows()
+                    if 'Edge' in w.window_text()]
+            if wins:
+                wins[0].set_focus()
+                time.sleep(0.3)
+                r = tab['rect']
+                self.click_xy((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+        except Exception:
+            pass
+        self.dedicated_tab = {'rid': tab['rid'], 'name': tab['name'], 'index': len(before)}
+        return self.dedicated_tab
+
     def focus(self):
         self.u.keybd_event(0x12, 0, 0, 0)
         self.u.keybd_event(0x12, 0, 2, 0)   # ALT 抖动绕过前台锁
@@ -504,7 +600,7 @@ class _UI:
         from pywinauto import Desktop
         cfg = self.cfg
         edge_tabs_before = self._tab_titles()
-        opened_tab = False
+        opened_tab = None
 
         wins = [w for w in Desktop(backend='uia').windows() if 'Edge' in w.window_text()]
         if not wins:
@@ -514,6 +610,12 @@ class _UI:
         self.was_zoomed = bool(self.u.IsZoomed(self.hwnd))
         self.focus()
         time.sleep(2)
+
+        # 【2026-12-19 修复】先开专用标签，后续 Ctrl+L 只在这个标签里导航；
+        # 旧版直接改"当前标签"，用户开着 BI 看板时会被顶掉。
+        opened_tab = self._open_dedicated_tab(cfg['portal_url'])
+        if not opened_tab:
+            raise RuntimeError('无法创建专用 Edge 标签，已停止以免覆盖你正在看的页面')
 
         # 【2026-12-16 修复】不再靠标签标题猜"抖音生活服务生意经"（实际标签常叫
         # "抖音来客"，匹配不到就新开标签又没激活，F5 刷在首页 → 全流程落空）。
@@ -1124,40 +1226,42 @@ class _UI:
         return out
 
     def _cleanup_tabs(self, tabs_before, opened_tab):
-        """收尾：关闭本次打开的 Office 预览标签与（若新开的）报表集市标签。"""
+        """收尾：按 runtime_id 精确关掉本次专用标签和 Office 预览标签。"""
         try:
-            titles_now = self._tab_titles()
-            def close_tab(title):
-                from pywinauto import Desktop
-                wins = [w for w in Desktop(backend='uia').windows()
-                        if 'Edge' in w.window_text()]
-                if not wins:
-                    return
-                w = wins[0]
-                for d in w.descendants():
-                    try:
-                        if (d.element_info.name or '').strip() == title and \
-                                d.element_info.control_type == 'TabItem':
-                            for c in d.children():
-                                try:
-                                    if (c.element_info.name or '').strip() == '关闭标签页':
-                                        r = c.element_info.rectangle
-                                        self.click_xy((r.left + r.right) / 2,
-                                                      (r.top + r.bottom) / 2)
-                                        time.sleep(1.5)
-                                        return
-                                except Exception:
-                                    continue
-                    except Exception:
+            items = self._tab_items()
+            def close_one(pred):
+                for i in items:
+                    if not pred(i):
                         continue
-            close_tab(self.task_name + '.xlsx')
-            # 复用已有标签时不动生意经；本次新开的集市标签也关掉
-            cnt_before = sum(1 for t in tabs_before if t == '抖音生活服务生意经')
+                    for c in i['el'].children():
+                        try:
+                            if (c.element_info.name or '').strip() == '关闭标签页':
+                                r = c.element_info.rectangle
+                                self.click_xy((r.left + r.right) / 2,
+                                              (r.top + r.bottom) / 2)
+                                time.sleep(1.2)
+                                return True
+                        except Exception:
+                            continue
+                return False
+            close_one(lambda i: i['name'] == self.task_name + '.xlsx')
             if opened_tab:
-                close_tab('抖音生活服务生意经')
-                # 关完可能还剩用户自己的生意经标签，无需处理
-            else:
-                pass
+                done = close_one(lambda i: i['rid'] == opened_tab['rid'])
+                if not done and 0 <= opened_tab['index'] < len(items):
+                    idx = items[opened_tab['index']]
+                    if '十尾鲜' in idx['name'] or 'BI监控' in idx['name']:
+                        return
+                    r = idx['rect']
+                    self.click_xy((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+                    time.sleep(0.5)
+                    from pywinauto import Desktop
+                    wins = [w for w in Desktop(backend='uia').windows()
+                            if 'Edge' in w.window_text()]
+                    title = wins[0].window_text() if wins else ''
+                    if '十尾鲜' in title or 'BI监控' in title:
+                        return
+                    self.u.keybd_event(0x11, 0, 0, 0); self.u.keybd_event(0x57, 0, 0, 0)
+                    self.u.keybd_event(0x57, 0, 2, 0); self.u.keybd_event(0x11, 0, 2, 0)
         except Exception:
             pass
 
@@ -1173,7 +1277,12 @@ def acquire(cfg, biz_date, no_download=False, no_ui=False, ui_only=False,
     if no_ui or not cfg['ui_enabled']:
         raise RuntimeError('未找到可复用报表，且界面下载未启用')
     # force 时不在下载列表复用旧任务，强制新建拿最新数据
-    return _UI(cfg, biz_date, reuse_task=not force).run(), 'downloaded'
+    ui = _UI(cfg, biz_date, reuse_task=not force)
+    try:
+        return ui.run(), 'downloaded'
+    finally:
+        # 异常路径兜底：run() 里的 finally 已关过则这里匹配不到，无副作用
+        ui._cleanup_tabs([], getattr(ui, 'dedicated_tab', None))
 
 
 # ---------------------------------------------------------------- 存档 / 入库
