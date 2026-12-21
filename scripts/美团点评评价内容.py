@@ -40,6 +40,46 @@ MANUAL = {
 }
 
 
+# ---- 2026-12-19: pywinauto Desktop.windows() 在本机偶发卡死，改用 Win32 枚举 ----
+def _edge_hwnds():
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    CB = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    out = []
+
+    def cb(h, l):
+        if u.IsWindowVisible(h):
+            n = u.GetWindowTextLengthW(h)
+            if n:
+                b = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(h, b, n + 1)
+                if 'Edge' in b.value:
+                    out.append(h)
+        return True
+
+    u.EnumWindows(CB(cb), 0)
+    return out
+
+
+def _install_fast_desktop_windows():
+    try:
+        from pywinauto import Desktop
+        if getattr(Desktop, '_sw_fast_windows', False):
+            return
+
+        def _fast(self, **kwargs):
+            return [Desktop(backend='uia').window(handle=h) for h in _edge_hwnds()]
+
+        Desktop.windows = _fast
+        Desktop._sw_fast_windows = True
+    except Exception:
+        pass
+
+
+_install_fast_desktop_windows()
+
+
 def ensure_runtime_deps():
     import importlib.util
     need = []
@@ -47,6 +87,7 @@ def ensure_runtime_deps():
                      ('openpyxl', 'openpyxl')]:
         if importlib.util.find_spec(mod) is None:
             need.append(pkg)
+    _install_fast_desktop_windows()
     if not need:
         return
     try:
@@ -223,6 +264,120 @@ class ReviewExporter:
         self.win.set_focus()
         time.sleep(0.4)
 
+    # ---- 2026-12-19 标签页保护：绝不占用用户当前标签（BI 看板）----
+    def _edge_exe_path(self):
+        for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+                  r'C:\Program Files\Microsoft\Edge\Application\msedge.exe'):
+            if os.path.exists(p):
+                return p
+        return 'msedge.exe'
+
+    def _tab_titles(self):
+        return [i['name'] for i in self._tab_items()]
+
+    def _tab_items(self):
+        """标签的稳定标识：runtime_id 不随页面标题变化，标题会变。"""
+        from pywinauto import Desktop
+        try:
+            wins = [w for w in self.Desktop(backend='uia').windows()
+                    if 'Edge' in w.window_text()]
+            if not wins:
+                return []
+            out = []
+            for d in wins[0].descendants(control_type='TabItem'):
+                try:
+                    ei = d.element_info
+                    out.append({'rid': ei.runtime_id, 'name': (ei.name or '').strip(),
+                                'rect': ei.rectangle, 'el': d})
+                except Exception:
+                    continue
+            return out
+        except Exception:
+            return []
+
+    def _select_tab(self, tab):
+        try:
+            from pywinauto import Desktop
+            wins = [w for w in self.Desktop(backend='uia').windows()
+                    if 'Edge' in w.window_text()]
+            if not wins:
+                return
+            wins[0].set_focus()
+            time.sleep(0.3)
+            el = tab.get('el')
+            r = el.rectangle() if el is not None else tab['rect']
+            import pywinauto
+            pywinauto.mouse.click(coords=((r.left + r.right) // 2,
+                                          (r.top + r.bottom) // 2))
+        except Exception:
+            pass
+
+    def _open_dedicated_tab(self, url):
+        """新开专用标签并切到它，返回稳定标识；识别不到返回 None（宁可停机也不碰用户标签）。"""
+        import subprocess
+        before = self._tab_items()
+        before_rids = {i['rid'] for i in before}
+        try:
+            subprocess.Popen([self._edge_exe_path(), '--new-tab', url],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            return None
+        newly = []
+        deadline = time.time() + 18
+        while time.time() < deadline:
+            time.sleep(1)
+            now = self._tab_items()
+            newly = [i for i in now if i['rid'] not in before_rids]
+            if newly:
+                break
+        if not newly:
+            return None
+        tab = newly[-1]
+        self._select_tab(tab)
+        return {'rid': tab['rid'], 'name': tab['name'], 'index': len(before)}
+
+    def _close_dedicated_tab(self, tab):
+        """按 runtime_id 精确关闭本次新开的标签；索引兜底时禁止误关 BI 看板。"""
+        if not tab:
+            return
+        try:
+            import pywinauto
+            items = self._tab_items()
+            target = next((i for i in items if i['rid'] == tab['rid']), None)
+            if target is None and 0 <= tab['index'] < len(items):
+                idx = items[tab['index']]
+                if '十尾鲜' in idx['name'] or 'BI监控' in idx['name']:
+                    return
+                target = idx
+            if target is None:
+                return
+            closed = False
+            for c in target['el'].children():
+                try:
+                    if (c.element_info.name or '').strip() == '关闭标签页':
+                        r = c.element_info.rectangle
+                        pywinauto.mouse.click(coords=((r.left + r.right) // 2,
+                                                      (r.top + r.bottom) // 2))
+                        closed = True
+                        break
+                except Exception:
+                    continue
+            if not closed:
+                self._select_tab(target)
+                from pywinauto import Desktop
+                wins = [w for w in Desktop(backend='uia').windows()
+                        if 'Edge' in w.window_text()]
+                title = wins[0].window_text() if wins else ''
+                if '十尾鲜' in title or 'BI监控' in title:
+                    return
+                import ctypes
+                u = ctypes.windll.user32
+                u.keybd_event(0x11, 0, 0, 0); u.keybd_event(0x57, 0, 0, 0)
+                u.keybd_event(0x57, 0, 2, 0); u.keybd_event(0x11, 0, 2, 0)
+            time.sleep(0.8)
+        except Exception:
+            pass
+
     def _find(self, text, exact=False, ct=None):
         out = []
         for e in self.win.descendants():
@@ -328,7 +483,12 @@ class ReviewExporter:
     def run(self):
         self._edge()
         self._focus()
-        log('打开美团经营宝评价管理页')
+        # 【2026-12-19 修复】开专用标签，绝不占用用户当前标签（BI 看板）
+        dedicated = self._open_dedicated_tab(PORTAL_URL)
+        if not dedicated:
+            raise RuntimeError('无法创建专用 Edge 标签，已停止以免覆盖你正在看的页面')
+        self.dedicated_tab = dedicated   # 异常路径也能由 main() 兜底关闭
+        log('打开美团经营宝评价管理页（专用标签）')
         self._goto(PORTAL_URL)
         # 切到「评价下载」tab
         tab = self._find('评价下载', exact=True, ct='Button')
@@ -399,6 +559,7 @@ class ReviewExporter:
             path = self._new_xlsx(before)
             if path and os.path.getsize(path) > 1000:
                 log('导出文件已下载：%s' % os.path.basename(path))
+                self._close_dedicated_tab(dedicated)
                 return path
             time.sleep(3)
         raise RuntimeError('导出文件未落盘')
@@ -440,7 +601,11 @@ def main():
                    # sys.exit(条数) 被计划任务判为失败（如写入82条→退出码82）
 
     days = getattr(args, 'days', 7)
-    xlsx = ReviewExporter(days=days).run()
+    exporter = ReviewExporter(days=days)
+    try:
+        xlsx = exporter.run()
+    finally:
+        exporter._close_dedicated_tab(getattr(exporter, 'dedicated_tab', None))
     if getattr(args, 'dry_run', False):
         log('dry-run：导出文件 %s' % xlsx)
         return 0
