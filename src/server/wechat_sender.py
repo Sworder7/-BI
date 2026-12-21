@@ -7,14 +7,15 @@
    脚本只点击置顶第一项（不搜索群名、不遍历其它会话、不校验群名）
 3. 先清空输入框残留 → 文件放入剪贴板（CF_HDROP）→ 点输入框 → Ctrl+V
    → 点「发送」按钮 → 发送后再清空输入框
-4. 白屏时点屏幕右下角托盘微信图标两下自愈（不是任务栏图标！）；
-   【2026-11-26 用户反馈】恢复后必须【立即点置顶会话发送】，中间绝不再
-   切窗口（ShowWindow/SetForegroundWindow/重连/校验），否则立刻再次白屏
+4. 【2026-12-21 用户要求】切换窗口全部改为物理点击：鼠标点击任务栏
+   微信按钮激活窗口，不再调用 SetForegroundWindow 抢焦点；激活后立即点
+   置顶会话发送，中间不做任何 API 切窗口试探
 5. 每步截图差分验证：粘贴后输入区无变化会重试，发送后聊天区无变化会重试
 
 安全红线（用户明确要求）：
 - 本模块任何代码路径都不得关闭/重启微信进程；窗口不可用报错返回
-- 绝不点任务栏微信图标（会最小化窗口）；白屏只点托盘图标
+- 切换窗口只物理点击任务栏微信按钮，且仅在确认非前台时点一次；
+  不调用 SetForegroundWindow，不连点任务栏按钮（连点会最小化）
 - 只发置顶第一项，绝不乱点其它会话
 
 所有失败均返回 dict(ok=False, message=...) 并记录日志，绝不抛出异常中断调用方。
@@ -368,23 +369,64 @@ def _window_healthy(win, require_fg: bool = False) -> bool:
         return False
 
 
-def _force_foreground(hwnd) -> bool:
-    '''把微信窗口置前：只在窗口最小化/隐藏时 SW_RESTORE 一次，再置前一次。
+def _taskbar_wechat_point():
+    '''定位任务栏上的微信应用按钮（不是右下角托盘图标），返回中心坐标。'''
+    try:
+        from pywinauto import Desktop
+        u = _u()
+        tray = u.FindWindowW('Shell_TrayWnd', None)
+        if not tray:
+            return None
+        w = Desktop(backend='uia').window(handle=tray)
+        for d in w.descendants(control_type='Button'):
+            name = (d.element_info.name or '').strip()
+            if name.startswith('微信') and '运行窗口' in name:
+                r = d.element_info.rectangle
+                return ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    except Exception as exc:
+        log.info('任务栏微信按钮定位失败：%s', exc)
+    return None
 
-    【2026-12-12 按用户要求大幅简化】用户实测「打开微信窗口本来就是正常的，
-    一切换窗口立刻白屏」。旧版在恢复后仍反复 ShowWindow + ALT trick 六连 +
-    AttachThreadInput 抢焦点，这些切换动作正是微信 4.x（Qt 渲染）白屏的元凶。
-    现在只做一次必要的 SW_RESTORE 和一次 SetForegroundWindow，置前失败就如实
-    返回 False 交由调用方报错，不再反复抢焦点。'''
+
+def _physical_click(x: int, y: int) -> None:
+    '''真实鼠标单击（物理点击），不走任何窗口置前 API。'''
+    u = _u()
+    u.SetCursorPos(int(x), int(y))
+    time.sleep(0.2)
+    u.mouse_event(2, 0, 0, 0, 0)   # LEFTDOWN
+    u.mouse_event(4, 0, 0, 0, 0)   # LEFTUP
+
+
+def _force_foreground(hwnd) -> bool:
+    '''把微信窗口切到前台：只做物理点击，绝不调用 SetForegroundWindow。
+
+    【2026-12-21 用户要求】所有切窗口动作改为物理点击：
+    1) 已是前台直接返回成功；
+    2) 否则点任务栏「微信 - N 个运行窗口」一次（非前台时单击只会激活，
+       不会最小化；最小化时会自动恢复）；
+    3) 任务栏按钮找不到且窗口可见时，点标题栏左侧安全区兜底。
+    失败如实返回 False，不再反复抢焦点。'''
     u = _u()
     if not u.IsWindow(hwnd):
         return False
-    if u.IsIconic(hwnd) or not _is_visible(hwnd):
-        u.ShowWindow(hwnd, 9)      # SW_RESTORE
-        time.sleep(1.0)
-    u.SetForegroundWindow(hwnd)
-    time.sleep(0.4)
-    return u.GetForegroundWindow() == hwnd
+    if u.GetForegroundWindow() == hwnd:
+        return True
+    pt = _taskbar_wechat_point()
+    if pt:
+        _physical_click(*pt)
+        for _ in range(6):
+            time.sleep(0.4)
+            if u.GetForegroundWindow() == hwnd:
+                return True
+    if _is_visible(hwnd) and not u.IsIconic(hwnd):
+        r = _rect(hwnd)
+        x = r.left + min(200, max(60, (r.right - r.left) // 3))
+        y = r.top + 12
+        if _point_on_wechat(None, x, y):
+            _physical_click(x, y)
+            time.sleep(0.6)
+            return u.GetForegroundWindow() == hwnd
+    return False
 
 
 # 屏幕右下角托盘区微信图标（1920x1080 实测，2026-11-26 用户口述）
@@ -432,11 +474,11 @@ def _click_tray_wechat() -> None:
 
 
 def _restore_and_focus(win) -> bool:
-    '''把微信恢复到可交互状态：最小化/隐藏就 SW_RESTORE 一次，再置前一次。
+    '''把微信恢复到可交互状态：最小化/隐藏就 SW_RESTORE 一次，再物理点击激活一次。
 
     【2026-12-12 按用户要求简化】用户实测「打开微信窗口本来就是正常的，
     一旦切窗口立刻白屏」。旧版会做截图健康检查、点右下角托盘 toggle、反复
-    重连窗口，这些自愈动作非空即白。现在只保留必要的显示恢复与一次置前，
+    重连窗口，这些自愈动作非空即白。现在只保留必要的显示恢复与一次物理点击激活，
     其余"自愈式"切窗口试探全部去掉。绝不关闭/重启微信进程。'''
     hwnd = getattr(win, 'handle', win)
     u = _u()
@@ -695,7 +737,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
     脚本只点列表第一项，不搜索群名、不校验群名、不遍历其它会话。
 
     返回 {'ok': bool, 'message': str}，永不抛异常。
-    全程不关闭/重启微信进程、不点任务栏图标；白屏点托盘图标两下自愈；
+    全程不关闭/重启微信进程；切窗口只物理点击任务栏微信按钮；
     粘贴前清空输入框，发送后聊天区差分验证。'''
     file_path = str(Path(file_path).resolve())
     if not Path(file_path).exists():
