@@ -837,16 +837,37 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             # r.top+h-40)，但搜狗输入法工具栏常悬浮在窗口右下角遮挡该落点，
             # WindowFromPoint 命中输入法进程(pid≠微信)导致 _point_on_wechat
             # 校验失败、误报"落点不在微信窗口内"。Enter 发送彻底绕开遮挡。
-            # 焦点仍在输入框（上面点击过），直接回车即可。
+            # 【关键加固 2026-12-21】Enter 前必须确认微信仍在前台。实测
+            # WorkBuddy/浏览器抢前台时 _force_foreground 物理点击任务栏可能
+            # 失败，旧版失败后仍盲发 Enter → 回车落到别的窗口（图片被贴进
+            # WorkBuddy 输入框、触发深度思考），而脚本又因白屏误判"输入区
+            # 清空=成功"报假成功。宁可放弃本次也不能误发到其它窗口。
             if u.GetForegroundWindow() != hwnd:
                 _force_foreground(hwnd)
+            if u.GetForegroundWindow() != hwnd:
+                last_error = 'Enter 发送前微信不在前台，放弃发送以防误发到其它窗口'
+                log.warning('%s：群「%s」', last_error, group)
+                _tap_vk(0x1B, pause=0.2)
+                continue
             _tap_vk(0x0D, pause=0.3)          # VK_RETURN 发送
             time.sleep(3.5)   # 图片消息渲染/上传需要时间
+            # Enter 后前台若已不是微信，说明回车落到了别的窗口，判失败
+            if u.GetForegroundWindow() != hwnd:
+                last_error = 'Enter 后微信丢失前台（回车可能发到其它窗口），判为发送失败'
+                log.warning('%s：群「%s」', last_error, group)
+                continue
 
             # 【2026-12-21 实测修复】发送验证改为多判据：
             # Enter 发送成功后，输入区图片预览会消失（最可靠）；聊天区差分
             # 在微信白屏/渲染空窗期会误判（实测图片已发出却报"聊天区无变化"）。
             # 任一判据成立即认为发送成功，避免误报失败导致重复发送/告警。
+            # 【关键加固 2026-12-21】判成功前必须确认微信仍在前台——若 Enter
+            # 发到了其它窗口，画面会变白屏/其它应用，输入区差分可能假成立，
+            # 造成"假成功"。前台校验不通过一律判失败，绝不报成功。
+            if u.GetForegroundWindow() != hwnd:
+                last_error = '发送验证时微信不在前台，无法确认已发出，判为失败'
+                log.warning('%s：群「%s」', last_error, group)
+                continue
             final = _shot_resilient(hwnd, win)
             input_sent = final.crop((310, h - 160, w - 80, h - 45))
             input_cleared = _diff_ratio(input_after, input_sent) >= 0.01
