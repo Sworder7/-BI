@@ -490,10 +490,15 @@ class ReviewExporter:
         self.dedicated_tab = dedicated   # 异常路径也能由 main() 兜底关闭
         log('打开美团经营宝评价管理页（专用标签）')
         self._goto(PORTAL_URL)
-        # 切到「评价下载」tab
-        tab = self._find('评价下载', exact=True, ct='Button')
+        # 切到「评价下载」tab（页面加载有快有慢，轮询等待最多 30 秒）
+        tab = None
+        for _ in range(15):
+            tab = self._find('评价下载', exact=True, ct='Button')
+            if tab:
+                break
+            time.sleep(2)
         if not tab:
-            raise RuntimeError('未找到「评价下载」tab')
+            raise RuntimeError('未找到「评价下载」tab（等待 30 秒仍未出现）')
         tab[0].click_input()
         time.sleep(2)
         self._dismiss_tips()
