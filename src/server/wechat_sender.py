@@ -246,7 +246,10 @@ def _connect_wechat():
     for hwnd in hwnds:
         r = _rect(hwnd)
         if r.right - r.left > 200 and (not _is_visible(hwnd) or u.IsIconic(hwnd)):
-            u.ShowWindow(hwnd, 9)      # SW_RESTORE
+            # 【2026-12-21 实测修复】隐藏窗口(IsWindowVisible=0)用 SW_SHOW，
+            # 最小化窗口(IsIconic=1)用 SW_RESTORE；SW_RESTORE 对隐藏窗口无效，
+            # 会误判「未找到微信主窗口」。
+            u.ShowWindow(hwnd, 5 if not _is_visible(hwnd) else 9)
             time.sleep(1.2)
     for hwnd in _find_main_hwnds():
         if _is_visible(hwnd) and not u.IsIconic(hwnd):
@@ -431,7 +434,10 @@ def _force_foreground(hwnd) -> bool:
 
 # 屏幕右下角托盘区微信图标（1920x1080 实测，2026-11-26 用户口述）
 # 托盘从左到右：微信(1663) / 安全软件(1700) / 显示器 / 音量 / 输入法…
-_TRAY_WECHAT_ICON = (1663, 1058)
+# 【2026-12-21 实测修正】托盘布局变化：微信图标实际在 x≈1688，旧值 1663
+# 已偏到「通知 V 形」按钮上，导致白屏自愈点击无效。双击 1688,1060 实测
+# 可把白屏微信恢复（空白占比 0.973→0.733）。
+_TRAY_WECHAT_ICON = (1688, 1060)
 
 # 【托盘恢复快速通道】2026-11-26 修订：
 # - 托盘图标是显示/隐藏 toggle，必须用【快速双击】(间隔0.1s，系统合并为一次
@@ -484,8 +490,15 @@ def _restore_and_focus(win) -> bool:
     u = _u()
     if not u.IsWindow(hwnd):
         return False
-    if u.IsIconic(hwnd) or not _is_visible(hwnd):
-        log.info('微信窗口最小化/隐藏，SW_RESTORE 恢复后直接使用')
+    if not _is_visible(hwnd):
+        # 【2026-12-21 实测修复】隐藏窗口（IsWindowVisible=False 且未最小化）
+        # 必须用 SW_SHOW；SW_RESTORE 对隐藏窗口无效，会导致任务栏程序按钮消失、
+        # 只剩托盘图标，物理点击切窗口全部失效。这是本次发送失败的根因。
+        log.info('微信窗口隐藏，SW_SHOW 显示后直接使用')
+        u.ShowWindow(hwnd, 5)           # SW_SHOW
+        time.sleep(1.2)
+    elif u.IsIconic(hwnd):
+        log.info('微信窗口最小化，SW_RESTORE 恢复后直接使用')
         u.ShowWindow(hwnd, 9)           # SW_RESTORE
         time.sleep(1.2)
     return _force_foreground(hwnd)
@@ -819,18 +832,27 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
                 _tap_vk(0x1B, pause=0.2)
                 continue
 
-            # 点击「发送(S)」按钮（窗口右下角）
-            if not _click_at(win, r.left + w - 68, r.top + h - 40):
-                last_error = '点击发送按钮失败（落点不在微信窗口内）'
-                log.warning('%s：群「%s」', last_error, group)
-                _tap_vk(0x1B, pause=0.2)
-                continue
+            # 【2026-12-21 实测修复】优先用 Enter 发送（微信默认 Enter 发送、
+            # Ctrl+Enter 换行）。旧版点击右下角「发送(S)」按钮 (r.left+w-68,
+            # r.top+h-40)，但搜狗输入法工具栏常悬浮在窗口右下角遮挡该落点，
+            # WindowFromPoint 命中输入法进程(pid≠微信)导致 _point_on_wechat
+            # 校验失败、误报"落点不在微信窗口内"。Enter 发送彻底绕开遮挡。
+            # 焦点仍在输入框（上面点击过），直接回车即可。
+            if u.GetForegroundWindow() != hwnd:
+                _force_foreground(hwnd)
+            _tap_vk(0x0D, pause=0.3)          # VK_RETURN 发送
             time.sleep(3.5)   # 图片消息渲染/上传需要时间
 
-            # 验证聊天区出现新消息
+            # 【2026-12-21 实测修复】发送验证改为多判据：
+            # Enter 发送成功后，输入区图片预览会消失（最可靠）；聊天区差分
+            # 在微信白屏/渲染空窗期会误判（实测图片已发出却报"聊天区无变化"）。
+            # 任一判据成立即认为发送成功，避免误报失败导致重复发送/告警。
             final = _shot_resilient(hwnd, win)
+            input_sent = final.crop((310, h - 160, w - 80, h - 45))
+            input_cleared = _diff_ratio(input_after, input_sent) >= 0.01
             chat_after = final.crop((300, 60, w - 10, h - 150))
-            if _diff_ratio(chat_before, chat_after) >= 0.003:
+            chat_changed = _diff_ratio(chat_before, chat_after) >= 0.003
+            if input_cleared or chat_changed:
                 # 发送后清空输入框（Ctrl+A 在中文输入法下可能残留字符，
                 # 用空文本覆盖粘贴兜底，避免下次误发残留文字）
                 w = r.right - r.left; h = r.bottom - r.top
@@ -840,11 +862,13 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
                 u.keybd_event(0x11, 0, 0, 0); u.keybd_event(0x41, 0, 0, 0)
                 u.keybd_event(0x41, 0, 2, 0); u.keybd_event(0x11, 0, 2, 0)
                 time.sleep(0.1); _ctrl_v()
-                log.info('微信发送完成（第 %d 次尝试，已验证聊天区变化）：'
-                         '群「%s」← %s', attempt, group, Path(file_path).name)
+                reason = ('输入区预览消失' if input_cleared else '聊天区变化')
+                log.info('微信发送完成（第 %d 次尝试，验证：%s）：'
+                         '群「%s」← %s', attempt, reason, group,
+                         Path(file_path).name)
                 _post_send_cleanup()
                 return {'ok': True, 'message': f'已发送到微信「{group}」'}
-            last_error = '点击发送后聊天区无变化（可能未发出，请人工确认）'
+            last_error = '发送后输入区预览未消失且聊天区无变化（可能未发出，请人工确认）'
             log.warning('%s：群「%s」', last_error, group)
             time.sleep(1.0)
 
