@@ -39,6 +39,46 @@ M = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 NS = {'m': M[1:-1]}
 
 
+# ---- 2026-12-19: pywinauto Desktop.windows() 在本机偶发卡死，改用 Win32 枚举 ----
+def _edge_hwnds():
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    CB = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    out = []
+
+    def cb(h, l):
+        if u.IsWindowVisible(h):
+            n = u.GetWindowTextLengthW(h)
+            if n:
+                b = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(h, b, n + 1)
+                if 'Edge' in b.value:
+                    out.append(h)
+        return True
+
+    u.EnumWindows(CB(cb), 0)
+    return out
+
+
+def _install_fast_desktop_windows():
+    try:
+        from pywinauto import Desktop
+        if getattr(Desktop, '_sw_fast_windows', False):
+            return
+
+        def _fast(self, **kwargs):
+            return [Desktop(backend='uia').window(handle=h) for h in _edge_hwnds()]
+
+        Desktop.windows = _fast
+        Desktop._sw_fast_windows = True
+    except Exception:
+        pass
+
+
+_install_fast_desktop_windows()
+
+
 def ensure_runtime_deps():
     """WorkBuddy 内置 Python 升级会重置 site-packages，自动补回缺失依赖。"""
     need = []
@@ -50,6 +90,7 @@ def ensure_runtime_deps():
         import PIL  # noqa: F401
     except ImportError:
         need.append('Pillow')
+    _install_fast_desktop_windows()
     if not need:
         return
     try:
@@ -523,6 +564,29 @@ def _ui_download(cfg, biz_date):
 
     old_clip = clip_get()
     # 用浏览器命令行把页面打开到已登录实例的新标签，避免键盘导航与前台焦点问题
+    # 【2026-12-19 修复】记录打开前的标签，收尾只关本次新开的标签；
+    # 绝不再用 Ctrl+W 关"当前标签"——用户可能正看 BI 看板，会被误关。
+    def tab_items():
+        """标签的稳定标识：runtime_id 不随页面标题变化，标题会变。"""
+        try:
+            from pywinauto import Desktop
+            ws = [x for x in Desktop(backend='uia').windows()
+                  if 'Edge' in x.window_text()]
+            if not ws:
+                return []
+            out = []
+            for d in ws[0].descendants(control_type='TabItem'):
+                try:
+                    ei = d.element_info
+                    out.append({'rid': ei.runtime_id, 'name': (ei.name or '').strip(),
+                                'rect': ei.rectangle, 'el': d})
+                except Exception:
+                    continue
+            return out
+        except Exception:
+            return []
+
+    tabs_before = tab_items()
     subprocess.Popen([edge_exe(), cfg['portal_url']],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(6)
@@ -662,12 +726,42 @@ def _ui_download(cfg, biz_date):
                 click(1602, 267 + click_dy)
                 last_click = time.time()
     finally:
-        # 只在确认 Edge 仍在前台时关闭临时标签，避免误关用户窗口
+        # 【2026-12-19 二次修复】按 runtime_id 精确关本次新开的标签；
+        # 标题会随页面加载改变，旧版按标题差集经常找不到 → 标签越积越多。
         try:
-            if u.GetForegroundWindow() == hwnd:
-                combo([0x11], 0x57)             # Ctrl+W
-            elif focus():
-                combo([0x11], 0x57)
+            before_rids = {i['rid'] for i in tabs_before}
+            for i in [x for x in tab_items() if x['rid'] not in before_rids]:
+                if '十尾鲜' in i['name'] or 'BI监控' in i['name']:
+                    continue
+                closed = False
+                for c in i['el'].children():
+                    try:
+                        if (c.element_info.name or '').strip() == '关闭标签页':
+                            r = c.element_info.rectangle
+                            u.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                            u.mouse_event(0x0002, 0, 0, 0, 0)
+                            u.mouse_event(0x0004, 0, 0, 0, 0)
+                            time.sleep(0.8)
+                            closed = True
+                            break
+                    except Exception:
+                        continue
+                if not closed:
+                    r = i['rect']
+                    u.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                    u.mouse_event(0x0002, 0, 0, 0, 0)
+                    u.mouse_event(0x0004, 0, 0, 0, 0)
+                    time.sleep(0.4)
+                    try:
+                        from pywinauto import Desktop
+                        ws = [x for x in Desktop(backend='uia').windows()
+                              if 'Edge' in x.window_text()]
+                        title = ws[0].window_text() if ws else ''
+                    except Exception:
+                        title = ''
+                    if '十尾鲜' in title or 'BI监控' in title:
+                        continue
+                    combo([0x11], 0x57)
         except Exception:
             pass
         if not was_zoomed:
