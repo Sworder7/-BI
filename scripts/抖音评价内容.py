@@ -594,89 +594,199 @@ class ReviewExporter:
         return 'msedge.exe'
 
     def _select_date_range(self, start, end):
-        """点击日期框，在双月日历中点击起止日。"""
-        import pywinauto
-        # 【2026-12-15 修复】旧版写死坐标 left 900-1100：实测日期框已左移到
-        # left=771,top=371（值形如 '2026/12/01 ～ 2026/12/15'），坐标落空报"未找到
-        # 日期输入框"。改为按值含日期区间分隔符（～ 或 ~）识别，不依赖固定坐标。
+        """点击日期框，在双月日历中点击起止日。
+
+        【2026-12-22 修复根因】抖音日历是双月视图（如 11月+12月），月份标题
+        是分开的两个控件（'2026年' + '11月'）。旧版 _month_panels 用正则匹配
+        单个'YYYY年M月'控件，永远匹配不到→翻页失效；_click_day 点第一个同数字
+        的格子→点到左面板(11月)，于是选成 11/08~11/21，导出仍是旧报表。
+        改为：面板识别用分开的年份/月份控件按坐标配对，_click_day 按目标月
+        面板的 x 范围选格，翻月按需点左/右箭头。
+        """
         edits = [e for e in self.win.descendants(control_type='Edit')
                  if ('～' in (e.window_text() or '') or '~' in (e.window_text() or ''))
                  and 0 < e.rectangle().top < 1040]
         if not edits:
-            # 兜底：日期框在筛选区下方一行（top≈371），值是占位符时含 ~ 匹配不到，
-            # 用行坐标定位（top 360-410，left 700-1200），避开上方筛选区 Edit。
             edits = [e for e in self.win.descendants(control_type='Edit')
                      if 700 < e.rectangle().left < 1200
                      and 355 < e.rectangle().top < 415]
         if not edits:
             raise RuntimeError('未找到日期输入框')
-        edits[0].click_input()
-        time.sleep(1)
+        # 【2026-12-22 修复】click_input() 点在 Edit 控件中心有时不展开日历；
+        # 实测点在控件左偏 20px 的位置能稳定弹出双月日历。
+        import pywinauto
+        r = edits[0].rectangle()
+        pywinauto.mouse.click(coords=(r.left + 20, r.top + r.height() // 2))
+        time.sleep(1.5)
 
-        # 日历：识别月份面板，找到 start/end 对应的日期文本控件并点击
-        # 抖音日历是双月视图，逐月翻到包含起始月的面板
-        for _ in range(3):
-            panels = self._month_panels()
-            if any(y == start.year and m == start.month for y, m in panels):
+        # 让起始月出现在某个面板中（最多翻 12 次，方向按目标月 vs 面板月份）
+        for _ in range(12):
+            panels = self._month_panels()   # [(year, month, x)，按 x 升序=左小右大]
+            if any(y == start.year and m == start.month for y, m, _x in panels):
                 break
-            # 点上一月箭头
-            arrows = self._find('‹', exact=True) or self._find('上一月')
-            if arrows:
-                arrows[0].click_input()
-                time.sleep(0.6)
+            target = start.year * 12 + start.month
+            span = [y * 12 + m for y, m, _x in panels]
+            if not span:
+                break
+            if target < min(span):        # 目标更早 → 点左箭头(上一月)
+                self._click_cal_arrow(right=False)
+            elif target > max(span):      # 目标更晚 → 点右箭头(下一月)
+                self._click_cal_arrow(right=True)
             else:
-                break
+                break                      # 目标月在两面板之间，肯定能选到
+            time.sleep(0.6)
+
         self._click_day(start)
         self._click_day(end)
         time.sleep(0.5)
 
-    def _month_panels(self):
-        out = []
-        for e in self.win.descendants():
+    def _click_cal_arrow(self, right):
+        """点双月日历的翻月箭头：左=上一月(left≈770/802)，右=下一月(left≈1406)。"""
+        import pywinauto
+        wins = [w for w in self.Desktop(backend='uia').windows() if 'Edge' in w.window_text()]
+        if not wins:
+            return False
+        for el in wins[0].descendants():
             try:
-                t = (e.window_text() or '').strip()
-                m = re.match(r'^(\d{4})年\s*(\d{1,2})月$', t)
-                if m:
-                    out.append((int(m.group(1)), int(m.group(2))))
+                r = el.rectangle()
+                if 400 < r.top < 445 and r.width() < 40 and r.height() < 40:
+                    if right and 1390 < r.left < 1450:
+                        pywinauto.mouse.click(coords=((r.left + r.right) // 2,
+                                                      (r.top + r.bottom) // 2))
+                        return True
+                    if (not right) and 760 < r.left < 830:
+                        pywinauto.mouse.click(coords=((r.left + r.right) // 2,
+                                                      (r.top + r.bottom) // 2))
+                        return True
             except Exception:
                 pass
-        return out
+        return False
+
+    def _month_panels(self):
+        """识别双月面板：标题由分开的 'YYYY年' 和 'M月' 控件组成，按 x 配对。"""
+        years, months = [], []
+        for e in self.win.descendants(control_type='Text'):
+            try:
+                t = (e.window_text() or '').strip()
+                r = e.rectangle()
+                if not (400 < r.top < 445):
+                    continue
+                my = re.match(r'^(\d{4})年$', t)
+                mm = re.match(r'^(\d{1,2})月$', t)
+                if my:
+                    years.append((int(my.group(1)), r.left))
+                elif mm:
+                    months.append((int(mm.group(1)), r.left))
+            except Exception:
+                pass
+        panels = []
+        for my, yx in years:
+            # 找 x 最接近且在其右侧的月份控件
+            cands = [(m, mx, abs(mx - yx)) for m, mx in months if mx > yx]
+            if cands:
+                mv, mx, _dist = min(cands, key=lambda t: t[2])
+                panels.append((my, mv, mx))   # (年, 月, 该面板标题x)
+        panels.sort(key=lambda p: p[2])
+        return panels
 
     def _click_day(self, d):
-        """在日历里点击指定日期（按面板归属消歧）。"""
+        """在日历里点击指定日期：按目标月面板的 x 范围选格，避免点到相邻面板。"""
+        import pywinauto
+        panels = self._month_panels()   # [(year, month, x)]
+        # 目标面板 x：优先与目标 (year,month) 精确匹配；否则选 x 最接近的面板
+        target_x = None
+        for y, m, x in panels:
+            if y == d.year and m == d.month:
+                target_x = x
+                break
+        if target_x is None and panels:
+            # start/end 跨月时，end 可能落在右侧面板，取 x 最大者兜底
+            target_x = max(p[2] for p in panels) if d.month >= max(p[1] for p in panels) \
+                else min(p[2] for p in panels)
+
         cands = []
         for e in self.win.descendants(control_type='Text'):
             if (e.window_text() or '').strip() != str(d.day):
                 continue
             r = e.rectangle()
-            if r.top < 300:        # 排除页面正文里的数字
+            if r.top < 450:        # 排除页面正文/标题里的数字（日历日期格 top≥450）
                 continue
             cands.append(e)
-        for e in cands:
+        if target_x is not None:
+            # 日期格 x 相对面板标题 x 偏移约 +200（实测标题 947→格 1024~1076），
+            # 用面板标题 x 排序把候选按 x 分配到面板：选 x 与目标面板最接近的格。
+            # 双月视图左右面板日期格 x 相差约 116px，取按 x 排序后对应位置的格。
+            cands.sort(key=lambda e: e.rectangle().left)
+            if len(cands) >= 2 and panels:
+                # 目标月是较大月→右面板→取 x 较大的候选；较小月→左面板
+                tspan = d.year * 12 + d.month
+                pspans = [(p[0] * 12 + p[1], p[2]) for p in panels]
+                if tspan >= max(s for s, _ in pspans):
+                    picked = cands[-1]
+                elif tspan <= min(s for s, _ in pspans):
+                    picked = cands[0]
+                else:
+                    picked = cands[0]
+            else:
+                picked = cands[0]
+        else:
+            picked = cands[0] if cands else None
+        if picked is None:
+            raise RuntimeError('日历中未找到日期 %s' % d)
+        try:
+            picked.click_input()
+        except Exception:
+            r = picked.rectangle()
+            pywinauto.mouse.click(coords=((r.left + r.right) // 2,
+                                          (r.top + r.bottom) // 2))
+        time.sleep(0.4)
+
+    def _record_timestamps(self):
+        """读导出记录页每一行「开始生成时间」，返回按页面顺序的时间字符串列表。"""
+        import re
+        out = []
+        for e in self.win.descendants(control_type='Text'):
             try:
-                e.click_input()
-                time.sleep(0.4)
-                return
+                t = (e.window_text() or '').strip()
+                if re.match(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$', t):
+                    out.append(t)
             except Exception:
                 pass
-        raise RuntimeError('日历中未找到日期 %s' % d)
+        return out
 
     def _wait_download(self, before, timeout=420):
-        """等导出记录生成成功，点下载，再在 Office 预览点下载文件。"""
+        """等「新」导出记录生成成功，点下载，再在 Office 预览点下载文件。
+
+        【2026-12-22 修复】旧版只要看到列表里有'生成成功'就点第一条'下载'，
+        即使新任务根本没生成，也会把 12-15 的旧报表反复下载当成功入库。
+        现在必须检测到本次提交之后的新记录（时间戳晚于提交时刻），才允许下载。
+        """
         import pywinauto
+        submitted = datetime.now()
+        first_ts = self._record_timestamps()
         deadline = time.time() + timeout
         last_status = ''
+        new_record_ts = None
         while time.time() < deadline:
             time.sleep(8)
+            ts_now = self._record_timestamps()
+            # 找出本次提交后新增/更新的记录时间（第一条即最新）
+            newer = [t for t in ts_now
+                     if datetime.strptime(t, '%Y-%m-%d %H:%M:%S') >= submitted - timedelta(seconds=15)]
+            if newer and (not first_ts or newer[0] != first_ts[0]):
+                new_record_ts = newer[0]
             statuses = self._find('生成成功') + self._find('生成中')
             cur = '生成成功' if self._find('生成成功') else ('生成中' if statuses else '')
             if cur != last_status:
-                log('导出任务状态：%s' % (cur or '等待中'))
+                log('导出任务状态：%s（最新记录时间 %s）' % (cur or '等待中', ts_now[0] if ts_now else '无'))
                 last_status = cur
-            if cur == '生成成功':
+            if cur == '生成成功' and new_record_ts:
                 break
         else:
-            raise RuntimeError('导出任务超时未完成')
+            raise RuntimeError('导出任务超时未完成（未见本次提交生成的新记录）')
+        if not new_record_ts:
+            raise RuntimeError('导出记录页未生成新报表（最新仍是 %s），平台未受理导出，禁止下载旧报表'
+                               % (first_ts[0] if first_ts else '无'))
 
         dl = self._find('下载', exact=True)
         if not dl:
