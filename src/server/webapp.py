@@ -931,14 +931,15 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
             except Exception as _exc:
                 guard_msg = f'日报数据校验失败：{_exc}；如确认无误，可点「仍要发送」。'
 
-            group = (cfg.report.wechat_group or '').strip()
+            # 【2026-12-23 统一口径】日报唯一发送目标 = 微信置顶第一项（置顶群）。
+            # 不读取 [report] wechat_group 作为目标，也不因群名为空跳过发送。
             send_result = None
             if guard_msg and not force_send:
                 log.warning('日报自动发群已拦截待确认：%s（图片 %s）', guard_msg, out)
                 send_result = {'ok': False, 'message': guard_msg}
-            elif group and cfg.report.auto_send:
+            elif cfg.report.auto_send:
                 if guard_msg and force_send:
-                    log.warning('用户已确认「仍要发送」，放行日报发群：%s', guard_msg)
+                    log.warning('用户已确认「仍要发送」，放行日报发置顶群：%s', guard_msg)
                 import os as _os
                 import subprocess
                 import sys as _sys
@@ -946,8 +947,7 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                 try:
                     # Windows 子进程控制台默认 GBK，强制 UTF-8 输出，避免中文日志乱码
                     proc = subprocess.run(
-                        [_sys.executable, str(script), '--group', group,
-                         '--file', str(out)],
+                        [_sys.executable, str(script), '--file', str(out)],
                         capture_output=True, text=True, timeout=180,
                         cwd=str(script.parent),
                         env={**_os.environ, 'PYTHONIOENCODING': 'utf-8'},
@@ -959,14 +959,10 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                 except Exception as exc:
                     send_result = {'ok': False, 'message': f'发送子进程异常：{exc}'}
                 if send_result['ok']:
-                    log.info('日报微信发送成功：%s → 群「%s」', out, group)
+                    log.info('日报微信发送成功：%s → 置顶群', out)
                 else:
-                    log.error('日报微信发送失败：%s（群「%s」，图片 %s）',
-                              send_result['message'], group, out)
-            elif not group:
-                send_result = {'ok': False,
-                               'message': '未配置 [report] wechat_group，跳过微信发送'
-                                          '（可手动转发图片）'}
+                    log.error('日报微信发送失败：%s（目标=置顶群，图片 %s）',
+                              send_result['message'], out)
             with _report_lock:
                 _report_state.update(running=False,
                                      ok=send_result['ok'] if send_result else None,
