@@ -1364,6 +1364,7 @@
         <button class="btn primary" id="btn-crawl" type="button">立即抓取</button>
         <button class="btn" id="btn-report" type="button" title="任意设备点此按钮：本机立即重新抓取→生成门店快报图（保存到桌面「日报」）→自动发送微信群">生成日报</button>
         <button class="btn" id="btn-version" type="button" title="查看看板功能说明书与版本升级日志">版本日志</button>
+        <button class="btn" id="btn-devices" type="button" style="display:none" title="管理设备登录权限，仅管理员设备可见">设备权限</button>
         <button class="btn danger" id="btn-shutdown" type="button">关闭服务</button>
       </div>
     </div>
@@ -1601,6 +1602,46 @@
       本系统由 AI 辅助搭建，关键数字请与收银后台核对后使用。
     </div>
   </footer>
+</div>
+
+<!-- 设备未授权拒绝页 -->
+<div class="overlay hidden" id="device-denied">
+  <div class="dialog" role="alertdialog" aria-modal="true">
+    <div class="mark">禁</div>
+    <h3>本设备未获得访问权限</h3>
+    <p id="device-denied-msg">该设备尚未分配看板访问权限，已拒绝登录与所有数据请求。</p>
+    <p style="font-size:12px;opacity:.8">管理员设备：192.168.1.45（本机）。请管理员在「设备权限」后台为本机 IP 分配权限，然后刷新本页；未授权设备不允许登录或调用任何接口。</p>
+  </div>
+</div>
+
+<!-- 设备权限管理后台（仅管理员设备） -->
+<div class="overlay hidden" id="device-acl-modal">
+  <div class="dialog" role="dialog" aria-modal="true" style="max-width:920px;max-height:88vh;overflow:auto">
+    <div class="mark">权</div>
+    <h3>设备权限管理</h3>
+    <p>默认拒绝局域网内所有设备。只有管理员设备（192.168.1.45 / 127.0.0.1）可在此逐台授权；已授权设备免登录，角色实时生效，未授权设备连登录接口都会被拒绝。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 8px">
+      <input id="acl-ip" placeholder="设备 IP，如 192.168.1.7" style="flex:1 1 170px;background:rgba(0,0,0,.25);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px 10px;font-family:inherit;font-size:13px">
+      <input id="acl-note" placeholder="备注，如 店长办公室" style="flex:1 1 150px;background:rgba(0,0,0,.25);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px 10px;font-family:inherit;font-size:13px">
+      <select id="acl-role" style="background:rgba(0,0,0,.25);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px 10px;font-family:inherit;font-size:13px">
+        <option value="viewer">只读权限</option>
+        <option value="admin">管理员权限</option>
+      </select>
+      <button class="dbtn" id="acl-save" type="button">添加 / 更新授权</button>
+      <button class="dbtn" id="acl-close" type="button">关闭</button>
+    </div>
+    <div id="acl-msg" style="font-size:12px;min-height:18px;color:var(--cyan)"></div>
+    <table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px">
+      <thead><tr style="text-align:left;color:var(--text-2);border-bottom:1px solid var(--border)">
+        <th style="padding:7px 6px">设备 IP</th><th style="padding:7px 6px">备注</th>
+        <th style="padding:7px 6px">权限</th><th style="padding:7px 6px">状态</th>
+        <th style="padding:7px 6px">最近活跃</th><th style="padding:7px 6px">操作</th>
+      </tr></thead>
+      <tbody id="acl-body"></tbody>
+    </table>
+    <h4 style="margin:20px 0 6px;font-size:13px;color:var(--text-2)">近期尝试访问但未授权的设备</h4>
+    <div id="acl-unknown" style="font-size:12.5px;color:var(--text-2)">暂无记录</div>
+  </div>
 </div>
 
 <!-- 关闭服务确认 -->
@@ -4325,8 +4366,15 @@
         var e = new Error("HTTP " + resp.status);
         e.kind = "http";
         e.status = resp.status;
+        if (resp.status === 403) {
+          // 设备白名单拒绝：显示拒绝页，绝不自动刷新或继续请求业务数据
+          resp.clone().json().then(function (d) {
+            if (d && d.code === "DEVICE_NOT_ALLOWED" && window.showDeviceDenied)
+              window.showDeviceDenied(d.error, d.ip);
+          }).catch(function () {});
+        }
         if (resp.status === 401) {
-          // 信任 IP 会话丢失：刷新页面即可自动重建免登录会话；带防循环保护
+          // 授权设备会话丢失：刷新页面即可自动重建免登录会话；带防循环保护
           e.kind = "auth";
           try {
             if (!sessionStorage.getItem("bi-reload-401")) {
@@ -7078,9 +7126,15 @@
 </script>
 
 <script>
-/* ---------- 免登录引导：信任 IP 自动会话，直接进入业务 ---------- */
+/* ---------- 设备权限门禁引导 + 设备权限管理后台 ---------- */
 (function () {
   "use strict";
+  window.showDeviceDenied = function (msg, ip) {
+    var box = document.getElementById("device-denied");
+    var p = document.getElementById("device-denied-msg");
+    if (p) p.textContent = msg || ("本设备（" + (ip || "未知") + "）尚未分配访问权限，已拒绝登录与所有数据请求。");
+    if (box) box.classList.remove("hidden");
+  };
   // 页面正常加载超过 15 秒后，解除 401 自动刷新的一次性限制
   try {
     var t401 = Number(sessionStorage.getItem("bi-reload-401") || 0);
@@ -7090,22 +7144,136 @@
     }, 20000);
   } catch (err) {}
 
-  function applyUser(user) {
+  function applyUser(user, deviceAdmin) {
     if (!user) return;
-    // 右上角用户标识已移除；权限判断保留，仅用于隐藏非管理员不可用按钮
     var admin = user.role === "admin";
     ["btn-crawl", "btn-shutdown"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.style.display = admin ? "" : "none";
     });
+    var devBtn = document.getElementById("btn-devices");
+    if (devBtn) devBtn.style.display = (deviceAdmin && admin) ? "" : "none";
   }
 
-  fetch("api/auth/me", { credentials: "same-origin", cache: "no-store" })
-    .then(function (r) { return r.json(); })
-    .then(function (d) { if (d && d.user) applyUser(d.user); })
-    .catch(function () { /* 用户标识仅作展示，取不到不影响业务数据 */ });
+  /* ---------- 设备权限后台 ---------- */
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+    });
+  }
+  function aclMsg(text, bad) {
+    var el = document.getElementById("acl-msg");
+    if (el) { el.textContent = text || ""; el.style.color = bad ? "#ff6b8a" : "var(--cyan)"; }
+  }
+  function api(path, opts) {
+    return fetch("api" + path, Object.assign({ credentials: "same-origin", cache: "no-store" }, opts || {}))
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); });
+  }
+  function loadAcl() {
+    return api("/auth/devices").then(function (res) {
+      if (!res.ok) { aclMsg(res.data.error || "加载失败", true); return; }
+      var body = document.getElementById("acl-body");
+      var rows = res.data.devices || [];
+      if (body) {
+        body.innerHTML = rows.map(function (d) {
+          var builtin = d.is_builtin;
+          var ops = builtin
+            ? '<span style="opacity:.6">内置管理员</span>'
+            : '<button class="dbtn" style="padding:3px 8px;font-size:11px" data-act="toggle" data-ip="' + esc(d.ip) + '">' + (d.enabled ? "停用" : "启用") + '</button> '
+              + '<button class="dbtn warn" style="padding:3px 8px;font-size:11px" data-act="del" data-ip="' + esc(d.ip) + '">删除</button>';
+          return '<tr style="border-bottom:1px solid var(--border)">'
+            + '<td style="padding:7px 6px;font-family:monospace">' + esc(d.ip) + '</td>'
+            + '<td style="padding:7px 6px">' + esc(d.note) + '</td>'
+            + '<td style="padding:7px 6px">' + (d.role === "admin" ? "管理员" : "只读") + '</td>'
+            + '<td style="padding:7px 6px;color:' + (d.enabled ? "#3ee0a0" : "#ff6b8a") + '">' + (d.enabled ? "已授权" : "已停用") + '</td>'
+            + '<td style="padding:7px 6px;opacity:.75">' + esc(d.last_seen || "—") + '</td>'
+            + '<td style="padding:7px 6px">' + ops + '</td></tr>';
+        }).join("");
+      }
+      var unk = document.getElementById("acl-unknown");
+      var list = res.data.unknown || [];
+      if (unk) {
+        unk.innerHTML = list.length
+          ? list.map(function (d) {
+              return '<span style="display:inline-flex;align-items:center;gap:6px;margin:3px 8px 3px 0;'
+                + 'padding:4px 9px;border:1px solid var(--border);border-radius:6px">'
+                + '<span style="font-family:monospace">' + esc(d.ip) + '</span>'
+                + '<span style="opacity:.6">' + esc(d.hits) + ' 次 · ' + esc(d.last_seen) + '</span>'
+                + '<button class="dbtn" style="padding:2px 7px;font-size:11px" data-act="grant" data-ip="' + esc(d.ip) + '">授权只读</button>'
+                + '</span>';
+            }).join("")
+          : "暂无记录";
+      }
+    });
+  }
+  function postAcl(payload, msg) {
+    return api("/auth/devices", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      if (!res.ok) { aclMsg(res.data.error || "操作失败", true); return; }
+      aclMsg(msg || "已保存");
+      loadAcl();
+    });
+  }
+  function bindAcl() {
+    var modal = document.getElementById("device-acl-modal");
+    var btn = document.getElementById("btn-devices");
+    if (btn) btn.addEventListener("click", function () {
+      if (modal) modal.classList.remove("hidden");
+      aclMsg(""); loadAcl();
+    });
+    var close = document.getElementById("acl-close");
+    if (close) close.addEventListener("click", function () {
+      if (modal) modal.classList.add("hidden");
+    });
+    var save = document.getElementById("acl-save");
+    if (save) save.addEventListener("click", function () {
+      var ip = (document.getElementById("acl-ip").value || "").trim();
+      var note = (document.getElementById("acl-note").value || "").trim();
+      var role = document.getElementById("acl-role").value;
+      if (!ip) { aclMsg("请填写设备 IP", true); return; }
+      postAcl({ ip: ip, note: note, role: role, enabled: true }, "已授权 " + ip);
+    });
+    var wrap = document.getElementById("device-acl-modal");
+    if (wrap) wrap.addEventListener("click", function (ev) {
+      var b = ev.target.closest("button[data-act]");
+      if (!b) return;
+      var act = b.getAttribute("data-act");
+      var ip = b.getAttribute("data-ip");
+      if (act === "grant") {
+        postAcl({ ip: ip, note: "", role: "viewer", enabled: true }, "已授权 " + ip + "（只读）");
+      } else if (act === "toggle") {
+        var tr = b.closest("tr");
+        var enabled = tr && tr.children[3] && tr.children[3].textContent.indexOf("已授权") >= 0;
+        var rowRole = tr && tr.children[2] && tr.children[2].textContent.indexOf("管理员") >= 0 ? "admin" : "viewer";
+        var rowNote = tr && tr.children[1] ? tr.children[1].textContent : "";
+        postAcl({ ip: ip, note: rowNote, role: rowRole, enabled: !enabled }, (enabled ? "已停用 " : "已启用 ") + ip);
+      } else if (act === "del") {
+        if (!confirm("确定撤销设备 " + ip + " 的登录权限？")) return;
+        api("/auth/devices/" + encodeURIComponent(ip), { method: "DELETE" }).then(function (res) {
+          if (!res.ok) { aclMsg(res.data.error || "删除失败", true); return; }
+          aclMsg("已撤销 " + ip); loadAcl();
+        });
+      }
+    });
+  }
+  bindAcl();
 
-  if (window.__biBoot) window.__biBoot();
+  fetch("api/auth/me", { credentials: "same-origin", cache: "no-store" })
+    .then(function (r) {
+      if (r.status === 403) return r.json().then(function (d) {
+        window.showDeviceDenied(d.error, d.ip);
+        return null;
+      });
+      return r.json();
+    })
+    .then(function (d) {
+      if (!d || !d.user) return;
+      applyUser(d.user, !!d.device_admin);
+      if (window.__biBoot) window.__biBoot();
+    })
+    .catch(function () { /* 取不到不影响已加载页面 */ });
 })();
 </script>
 
