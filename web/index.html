@@ -1644,6 +1644,19 @@
   </div>
 </div>
 
+<!-- 日报数据异常确认 -->
+<div class="overlay hidden" id="report-guard-confirm">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="report-guard-title">
+    <div class="mark">!</div>
+    <h3 id="report-guard-title">日报数据可能尚未出数，是否仍要发送？</h3>
+    <p id="report-guard-reason"></p>
+    <div class="actions">
+      <button class="dbtn" id="btn-report-guard-cancel" type="button">取消不发</button>
+      <button class="dbtn warn" id="btn-report-guard-send" type="button">仍要发送</button>
+    </div>
+  </div>
+</div>
+
 <!-- 关闭服务确认 -->
 <div class="overlay hidden" id="shutdown-confirm">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="shutdown-title">
@@ -4796,13 +4809,67 @@
     } catch (e) { console.warn('showToast:', e); }
   }
 
-  /* ---------- 生成日报 ---------- */
-  document.getElementById("btn-report").addEventListener("click", function () {
-    var btn = this;
+  /* ---------- 生成日报（异常时弹窗确认是否仍要发送） ---------- */
+  var reportGuardBox = document.getElementById("report-guard-confirm");
+  var reportGuardReason = document.getElementById("report-guard-reason");
+
+  function showReportGuard(reason) {
+    reportGuardReason.textContent = reason || "当日数据可能异常，请确认后再决定是否发送。";
+    reportGuardBox.classList.remove("hidden");
+  }
+  function hideReportGuard() {
+    reportGuardBox.classList.add("hidden");
+  }
+  document.getElementById("btn-report-guard-cancel").addEventListener("click", function () {
+    hideReportGuard();
+    showToast("已取消发送，日报图片仍保存在桌面「日报」目录。", true);
+  });
+  document.getElementById("btn-report-guard-send").addEventListener("click", function () {
+    hideReportGuard();
+    triggerReport(true);
+  });
+
+  function pollReportResult(btn, data) {
+    // 后台全流程：立即抓取→渲染日报→微信发送；轮询状态直到给出结论（抓取约 1 分钟，放宽到 6 分钟）
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      fetch("api/status").then(function (r) { return r.json(); }).then(function (s) {
+        var rep = s.report || {};
+        if (!rep.running) {
+          clearInterval(timer);
+          if (rep.guard_blocked) {
+            btn.textContent = "生成日报";
+            btn.disabled = false;
+            showReportGuard(rep.guard_reason || rep.message);
+            return;
+          }
+          var ok = rep.ok === true;
+          btn.textContent = ok ? "已发送" : (rep.ok === false ? "发送失败" : "已生成");
+          setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
+          showToast((ok ? "✅ " : "⚠️ ") + (rep.message || data.message), ok);
+          loadAll();
+        } else if (tries > 180) {  // 兜底：约 6 分钟仍在进行则提示手动查看
+          clearInterval(timer);
+          btn.textContent = "处理超时";
+          setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
+          showToast("抓取+生成+发送超过 6 分钟未返回，请查看服务日志确认结果。", false);
+        }
+      }).catch(function () { clearInterval(timer); });
+    }, 2000);
+  }
+
+  function triggerReport(forceSend) {
+    var btn = document.getElementById("btn-report");
     if (btn.disabled) return;
     btn.disabled = true;
-    btn.textContent = "抓取生成中…";
-    fetch("api/report/daily", { method: "POST" })
+    btn.textContent = forceSend ? "发送中…" : "抓取生成中…";
+    var opts = { method: "POST" };
+    if (forceSend) {
+      opts.headers = { "Content-Type": "application/json" };
+      opts.body = JSON.stringify({ force_send: true, reuse_image: true });
+    }
+    fetch("api/report/daily", opts)
       .then(function (resp) { return resp.json(); })
       .then(function (data) {
         if (!data.ok) {
@@ -4811,34 +4878,16 @@
           showToast("日报失败：" + (data.message || "未知错误"), false);
           return;
         }
-        btn.textContent = "抓取生成中…";
-        // 后台全流程：立即抓取→渲染日报→微信发送；轮询状态直到给出结论（抓取约 1 分钟，放宽到 6 分钟）
-        var tries = 0;
-        var timer = setInterval(function () {
-          tries += 1;
-          fetch("api/status").then(function (r) { return r.json(); }).then(function (s) {
-            var rep = s.report || {};
-            if (!rep.running) {
-              clearInterval(timer);
-              var ok = rep.ok === true;
-              btn.textContent = ok ? "已发送" : (rep.ok === false ? "发送失败" : "已生成");
-              setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
-              showToast((ok ? "✅ " : "⚠️ ") + (rep.message || data.message), ok);
-              loadAll();
-            } else if (tries > 180) {  // 兜底：约 6 分钟仍在进行则提示手动查看
-              clearInterval(timer);
-              btn.textContent = "处理超时";
-              setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2200);
-              showToast("抓取+生成+发送超过 6 分钟未返回，请查看服务日志确认结果。", false);
-            }
-          }).catch(function () { clearInterval(timer); });
-        }, 2000);
+        pollReportResult(btn, data);
       })
       .catch(function () {
         btn.textContent = "生成失败";
         setTimeout(function () { btn.textContent = "生成日报"; btn.disabled = false; }, 2000);
         showToast("日报请求失败：服务不可达", false);
       });
+  }
+  document.getElementById("btn-report").addEventListener("click", function () {
+    triggerReport(false);
   });
 
   /* ---------- 关闭服务 ---------- */
