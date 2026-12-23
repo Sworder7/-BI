@@ -6,8 +6,9 @@
     python scripts/send_wechat_report.py --group 测试群        # 覆盖配置里的群名
     python scripts/send_wechat_report.py --file 某图片.png     # 发送指定图片
 
-群名/保存目录优先读 config.ini 的 [report] 段（wechat_group / save_dir），
-也可用命令行参数覆盖。结果通过退出码区分：0 成功，1 失败。
+发送目标固定为微信会话列表【置顶第一项（置顶群）】，不按群名匹配。
+保存目录读 config.ini 的 [report] 段（save_dir）；--group 仅作日志标签，
+可留空。结果通过退出码区分：0 成功，1 失败。
 所有过程写入 logs/report_send.log。
 '''
 from __future__ import annotations
@@ -62,7 +63,7 @@ def latest_image(directory: Path) -> Path | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description='日报图片微信发送')
-    parser.add_argument('--group', help='微信群名称（默认读 [report] wechat_group）')
+    parser.add_argument('--group', help='仅作日志标签（实际固定发置顶群，可留空）')
     parser.add_argument('--file', help='要发送的图片路径（默认取日报目录最新一张）')
     parser.add_argument('--generate', action='store_true',
                         help='发送前先重新生成一份日报')
@@ -77,10 +78,7 @@ def main() -> int:
         print(f'配置读取失败：{exc}', file=sys.stderr)
         return 1
 
-    group = (args.group or cfg.report.wechat_group or '').strip()
-    if not group:
-        log.error('未指定微信群：命令行 --group 或配置 [report] wechat_group 均为空')
-        return 1
+    group = (args.group or cfg.report.wechat_group or '').strip() or '置顶群'
 
     save_dir = report_dir(cfg.report.save_dir)
     if args.generate:
@@ -95,7 +93,7 @@ def main() -> int:
                   '可先用仪表板「生成日报」按钮或 --file 指定', save_dir)
         return 1
 
-    log.info('开始发送：%s → 微信群「%s」', image.name, group)
+    log.info('开始发送：%s → 微信置顶群（置顶第一项）', image.name)
     result = send_file_to_chat(group, str(image))
     if result['ok']:
         log.info('%s', result['message'])
