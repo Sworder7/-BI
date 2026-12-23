@@ -92,7 +92,9 @@ _crawl_state = {
 }
 
 _report_lock = threading.Lock()
-_report_state = {'running': False, 'ok': None, 'message': '', 'finished_at': None}
+_report_state = {'running': False, 'ok': None, 'message': '',
+                 'guard_blocked': False, 'guard_reason': '',
+                 'last_image': '', 'finished_at': None}
 
 
 def _report_sender_script() -> Path:
@@ -820,14 +822,18 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
     @app.post('/api/report/daily')
     def api_report_daily():
-        # 任意已登录设备均可触发（/api/* 守卫保证已登录；trust_ips 免登录也放行）：
+        # 任意已登录设备均可触发（/api/* 守卫保证已登录；设备 ACL 已限制来源）：
         # 生成与微信发送始终在 BI 服务所在的本机执行，远端设备只负责点按钮
         from server.daily_report import generate_daily_report
+        payload = request.get_json(silent=True) or {}
+        force_send = bool(payload.get('force_send'))
+        reuse_image = bool(payload.get('force_send') and payload.get('reuse_image'))
         with _report_lock:
             if _report_state['running']:
                 return jsonify(ok=False,
                                message='上一份日报还在处理中，请稍候再试')
             _report_state.update(running=True, ok=None, message='',
+                                 guard_blocked=False, guard_reason='',
                                  finished_at=None)
 
         def _run_crawl_now():
@@ -864,23 +870,37 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                                         ok=False, message=str(exc))
                 return f'抓取失败：{exc}（日报改用现有数据）'
 
-        def _report_job():
-            """全流程后台执行：立即抓取 → 渲染日报 → 微信发送。"""
-            crawl_msg = _run_crawl_now()
-            try:
-                out = generate_daily_report(
-                    db, cfg.report.save_dir,
-                    period_days=cfg.display.period_days)
-            except Exception as exc:
-                log.error('日报生成失败：%s', exc)
-                with _report_lock:
-                    _report_state.update(running=False, ok=False,
-                                         message=f'日报生成失败：{exc}',
-                                         finished_at=utc_now_str())
-                return
+        def _report_job(force_send=False, reuse_image=False):
+            """全流程后台执行：立即抓取 → 渲染日报 → 微信发送。
+            force_send=True 时在弹窗确认后跳过拦截直接发群；
+            reuse_image=True 时复用刚生成的图片，不重复抓取。"""
+            last_image = _report_state.get('last_image')
+            if reuse_image and last_image:
+                from pathlib import Path as _Path
+                if _Path(last_image).is_file():
+                    out = _Path(last_image)
+                    crawl_msg = '复用已生成的日报图片（用户确认仍要发送）'
+                    log.info('日报用户确认仍要发送，复用图片：%s', out)
+                else:
+                    reuse_image = False
+            if not reuse_image:
+                crawl_msg = _run_crawl_now()
+                try:
+                    out = generate_daily_report(
+                        db, cfg.report.save_dir,
+                        period_days=cfg.display.period_days)
+                except Exception as exc:
+                    log.error('日报生成失败：%s', exc)
+                    with _report_lock:
+                        _report_state.update(running=False, ok=False,
+                                             message=f'日报生成失败：{exc}',
+                                             finished_at=utc_now_str())
+                    return
+            with _report_lock:
+                _report_state['last_image'] = str(out)
             # 【2026-12-23 防瞎发闸门】平台未出数时 TOP10 几乎全 0（如 09:08 仅
-            # 1/61 门店有营收、合计 54.90 元），此时禁止把空日报自动发到微信群；
-            # 仍保留图片生成，页面提示阻止原因，等 12:00 后或数据正常再发。
+            # 1/61 门店有营收、合计 54.90 元），此时先拦下并把原因回传页面弹窗，
+            # 由管理员确认「仍要发送」后（force_send=True）再放行。
             guard_msg = None
             try:
                 import sqlite3 as _sqlite3
@@ -897,26 +917,28 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                     _hour = datetime.now().hour
                     if _hour < 12:
                         guard_msg = (
-                            f'当前 {_hour} 点平台尚未出数（有效门店 '
+                            f'当前 {_hour} 点平台可能尚未出数（有效门店 '
                             f'{_valid}/{len(_rows)}，当日营收合计 '
-                            f'{_total:,.2f} 元），已阻止自动发群；'
-                            f'请 12:00 后再生成发送')
+                            f'{_total:,.2f} 元）。建议 12:00 后再发送；'
+                            f'如确认数据无误，可点「仍要发送」。')
                     elif _ratio < 0.30 and _total < 10000:
                         guard_msg = (
                             f'当日数据严重残缺（有效门店 {_valid}/{len(_rows)}，'
-                            f'营收合计 {_total:,.2f} 元），已阻止自动发群，'
-                            f'请先核实平台数据')
+                            f'营收合计 {_total:,.2f} 元）。建议先核实平台数据；'
+                            f'如确认无误，可点「仍要发送」。')
                 finally:
                     _conn.close()
             except Exception as _exc:
-                guard_msg = f'日报数据校验失败，已阻止自动发群：{_exc}'
+                guard_msg = f'日报数据校验失败：{_exc}；如确认无误，可点「仍要发送」。'
 
             group = (cfg.report.wechat_group or '').strip()
             send_result = None
-            if guard_msg:
-                log.warning('日报自动发群已拦截：%s（图片 %s）', guard_msg, out)
+            if guard_msg and not force_send:
+                log.warning('日报自动发群已拦截待确认：%s（图片 %s）', guard_msg, out)
                 send_result = {'ok': False, 'message': guard_msg}
             elif group and cfg.report.auto_send:
+                if guard_msg and force_send:
+                    log.warning('用户已确认「仍要发送」，放行日报发群：%s', guard_msg)
                 import subprocess
                 import sys as _sys
                 script = _report_sender_script()
@@ -945,16 +967,20 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
             with _report_lock:
                 _report_state.update(running=False,
                                      ok=send_result['ok'] if send_result else None,
+                                     guard_blocked=bool(guard_msg and not force_send),
+                                     guard_reason=guard_msg if (guard_msg and not force_send) else '',
                                      message=f'{crawl_msg}；'
                                              f'{send_result["message"] if send_result else ""}'
                                              f'（图片：{out.name}）',
                                      finished_at=utc_now_str())
 
-        threading.Thread(target=_report_job, daemon=True,
-                         name='report-daily').start()
+        threading.Thread(target=_report_job, args=(force_send, reuse_image),
+                         daemon=True, name='report-daily').start()
         return jsonify(ok=True, path='',
-                       message='已触发：立即抓取最新数据 → 生成日报 → 微信发送'
-                               '（全程约 1~3 分钟，结果见后续提示）',
+                       message=('已确认仍要发送，正在发送日报'
+                                if force_send else
+                                '已触发：立即抓取最新数据 → 生成日报 → 微信发送'
+                                '（全程约 1~3 分钟，结果见后续提示）'),
                        **{'async': True})
 
     @app.post('/api/shutdown')
@@ -1038,7 +1064,9 @@ def _status(cfg: AppConfig, db: Database, scheduler) -> dict:
         'crawling': crawl['running'],
         'crawl_message': crawl['message'],
         'report': {'running': report['running'], 'ok': report['ok'],
-                   'message': report['message']},
+                   'message': report['message'],
+                   'guard_blocked': bool(report.get('guard_blocked')),
+                   'guard_reason': report.get('guard_reason', '')},
     }
     # 抓取实时进度（阶段 / 百分比 / 触发来源），由 pipeline.crawl_progress 维护
     from scraper.pipeline import crawl_progress
