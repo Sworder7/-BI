@@ -373,7 +373,13 @@ def _window_healthy(win, require_fg: bool = False) -> bool:
 
 
 def _taskbar_wechat_point():
-    '''定位任务栏上的微信应用按钮（不是右下角托盘图标），返回中心坐标。'''
+    '''定位任务栏上的微信应用按钮（不是右下角托盘图标），返回中心坐标。
+
+    【2026-12-23 实测修复】微信主窗口隐藏时，任务栏应用区没有
+    「微信 - N 个运行窗口」按钮，只有托盘区一个名为「微信」的图标
+    （x≈1676~1700）；旧逻辑要求 '运行窗口' in name，导致定位返回 None，
+    物理点击激活彻底失效、报「微信不在前台」。改为只认任务栏应用区
+    (left < 1600) 的名称以「微信」开头的按钮，避开托盘 toggle。'''
     try:
         from pywinauto import Desktop
         u = _u()
@@ -383,8 +389,10 @@ def _taskbar_wechat_point():
         w = Desktop(backend='uia').window(handle=tray)
         for d in w.descendants(control_type='Button'):
             name = (d.element_info.name or '').strip()
-            if name.startswith('微信') and '运行窗口' in name:
-                r = d.element_info.rectangle
+            r = d.element_info.rectangle
+            if r.left >= 1600:      # 排除系统托盘区（含托盘微信图标）
+                continue
+            if name.startswith('微信'):
                 return ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
     except Exception as exc:
         log.info('任务栏微信按钮定位失败：%s', exc)
@@ -414,20 +422,27 @@ def _force_foreground(hwnd) -> bool:
         return False
     if u.GetForegroundWindow() == hwnd:
         return True
+    # 隐藏窗口不会在任务栏生成应用按钮，先 SW_SHOW 显示（只恢复显示状态，不抢焦点）
+    if not _is_visible(hwnd):
+        u.ShowWindow(hwnd, 5)           # SW_SHOW
+        time.sleep(1.0)
+    if u.IsIconic(hwnd):
+        u.ShowWindow(hwnd, 9)           # SW_RESTORE
+        time.sleep(0.8)
     pt = _taskbar_wechat_point()
     if pt:
         _physical_click(*pt)
-        for _ in range(6):
+        for _ in range(8):
             time.sleep(0.4)
             if u.GetForegroundWindow() == hwnd:
                 return True
     if _is_visible(hwnd) and not u.IsIconic(hwnd):
         r = _rect(hwnd)
         x = r.left + min(200, max(60, (r.right - r.left) // 3))
-        y = r.top + 12
+        y = r.top + 24
         if _point_on_wechat(None, x, y):
             _physical_click(x, y)
-            time.sleep(0.6)
+            time.sleep(0.8)
             return u.GetForegroundWindow() == hwnd
     return False
 
