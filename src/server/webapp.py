@@ -808,9 +808,45 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
                                          message=f'日报生成失败：{exc}',
                                          finished_at=utc_now_str())
                 return
+            # 【2026-12-23 防瞎发闸门】平台未出数时 TOP10 几乎全 0（如 09:08 仅
+            # 1/61 门店有营收、合计 54.90 元），此时禁止把空日报自动发到微信群；
+            # 仍保留图片生成，页面提示阻止原因，等 12:00 后或数据正常再发。
+            guard_msg = None
+            try:
+                import sqlite3 as _sqlite3
+                _conn = _sqlite3.connect(db.db_path)
+                try:
+                    _latest = _conn.execute(
+                        'SELECT MAX(biz_date) FROM revenue_records').fetchone()[0]
+                    _rows = _conn.execute(
+                        'SELECT revenue FROM revenue_records WHERE biz_date=?',
+                        (_latest,)).fetchall()
+                    _total = sum((r[0] or 0) for r in _rows)
+                    _valid = sum(1 for r in _rows if (r[0] or 0) > 0)
+                    _ratio = (_valid / len(_rows)) if _rows else 0
+                    _hour = datetime.now().hour
+                    if _hour < 12:
+                        guard_msg = (
+                            f'当前 {_hour} 点平台尚未出数（有效门店 '
+                            f'{_valid}/{len(_rows)}，当日营收合计 '
+                            f'{_total:,.2f} 元），已阻止自动发群；'
+                            f'请 12:00 后再生成发送')
+                    elif _ratio < 0.30 and _total < 10000:
+                        guard_msg = (
+                            f'当日数据严重残缺（有效门店 {_valid}/{len(_rows)}，'
+                            f'营收合计 {_total:,.2f} 元），已阻止自动发群，'
+                            f'请先核实平台数据')
+                finally:
+                    _conn.close()
+            except Exception as _exc:
+                guard_msg = f'日报数据校验失败，已阻止自动发群：{_exc}'
+
             group = (cfg.report.wechat_group or '').strip()
             send_result = None
-            if group and cfg.report.auto_send:
+            if guard_msg:
+                log.warning('日报自动发群已拦截：%s（图片 %s）', guard_msg, out)
+                send_result = {'ok': False, 'message': guard_msg}
+            elif group and cfg.report.auto_send:
                 import subprocess
                 import sys as _sys
                 script = _report_sender_script()
