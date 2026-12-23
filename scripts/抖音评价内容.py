@@ -59,6 +59,13 @@ MANUAL = {
     '启东吕四店': '49', '海安中央广场店': '29',
     '无锡八佰伴中心店': '2', '昆山招商花园里店': '32',
     '科教城北广场店': '75', '万象天地店': '53', '浒关大润发店': '69',
+    # 【2026-12-23 补】平台导出带城市/区域前缀，与 BI 门店名不同；
+    # 映射经 data/history/revenue_*.json 的 store_id 逐一核实。
+    '上海奉贤金汇天街店': '57', '上海奉贤龙湖天街店': '70',
+    '上海徐汇华泾天街店': '51', '上海普陀百联中环店': '76',
+    '上海松江亚乐城店': '83', '常州武进歌林公园店': '55',
+    '杭州萧山奥体印象城店': '61', '温州龙港新鸿未来城店': '62',
+    '苏州工业园星湖天街店': '77',
 }
 
 
@@ -298,6 +305,9 @@ class ReviewExporter:
             for d in wins[0].descendants(control_type='TabItem'):
                 try:
                     ei = d.element_info
+                    # 【2026-12-23 修复】Office 预览的功能区也有 TabItem，只取浏览器标签栏
+                    if ei.rectangle.top > 40:
+                        continue
                     out.append({'rid': ei.runtime_id, 'name': (ei.name or '').strip(),
                                 'rect': ei.rectangle, 'el': d})
                 except Exception:
@@ -521,29 +531,37 @@ class ReviewExporter:
         log('选择日期范围 %s ~ %s' % (start, end))
         self._select_date_range(start, end)
 
+        # 【2026-12-23 修复根因】页面上存在两个「导出」Button：顶部工具栏
+        # (top≈162) 与导出对话框底部 (top≈422)。旧版 _click('导出') 取 els[0]
+        # 点到顶部工具栏，对话框根本没提交，平台自 12-15 起再未生成新报表，
+        # 导致近 7 天差评正文全部断更。改为精确点击对话框内的「导出」按钮。
         log('提交导出任务')
-        self._click('导出', exact=True, ct='Button')
+        dlg_btns = [b for b in self._find('导出', exact=True, ct='Button')
+                    if b.rectangle().top > 400]
+        if not dlg_btns:
+            raise RuntimeError('导出对话框中未找到「导出」提交按钮')
+        r_btn = dlg_btns[-1].rectangle()
+        import pywinauto as _pw
+        _pw.mouse.click(coords=((r_btn.left + r_btn.right) // 2,
+                                (r_btn.top + r_btn.bottom) // 2))
         time.sleep(3)
+        if self._find('请选择要导出的评价范围') or self._find('取消', exact=True, ct='Button'):
+            raise RuntimeError('导出对话框未关闭，提交可能未生效，禁止继续等待旧报表')
+        # 读回日期框，确认提交范围与期望一致
+        edits_now = [e for e in self.win.descendants(control_type='Edit')
+                     if ('～' in (e.window_text() or '') or '~' in (e.window_text() or ''))]
+        if edits_now:
+            shown = edits_now[0].window_text() or ''
+            exp = '%s/%02d/%02d ～ %s/%02d/%02d' % (
+                start.year, start.month, start.day, end.year, end.month, end.day)
+            log('导出日期框回读：%s（期望 %s）' % (shown.strip(), exp))
 
-        # 【2026-12-15 修复】提交后必须切到「评价导出记录」页才能看到"生成成功/
-        # 生成中"状态；旧版停在评价管理页死等"生成成功"7 分钟直到超时。
+        # 【2026-12-23 加固】提交后直接导航到导出记录页 URL，不再依赖顶部「导出」
+        # 菜单（提交瞬间页面重载，工具栏按钮/菜单常短暂消失导致点击失败）。
         log('打开评价导出记录页')
         self._focus()
-        self._click('导出', exact=True, ct='Button')
-        time.sleep(1.5)
-        rec = None
-        for _ in range(8):
-            hits = self._find('评价导出记录')
-            if hits:
-                rec = hits[0]
-                break
-            time.sleep(1)
-        if rec:
-            rec.click_input()
-        else:
-            # 兜底：直接导航到导出记录 URL
-            self._navigate(EXPORT_RECORDS_URL)
-        time.sleep(4)
+        self._navigate(EXPORT_RECORDS_URL)
+        time.sleep(6)
         if not (self._find('生成成功') or self._find('生成中')):
             log('导出记录页暂无状态，稍后重试读取')
 
@@ -755,43 +773,83 @@ class ReviewExporter:
         return out
 
     def _wait_download(self, before, timeout=420):
-        """等「新」导出记录生成成功，点下载，再在 Office 预览点下载文件。
+        """等「新」导出记录生成成功，点该行下载，再在 Office 预览点下载文件。
 
         【2026-12-22 修复】旧版只要看到列表里有'生成成功'就点第一条'下载'，
         即使新任务根本没生成，也会把 12-15 的旧报表反复下载当成功入库。
-        现在必须检测到本次提交之后的新记录（时间戳晚于提交时刻），才允许下载。
+        【2026-12-23 加固】改为按「本次提交后的新记录行」判定状态并取该行下载按钮，
+        避免新行还在「生成中」却因旧行「生成成功」而提前点错。
         """
-        import pywinauto
+        import re
         submitted = datetime.now()
         first_ts = self._record_timestamps()
         deadline = time.time() + timeout
         last_status = ''
-        new_record_ts = None
+        hit = None
         while time.time() < deadline:
             time.sleep(8)
             ts_now = self._record_timestamps()
-            # 找出本次提交后新增/更新的记录时间（第一条即最新）
+            # 找本次提交后新增的记录时间（最新一条）
             newer = [t for t in ts_now
                      if datetime.strptime(t, '%Y-%m-%d %H:%M:%S') >= submitted - timedelta(seconds=15)]
+            cur = '等待中'
             if newer and (not first_ts or newer[0] != first_ts[0]):
-                new_record_ts = newer[0]
-            statuses = self._find('生成成功') + self._find('生成中')
-            cur = '生成成功' if self._find('生成成功') else ('生成中' if statuses else '')
+                # 以该时间戳所在行为锚（±25px 覆盖同一行不同基线），读本行状态与按钮
+                ts_top = None
+                for e in self.win.descendants(control_type='Text'):
+                    if (e.window_text() or '').strip() == newer[0]:
+                        ts_top = e.rectangle().top
+                        break
+                row = []
+                if ts_top is not None:
+                    for e in self.win.descendants(control_type='Text'):
+                        try:
+                            r = e.rectangle()
+                            t = (e.window_text() or '').strip()
+                            if t and abs(r.top - ts_top) <= 25:
+                                row.append(t)
+                        except Exception:
+                            pass
+                cur = ('生成成功' if '生成成功' in row else
+                       ('生成中' if '生成中' in row else '等待中'))
+                if cur == '生成成功':
+                    hit = (ts_top, newer[0])
             if cur != last_status:
-                log('导出任务状态：%s（最新记录时间 %s）' % (cur or '等待中', ts_now[0] if ts_now else '无'))
+                log('导出任务状态：%s（新记录时间 %s）' % (
+                    cur, newer[0] if newer else (ts_now[0] if ts_now else '无')))
                 last_status = cur
-            if cur == '生成成功' and new_record_ts:
+            if hit:
                 break
         else:
             raise RuntimeError('导出任务超时未完成（未见本次提交生成的新记录）')
-        if not new_record_ts:
+        if not hit:
             raise RuntimeError('导出记录页未生成新报表（最新仍是 %s），平台未受理导出，禁止下载旧报表'
                                % (first_ts[0] if first_ts else '无'))
 
-        dl = self._find('下载', exact=True)
-        if not dl:
-            raise RuntimeError('导出记录中未找到下载按钮')
-        dl[0].click_input()
+        # 仅点击新记录那一行的「下载」（导出记录页里「下载」是 Text 控件，非 Button）
+        dl_rect = None
+        for e in self.win.descendants(control_type='Text'):
+            try:
+                r = e.rectangle()
+                if (e.window_text() or '').strip() == '下载' and abs(r.top - hit[0]) <= 25:
+                    dl_rect = r
+                    break
+            except Exception:
+                pass
+        if dl_rect is None:
+            for b in self.win.descendants(control_type='Button'):
+                try:
+                    r = b.rectangle()
+                    if (b.window_text() or '').strip() == '下载' and abs(r.top - hit[0]) <= 25:
+                        dl_rect = r
+                        break
+                except Exception:
+                    pass
+        if dl_rect is None:
+            raise RuntimeError('新记录行未找到「下载」按钮')
+        import pywinauto as _pw
+        _pw.mouse.click(coords=((dl_rect.left + dl_rect.right) // 2,
+                                (dl_rect.top + dl_rect.bottom) // 2))
         time.sleep(4)
 
         # Edge Office 预览：点「下载文件」才真正落盘
@@ -832,13 +890,13 @@ def main():
     sub = ap.add_subparsers(dest='cmd')
 
     r = sub.add_parser('run', help='走浏览器导出并入库')
-    r.add_argument('--days', type=int, default=7)
+    r.add_argument('--days', type=int, default=14)
     r.add_argument('--file', help='直接用已下载文件（跳过浏览器）')
     r.add_argument('--dry-run', action='store_true', help='只解析不入库')
 
     im = sub.add_parser('import', help='仅解析已有 xlsx 入库')
     im.add_argument('--file', required=True)
-    im.add_argument('--days', type=int, default=7)
+    im.add_argument('--days', type=int, default=14)
 
     args = ap.parse_args()
     cmd = args.cmd or 'run'
