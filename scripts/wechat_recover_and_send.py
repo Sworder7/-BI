@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 '''微信恢复+发送一体脚本：恢复微信后立即在存活窗口期内发送日报。
 
-用法：python scripts/wechat_recover_and_send.py --group 测试群 --file 路径.png
+用法：python scripts/wechat_recover_and_send.py --file 路径.png
+（固定发送到微信会话列表置顶第一项，--group 仅作日志标签，可留空）
 '''
 import ctypes
 import ctypes.wintypes as wt
@@ -67,7 +68,7 @@ def main():
             print('ERROR: 日报目录里没有门店快报图片')
             return 1
         file_path = str(pics[-1])
-    print(f'目标文件: {file_path} → 群「{group}」')
+    print(f'目标文件: {file_path} → 微信置顶群（置顶第一项）')
 
     print('step1: 杀干净微信进程')
     subprocess.run(['taskkill', '/F', '/IM', 'Weixin.exe'], capture_output=True)
