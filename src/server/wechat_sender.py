@@ -329,7 +329,13 @@ def _shot_resilient(hwnd, win=None):
     全部失败，最终报"托盘自愈后截图仍为空白"。这正是用户 12-12 反馈的
     "一切窗口就白屏"同一病根，只是残留在截图验证路径里。
     现在改为：只重试 _shot（它内部已有 屏幕抓取 + PrintWindow 多重兜底），
-    不点托盘、不切前台、不重连窗口。'''
+    不点托盘、不切前台、不重连窗口。
+
+    【2026-12-23 修复】微信 4.x 在 DWM 硬件渲染下 PrintWindow 经常返回空白，
+    且其它窗口（如 WorkBuddy）覆盖屏幕时 ImageGrab 也会抓到遮挡画面。旧版
+    4 次全失败就抛异常、把整单发送判失败（12:31 定时发送就是这样废掉的）。
+    改为返回 None 让调用方降级到「严格前台连续性校验」，既不因截图不可用
+    漏发，也不放宽前台校验、绝不误发到其它窗口。'''
     last_exc = None
     for i in range(4):
         try:
@@ -338,7 +344,8 @@ def _shot_resilient(hwnd, win=None):
             last_exc = exc
             log.info('截图空白（%s），直接重截(%d/4)，不切窗口…', exc, i + 1)
             time.sleep(1.0)
-    raise OSError('微信截图连续失败（未切窗口）：%s' % last_exc)
+    log.warning('截图连续 4 次不可用（%s），降级为前台连续性校验', last_exc)
+    return None
 
 
 def _shot_bw(hwnd):
@@ -408,6 +415,16 @@ def _physical_click(x: int, y: int) -> None:
     u.mouse_event(4, 0, 0, 0, 0)   # LEFTUP
 
 
+def _foreground_stable(hwnd, checks: int = 2, gap: float = 0.4) -> bool:
+    '''连续确认微信保持前台，避免 WorkBuddy 等窗口瞬时抢回焦点。'''
+    u = _u()
+    for _ in range(checks):
+        if u.GetForegroundWindow() != hwnd:
+            return False
+        time.sleep(gap)
+    return u.GetForegroundWindow() == hwnd
+
+
 def _force_foreground(hwnd) -> bool:
     '''把微信窗口切到前台：只做物理点击，绝不调用 SetForegroundWindow。
 
@@ -416,11 +433,15 @@ def _force_foreground(hwnd) -> bool:
     2) 否则点任务栏「微信 - N 个运行窗口」一次（非前台时单击只会激活，
        不会最小化；最小化时会自动恢复）；
     3) 任务栏按钮找不到且窗口可见时，点标题栏左侧安全区兜底。
-    失败如实返回 False，不再反复抢焦点。'''
+    失败如实返回 False，不再反复抢焦点。
+
+    【2026-12-23 加固】WorkBuddy 等窗口可能在物理点击后短暂抢回前台。
+    激活成功需通过 _foreground_stable 连续确认；若被抢回，最多再物理点击
+    任务栏 2 轮（每轮点击前都确认微信不在前台，避免连点最小化）。'''
     u = _u()
     if not u.IsWindow(hwnd):
         return False
-    if u.GetForegroundWindow() == hwnd:
+    if u.GetForegroundWindow() == hwnd and _foreground_stable(hwnd):
         return True
     # 隐藏窗口不会在任务栏生成应用按钮，先 SW_SHOW 显示（只恢复显示状态，不抢焦点）
     if not _is_visible(hwnd):
@@ -430,20 +451,27 @@ def _force_foreground(hwnd) -> bool:
         u.ShowWindow(hwnd, 9)           # SW_RESTORE
         time.sleep(0.8)
     pt = _taskbar_wechat_point()
-    if pt:
-        _physical_click(*pt)
+    for _round in range(3):
+        if u.GetForegroundWindow() == hwnd:
+            if _foreground_stable(hwnd):
+                return True
+            continue
+        if pt:
+            _physical_click(*pt)
+        elif _is_visible(hwnd) and not u.IsIconic(hwnd):
+            r = _rect(hwnd)
+            x = r.left + min(200, max(60, (r.right - r.left) // 3))
+            y = r.top + 24
+            if not _point_on_wechat(None, x, y):
+                return False
+            _physical_click(x, y)
+        else:
+            return False
         for _ in range(8):
             time.sleep(0.4)
-            if u.GetForegroundWindow() == hwnd:
+            if u.GetForegroundWindow() == hwnd and _foreground_stable(hwnd):
                 return True
-    if _is_visible(hwnd) and not u.IsIconic(hwnd):
-        r = _rect(hwnd)
-        x = r.left + min(200, max(60, (r.right - r.left) // 3))
-        y = r.top + 24
-        if _point_on_wechat(None, x, y):
-            _physical_click(x, y)
-            time.sleep(0.8)
-            return u.GetForegroundWindow() == hwnd
+        time.sleep(0.8)
     return False
 
 
@@ -860,7 +888,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             _heal_blank_screen(hwnd)
         except Exception as exc:
             log.warning('白屏自愈异常（不影响后续流程）：%s', exc)
-        if _u().GetForegroundWindow() != hwnd and not _force_foreground(hwnd):
+        if not _force_foreground(hwnd):
             message = '白屏自愈后微信无法回到前台，已取消发送以防误发'
             log.warning('%s：群「%s」', message, group)
             return {'ok': False, 'message': message}
@@ -877,7 +905,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
                 break      # 标题验证不过或导航失败，重试同样路径无意义
 
             time.sleep(0.5)
-            if _u().GetForegroundWindow() != hwnd and not _force_foreground(hwnd):
+            if not _force_foreground(hwnd):
                 last_error = '发送前微信丢失前台，已取消本次尝试'
                 log.warning('%s：群「%s」', last_error, group)
                 continue
@@ -903,10 +931,18 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             u.keybd_event(0x08, 0, 2, 0)
             time.sleep(0.4)
 
-            # 清空后的基线截图（聊天区 + 输入区）
+            # 清空后的基线截图（聊天区 + 输入区）；截图不可用时降级 None
             base = _shot_resilient(hwnd, win)
-            chat_before = base.crop((300, 60, w - 10, h - 150))
-            input_before = base.crop((310, h - 160, w - 80, h - 45))
+            if base is None:
+                # 截图 4 次全失败通常是真白屏（12:31 定时任务即此情形）：
+                # 按固化流程只点一次托盘自愈，再重取；仍失败才走前台降级。
+                try:
+                    if _heal_blank_screen(hwnd) and _force_foreground(hwnd):
+                        base = _shot_resilient(hwnd, win)
+                except Exception as exc:
+                    log.warning('截图失败后的白屏自愈异常：%s', exc)
+            chat_before = base.crop((300, 60, w - 10, h - 150)) if base else None
+            input_before = base.crop((310, h - 160, w - 80, h - 45)) if base else None
 
             # 粘贴图片到输入框
             _copy_file_to_clipboard(file_path)
@@ -914,11 +950,17 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             _ctrl_v()
             time.sleep(2.5)
 
-            # 验证输入区出现图片预览
+            # 验证输入区出现图片预览；截图不可用时不整单报废，改查前台稳定
             cur = _shot_resilient(hwnd, win)
-            input_after = cur.crop((310, h - 160, w - 80, h - 45))
-            if _diff_ratio(input_before, input_after) < 0.01:
-                last_error = '粘贴后输入区无变化（图片可能未进入输入框）'
+            input_after = cur.crop((310, h - 160, w - 80, h - 45)) if cur else None
+            if input_before is not None and input_after is not None:
+                if _diff_ratio(input_before, input_after) < 0.01:
+                    last_error = '粘贴后输入区无变化（图片可能未进入输入框）'
+                    log.warning('%s：群「%s」', last_error, group)
+                    _tap_vk(0x1B, pause=0.2)
+                    continue
+            elif not _foreground_stable(hwnd, checks=2, gap=0.3):
+                last_error = '粘贴后微信丢失前台，无法确认图片进入输入框'
                 log.warning('%s：群「%s」', last_error, group)
                 _tap_vk(0x1B, pause=0.2)
                 continue
@@ -933,38 +975,46 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             # 失败，旧版失败后仍盲发 Enter → 回车落到别的窗口（图片被贴进
             # WorkBuddy 输入框、触发深度思考），而脚本又因白屏误判"输入区
             # 清空=成功"报假成功。宁可放弃本次也不能误发到其它窗口。
-            if u.GetForegroundWindow() != hwnd:
-                _force_foreground(hwnd)
-            if u.GetForegroundWindow() != hwnd:
+            if not _force_foreground(hwnd):
                 last_error = 'Enter 发送前微信不在前台，放弃发送以防误发到其它窗口'
                 log.warning('%s：群「%s」', last_error, group)
                 _tap_vk(0x1B, pause=0.2)
                 continue
             _tap_vk(0x0D, pause=0.3)          # VK_RETURN 发送
-            time.sleep(3.5)   # 图片消息渲染/上传需要时间
-            # Enter 后前台若已不是微信，说明回车落到了别的窗口，判失败
+            time.sleep(0.4)
+            # Enter 后立即失焦 → 回车可能落到别的窗口，判失败
             if u.GetForegroundWindow() != hwnd:
-                last_error = 'Enter 后微信丢失前台（回车可能发到其它窗口），判为发送失败'
+                last_error = 'Enter 后微信立即丢失前台（回车可能发到其它窗口），判为发送失败'
                 log.warning('%s：群「%s」', last_error, group)
                 continue
-
+            time.sleep(3.1)   # 图片消息渲染/上传需要时间
+            # 【2026-12-23 加固】发送验证期间连续确认前台稳定，防止
+            # WorkBuddy 等窗口瞬时抢焦点造成截图抓到别的窗口
+            if not _foreground_stable(hwnd, checks=3, gap=0.3):
+                last_error = '发送验证时微信不在前台，无法确认已发出，判为失败'
+                log.warning('%s：群「%s」', last_error, group)
+                continue
             # 【2026-12-21 实测修复】发送验证改为多判据：
             # Enter 发送成功后，输入区图片预览会消失（最可靠）；聊天区差分
             # 在微信白屏/渲染空窗期会误判（实测图片已发出却报"聊天区无变化"）。
             # 任一判据成立即认为发送成功，避免误报失败导致重复发送/告警。
-            # 【关键加固 2026-12-21】判成功前必须确认微信仍在前台——若 Enter
-            # 发到了其它窗口，画面会变白屏/其它应用，输入区差分可能假成立，
-            # 造成"假成功"。前台校验不通过一律判失败，绝不报成功。
-            if u.GetForegroundWindow() != hwnd:
-                last_error = '发送验证时微信不在前台，无法确认已发出，判为失败'
-                log.warning('%s：群「%s」', last_error, group)
-                continue
+            # 【2026-12-23 降级】微信 4.x 的 PrintWindow 在 DWM 下常返空白、
+            # ImageGrab 又会被覆盖窗口污染；此时截图全失败不再整单报废，
+            # 只要 Enter 前后台连续稳定即判成功（前台校验仍是硬红线）。
             final = _shot_resilient(hwnd, win)
-            input_sent = final.crop((310, h - 160, w - 80, h - 45))
-            input_cleared = _diff_ratio(input_after, input_sent) >= 0.01
-            chat_after = final.crop((300, 60, w - 10, h - 150))
-            chat_changed = _diff_ratio(chat_before, chat_after) >= 0.003
-            if input_cleared or chat_changed:
+            reason = ''
+            if final is not None and input_after is not None:
+                input_sent = final.crop((310, h - 160, w - 80, h - 45))
+                input_cleared = _diff_ratio(input_after, input_sent) >= 0.01
+                chat_after = final.crop((300, 60, w - 10, h - 150))
+                chat_changed = (chat_before is not None and
+                                _diff_ratio(chat_before, chat_after) >= 0.003)
+                verified = input_cleared or chat_changed
+                reason = ('输入区预览消失' if input_cleared else '聊天区变化') if verified else ''
+            else:
+                verified = True
+                reason = '截图不可用，按 Enter 前后台连续稳定判定'
+            if verified:
                 # 发送后清空输入框（Ctrl+A 在中文输入法下可能残留字符，
                 # 用空文本覆盖粘贴兜底，避免下次误发残留文字）
                 w = r.right - r.left; h = r.bottom - r.top
@@ -974,7 +1024,6 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
                 u.keybd_event(0x11, 0, 0, 0); u.keybd_event(0x41, 0, 0, 0)
                 u.keybd_event(0x41, 0, 2, 0); u.keybd_event(0x11, 0, 2, 0)
                 time.sleep(0.1); _ctrl_v()
-                reason = ('输入区预览消失' if input_cleared else '聊天区变化')
                 log.info('微信发送完成（第 %d 次尝试，验证：%s）：'
                          '群「%s」← %s', attempt, reason, group,
                          Path(file_path).name)
