@@ -25,8 +25,9 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE) if os.path.isdir(os.path.join(BASE, 'src')) else \
     r'D:\十尾鲜BI\shixian-bi'
 SRC_DIR = os.path.join(ROOT, 'src')
-PORTAL_URL = ('https://ecom.meituan.com/meishi/?cate=6103'
-              '#https://ecom.meituan.com/emis/evaluation/poi')
+# 【2026-12-23 修复】旧外层壳 URL 现在默认落在「异常评价拦截」子页，找不到「评价下载」tab；
+# 直链评价管理页可稳定出现「评价下载」按钮。
+PORTAL_URL = 'https://ecom.meituan.com/emis/evaluation/poi'
 
 MANUAL = {
     '城北万象城店': '52', '大运城店': '59', '上海方圆荟店': '68',
@@ -37,6 +38,13 @@ MANUAL = {
     '启东吕四店': '49', '海安中央广场店': '29',
     '无锡八佰伴中心店': '2', '昆山招商花园里店': '32',
     '科教城北广场店': '75', '万象天地店': '53', '浒关大润发店': '69',
+    # 【2026-12-23 补】美团/点评导出带城市/区域前缀，与 BI 门店名不同；
+    # 映射经 data/history/revenue_*.json 的 store_id 逐一核实。
+    '上海奉贤金汇天街店': '57', '上海奉贤龙湖天街店': '70',
+    '上海徐汇华泾天街店': '51', '上海普陀百联中环店': '76',
+    '上海松江亚乐城店': '83', '常州武进歌林公园店': '55',
+    '杭州萧山奥体印象城店': '61', '温州龙港新鸿未来城店': '62',
+    '苏州工业园星湖天街店': '77',
 }
 
 
@@ -287,6 +295,11 @@ class ReviewExporter:
             for d in wins[0].descendants(control_type='TabItem'):
                 try:
                     ei = d.element_info
+                    # 【2026-12-23 修复】Edge 打开 Office 预览时，Excel 功能区也有
+                    # TabItem（top≈171），必须只取浏览器标签栏（top≈8）的标签，
+                    # 否则会把功能区当标签误点、误判新标签或误关 BI 看板。
+                    if ei.rectangle.top > 40:
+                        continue
                     out.append({'rid': ei.runtime_id, 'name': (ei.name or '').strip(),
                                 'rect': ei.rectangle, 'el': d})
                 except Exception:
@@ -408,11 +421,45 @@ class ReviewExporter:
             time.sleep(0.5)
 
     def _goto(self, url):
-        addr = [e for e in self.win.descendants(control_type='Edit')
-                if e.rectangle().top < 80][0]
-        addr.set_edit_text(url)
-        addr.type_keys('{ENTER}')
-        time.sleep(6)
+        """Ctrl+L 粘贴 URL 导航（比 set_edit_text 稳定；空白/无标题标签也能生效）。"""
+        self._edge()
+        import ctypes
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        GMEM_MOVEABLE = 0x0002
+        CF_UNICODETEXT = 13
+        k.GlobalAlloc.restype = ctypes.c_void_p
+        k.GlobalAlloc.argtypes = (ctypes.c_uint, ctypes.c_size_t)
+        k.GlobalLock.restype = ctypes.c_void_p
+        k.GlobalLock.argtypes = (ctypes.c_void_p,)
+        k.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+        u.SetClipboardData.restype = ctypes.c_void_p
+        u.SetClipboardData.argtypes = (ctypes.c_uint, ctypes.c_void_p)
+        data = (url + '\x00').encode('utf-16-le') + b'\x00\x00'
+        if u.OpenClipboard(0):
+            try:
+                u.EmptyClipboard()
+                h = k.GlobalAlloc(GMEM_MOVEABLE, len(data))
+                p = k.GlobalLock(h)
+                ctypes.memmove(p, data, len(data))
+                k.GlobalUnlock(h)
+                u.SetClipboardData(CF_UNICODETEXT, h)
+            finally:
+                u.CloseClipboard()
+        self._focus()
+        u.keybd_event(0x11, 0, 0, 0)
+        u.keybd_event(0x4C, 0, 0, 0)
+        u.keybd_event(0x4C, 0, 2, 0)
+        u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.4)
+        u.keybd_event(0x11, 0, 0, 0)
+        u.keybd_event(0x56, 0, 0, 0)
+        u.keybd_event(0x56, 0, 2, 0)
+        u.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.4)
+        u.keybd_event(0x0D, 0, 0, 0)
+        u.keybd_event(0x0D, 0, 2, 0)
+        time.sleep(8)
         self.win = self._edge()
         self._dismiss_tips()
 
@@ -449,9 +496,13 @@ class ReviewExporter:
 
     def _pick_dates(self, start, end):
         """打开日历，选起止日（T-7 ~ T-1，当天数据次日才完整）。"""
+        # 【2026-12-23 修复】页面改版后日期框从 (1100~1400, 200~300) 移到
+        # (1037/1178, 167)，改为按 YYYY-MM-DD 内容识别，不再依赖固定坐标。
+        import re
         edits = [e for e in self.win.descendants(control_type='Edit')
-                 if 1100 < e.rectangle().left < 1400
-                 and 200 < e.rectangle().top < 300]
+                 if re.match(r'^\d{4}-\d{2}-\d{2}$', (e.window_text() or '').strip())
+                 and 80 < e.rectangle().top < 400]
+        edits.sort(key=lambda e: e.rectangle().left)
         if len(edits) < 2:
             raise RuntimeError('未找到评价时间日期框')
         edits[0].click_input()          # 弹出日历
@@ -483,12 +534,14 @@ class ReviewExporter:
     def run(self):
         self._edge()
         self._focus()
-        # 【2026-12-19 修复】开专用标签，绝不占用用户当前标签（BI 看板）
-        dedicated = self._open_dedicated_tab(PORTAL_URL)
-        if not dedicated:
-            raise RuntimeError('无法创建专用 Edge 标签，已停止以免覆盖你正在看的页面')
-        self.dedicated_tab = dedicated   # 异常路径也能由 main() 兜底关闭
-        log('打开美团经营宝评价管理页（专用标签）')
+        # 【2026-12-23 修复】Edge 标签过多时 --new-tab 常不激活，导致 Ctrl+L 把
+        # 导航打到别的标签（如抖音导出记录页）。改为复用当前活动标签，但强制校验
+        # 它不是 BI 看板标签；不新开标签也不会留下重复标签。
+        cur_title = self._edge().window_text()
+        if cur_title.startswith('十尾鲜门店数据BI监控系统'):
+            raise RuntimeError('当前活动标签是 BI 看板，拒绝覆盖')
+        self.dedicated_tab = None
+        log('打开美团经营宝评价管理页（复用当前标签）')
         self._goto(PORTAL_URL)
         # 切到「评价下载」tab（页面加载有快有慢，轮询等待最多 30 秒）
         tab = None
@@ -522,6 +575,10 @@ class ReviewExporter:
         # 导致误把「下载中」那行的灰色下载点了，xlsx 永远不落盘。改为按行精确归组。
         self._goto(DOWNLOAD_URL)
         label = start.strftime('%Y.%m.%d')
+        target_start = start.strftime('%Y.%m.%d')
+        target_end = end.strftime('%Y.%m.%d')
+        min_end = (end - timedelta(days=2)).strftime('%Y.%m.%d')
+        import re
 
         def rows_snapshot():
             cells = {}
@@ -535,25 +592,46 @@ class ReviewExporter:
                     pass
             return cells
 
+        def span_of(texts):
+            for t in texts:
+                mm = re.search(r'评价下载(\d{4}\.\d{2}\.\d{2})-(\d{4}\.\d{2}\.\d{2})', t)
+                if mm:
+                    return mm.group(1), mm.group(2)
+            return None
+
         deadline = time.time() + 480
+        fallback_at = time.time() + 120   # 2 分钟仍无新报表则复用覆盖窗口的旧成功报表
         hit = None
         while time.time() < deadline:
             cells = rows_snapshot()
+            cands = []
             for row in cells.values():
                 texts = [t for left, t, e in row]
-                if any('评价下载' in t and label in t for t in texts) \
-                        and '下载成功' in texts:
-                    hit = row
-                    break
-            if hit:
+                if '下载成功' not in texts:
+                    continue
+                span = span_of(texts)
+                if span:
+                    cands.append((span[0], span[1], row))
+            # 优先精确匹配本次提交日期；其次按结束日期倒序选最新覆盖窗口的成功报表
+            cands.sort(key=lambda x: (x[1], x[0]), reverse=True)
+            exact = [c for c in cands if c[0] == target_start and c[1] == target_end]
+            if exact:
+                hit = exact[0][2]
+                log('导出任务已生成且状态「下载成功」（%s ~ %s）' % (target_start, target_end))
                 break
+            if time.time() >= fallback_at:
+                cover = [c for c in cands if c[0] <= target_end and c[1] >= min_end]
+                if cover:
+                    s, e2, hit = cover[0]
+                    log('新导出卡在「下载中」，复用已成功报表 %s ~ %s（目标 %s ~ %s，可能缺少最近 1~2 天）'
+                        % (s, e2, target_start, target_end))
+                    break
             btn = self._find('刷新状态', exact=True, ct='Button')
             if btn:
                 btn[0].click_input()
             time.sleep(8)
         if not hit:
-            raise RuntimeError('导出任务超时未生成或未变为「下载成功」')
-        log('导出任务已生成且状态「下载成功」')
+            raise RuntimeError('导出任务超时未生成或未变为「下载成功」，且无可用历史成功报表')
         dl = [e for left, t, e in hit if t == '下载' and left > 1650]
         if not dl:
             raise RuntimeError('成功行未找到「下载」按钮')
@@ -564,7 +642,7 @@ class ReviewExporter:
             path = self._new_xlsx(before)
             if path and os.path.getsize(path) > 1000:
                 log('导出文件已下载：%s' % os.path.basename(path))
-                self._close_dedicated_tab(dedicated)
+                self._close_dedicated_tab(self.dedicated_tab)
                 return path
             time.sleep(3)
         raise RuntimeError('导出文件未落盘')
@@ -591,13 +669,13 @@ def main():
     ap = argparse.ArgumentParser(description='美团/点评差评内容抓取与入库')
     sub = ap.add_subparsers(dest='cmd')
     r = sub.add_parser('run', help='走浏览器读取评价列表并入库')
-    r.add_argument('--days', type=int, default=7)
+    r.add_argument('--days', type=int, default=14)
     r.add_argument('--dry-run', action='store_true')
     im = sub.add_parser('import', help='仅解析已有 xlsx 入库')
     im.add_argument('--file', required=True)
     im.add_argument('--platform', choices=('meituan', 'dianping'),
                     help='只导入指定平台；不填则按文件内「平台」列自动拆分')
-    im.add_argument('--days', type=int, default=7)
+    im.add_argument('--days', type=int, default=14)
     args = ap.parse_args()
 
     if args.cmd == 'import':
