@@ -197,6 +197,17 @@ class UserStore:
         finally:
             conn.close()
 
+    def set_role(self, user_id, role):
+        if role not in ('viewer', 'admin'):
+            raise AuthError('BAD_ROLE', '角色只能是 viewer 或 admin')
+        conn = _conn(self.db_path)
+        try:
+            conn.execute('UPDATE app_users SET role = ? WHERE id = ?',
+                         (role, user_id))
+            conn.commit()
+        finally:
+            conn.close()
+
 
 def load_or_create_secret(path):
     """会话签名密钥：首次生成后落盘，重启后旧 Cookie 依然有效。"""
