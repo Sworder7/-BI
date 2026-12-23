@@ -41,6 +41,17 @@ def setup_log() -> logging.Logger:
         stream = logging.StreamHandler()
         stream.setFormatter(logging.Formatter('%(levelname)s %(message)s'))
         logger.addHandler(stream)
+    # wechat_sender 用 get_logger('wechat') → store_monitor.wechat；独立子进程
+    # 未初始化 store_monitor 的 handler，其详细 INFO 会全部丢弃（12:31 失败时
+    # 日志里只剩两行，无法定位）。把同一个文件 handler 挂到该命名空间。
+    root = logging.getLogger('store_monitor')
+    root.setLevel(logging.INFO)
+    if not any(getattr(h, '_bi_report_send', False) for h in root.handlers):
+        fh = logging.FileHandler(LOG_PATH, encoding='utf-8')
+        fh.setFormatter(logging.Formatter(
+            '%(asctime)s | %(levelname)s | %(message)s'))
+        fh._bi_report_send = True
+        root.addHandler(fh)
     return logger
 
 
