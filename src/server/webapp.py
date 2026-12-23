@@ -47,6 +47,7 @@ from scraper.logging_setup import get_logger
 from scraper.pipeline import run_fetch_cycle
 from server.auth import AuthError, UserStore, load_or_create_secret
 from server.database import Database, utc_now_str
+from server.device_acl import ADMIN_IPS, DeviceAcl
 
 log = get_logger('webapp')
 ROOT = app_root()
@@ -114,6 +115,7 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         PERMANENT_SESSION_LIFETIME=timedelta(days=7),
     )
     users = UserStore(ROOT / 'data' / 'monitor.db')
+    device_acl = DeviceAcl(users.db_path)
     _login_fails = {}
     _login_lock = threading.Lock()
 
@@ -133,28 +135,35 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
             _login_fails.setdefault(_client_key(), []).append(time.time())
 
     def _trusted_user():
-        """信任 IP 免登录：来源 IP 命中 [auth] trust_ips 时自动登录只读账号。
+        """设备白名单免登录：仅 device_acl 中已启用的设备自动登录。
 
         仅按 request.remote_addr 判断（TCP 层真实来源，不信任可伪造的
-        X-Forwarded-For 头）。命中后自动创建 trust-<ip> 专用账号（viewer 角色，
-        随机密码不可用于人工登录），并写入会话。
+        X-Forwarded-For 头）。角色与设备 ACL 中分配的角色保持同步。
         """
         ip = (request.remote_addr or '').strip()
-        if not ip:
-            return None
-        if not any(fnmatch.fnmatch(ip, pat) for pat in cfg.auth.trust_ips):
+        acl = device_acl.get(ip)
+        if not acl or not acl['enabled']:
             return None
         username = f'trust-{ip}'
         user = users.get_by_username(username)
         try:
             if user is None:
                 user = users.create(username, secrets.token_hex(24),
-                                    f'免登录设备 {ip}', role='viewer')
-                log.info('信任 IP 免登录：为 %s 创建自动账号 %s', ip, username)
+                                    acl['note'] or f'授权设备 {ip}',
+                                    role=acl['role'])
+                log.info('授权设备免登录：为 %s 创建自动账号 %s（角色 %s）',
+                         ip, username, acl['role'])
+            else:
+                if user['role'] != acl['role']:
+                    users.set_role(user['id'], acl['role'])
+                    log.info('授权设备角色同步：%s → %s', ip, acl['role'])
+                if not user['active']:
+                    users.set_active(user['id'], True)
+                user = users.get_by_username(username)
         except AuthError as exc:
-            log.warning('信任 IP 自动账号创建失败 %s：%s', username, exc.message)
+            log.warning('授权设备自动账号创建失败 %s：%s', username, exc.message)
             return None
-        if not user['active']:
+        if not user or not user['active']:
             return None
         session.permanent = True
         session['uid'] = user['id']
@@ -178,10 +187,18 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
     @app.before_request
     def _auth_guard():
-        """除登录、注册、当前用户外，其余 /api/* 都必须已登录。"""
+        """设备级门禁 + 登录态校验：未授权设备一律拒绝，连登录接口都不放行。"""
         path = request.path
         if not path.startswith('/api/'):
             return None
+        ip = (request.remote_addr or '').strip()
+        if not device_acl.is_allowed(ip):
+            device_acl.touch(ip, False)
+            return jsonify(
+                error='设备未授权：本设备（%s）尚未分配访问权限，'
+                      '请联系管理员在「设备权限」后台开通' % ip,
+                code='DEVICE_NOT_ALLOWED', ip=ip), 403
+        device_acl.touch(ip, True)
         if path in ('/api/auth/login', '/api/auth/register', '/api/auth/me'):
             return None
         if _current_user() is None:
@@ -190,9 +207,12 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
 
     @app.get('/api/auth/me')
     def auth_me():
+        ip = (request.remote_addr or '').strip()
         return jsonify(user=_current_user(),
                        allow_register=bool(cfg.auth.allow_register),
-                       needs_first_account=users.count() == 0)
+                       needs_first_account=users.count() == 0,
+                       device_admin=device_acl.is_admin_ip(ip),
+                       self_ip=ip)
 
     @app.post('/api/auth/register')
     def auth_register():
@@ -248,6 +268,56 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
         if denied:
             return denied
         return jsonify({'users': users.list_users()})
+
+    # ---------------- 设备权限后台：仅管理员设备可访问 ----------------
+    def _require_device_admin():
+        ip = (request.remote_addr or '').strip()
+        if not device_acl.is_admin_ip(ip):
+            return jsonify(error='只有管理员设备可管理设备权限',
+                           code='DEVICE_ADMIN_ONLY'), 403
+        return _require_admin()
+
+    @app.get('/api/auth/devices')
+    def auth_devices_list():
+        denied = _require_device_admin()
+        if denied:
+            return denied
+        return jsonify(devices=device_acl.list_all(),
+                       unknown=device_acl.list_unknown(),
+                       admin_ips=list(ADMIN_IPS),
+                       self_ip=(request.remote_addr or '').strip())
+
+    @app.post('/api/auth/devices')
+    def auth_devices_upsert():
+        denied = _require_device_admin()
+        if denied:
+            return denied
+        payload = request.get_json(silent=True) or {}
+        try:
+            dev = device_acl.upsert(payload.get('ip', ''),
+                                    payload.get('note'),
+                                    payload.get('role'),
+                                    payload.get('enabled', True))
+        except ValueError as exc:
+            return jsonify(error=str(exc), code='BAD_DEVICE'), 400
+        log.info('管理员设备授权：%s（角色 %s，启用 %s）',
+                 dev['ip'], dev['role'], dev['enabled'])
+        return jsonify(ok=True, device=dev)
+
+    @app.delete('/api/auth/devices/<path:target_ip>')
+    def auth_devices_delete(target_ip):
+        denied = _require_device_admin()
+        if denied:
+            return denied
+        try:
+            device_acl.delete(target_ip)
+        except ValueError as exc:
+            return jsonify(error=str(exc), code='BAD_DEVICE'), 400
+        u = users.get_by_username(f'trust-{target_ip}')
+        if u:
+            users.set_active(u['id'], False)
+        log.info('管理员设备撤销授权：%s', target_ip)
+        return jsonify(ok=True)
 
     @app.get('/')
     def index():
