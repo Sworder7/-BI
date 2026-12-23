@@ -332,7 +332,7 @@ def main() -> int:
             return 0
 
     log(f'{day_type}（{today}）调度点 {slot}：先确保数据最新，再生成并发送日报 → '
-        f'config [report] wechat_group')
+        f'微信置顶群（置顶第一项）')
     if args.dry_run:
         log('dry-run：到此为止，不实际抓取/生成/发送')
         return 0
