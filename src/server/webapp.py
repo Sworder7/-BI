@@ -939,15 +939,18 @@ def create_app(cfg: AppConfig, db: Database, scheduler=None, weather=None,
             elif group and cfg.report.auto_send:
                 if guard_msg and force_send:
                     log.warning('用户已确认「仍要发送」，放行日报发群：%s', guard_msg)
+                import os as _os
                 import subprocess
                 import sys as _sys
                 script = _report_sender_script()
                 try:
+                    # Windows 子进程控制台默认 GBK，强制 UTF-8 输出，避免中文日志乱码
                     proc = subprocess.run(
                         [_sys.executable, str(script), '--group', group,
                          '--file', str(out)],
                         capture_output=True, text=True, timeout=180,
                         cwd=str(script.parent),
+                        env={**_os.environ, 'PYTHONIOENCODING': 'utf-8'},
                         encoding='utf-8', errors='replace')
                     ok = proc.returncode == 0
                     msg = (proc.stdout or proc.stderr or '').strip()[-200:] \
