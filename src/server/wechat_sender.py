@@ -1,12 +1,13 @@
-'''微信本地发送模块：把日报图片发送到【会话列表置顶第一项】。
+'''微信本地发送模块：把日报图片发送到【会话列表置顶第一项（置顶群）】。
 
 实现方式（无需第三方微信库，纯 Win32 API + 截图验证）：
 1. EnumWindows 按「标题+类名」定位微信主窗口（4.x 新版: Qt51514QWindowIcon，
    不暴露 UIA 控件树，故全面弃用 UIA）
-2. 【2026-11-26 最新逻辑】目标群由用户手动置顶到会话列表第一位；
-   脚本只点击置顶第一项（不搜索群名、不遍历其它会话、不校验群名）
+2. 【唯一发送目标 = 置顶群】目标群由用户手动置顶到会话列表第一位；
+   脚本只点击置顶第一项，不搜索群名、不遍历其它会话、不校验群名、
+   不读取配置里的具体群名。group_name 参数仅作日志标签，可留空。
 3. 先清空输入框残留 → 文件放入剪贴板（CF_HDROP）→ 点输入框 → Ctrl+V
-   → 点「发送」按钮 → 发送后再清空输入框
+   → Enter 发送 → 发送后再清空输入框
 4. 【2026-12-21 用户要求】切换窗口全部改为物理点击：鼠标点击任务栏
    微信按钮激活窗口，不再调用 SetForegroundWindow 抢焦点；激活后立即点
    置顶会话发送，中间不做任何 API 切窗口试探
@@ -42,17 +43,16 @@ _INPUT_AREA = None               # 输入框点击点按窗口尺寸动态计算
 _LOGIN_BTN = (148, 289)          # 登录确认窗「进入微信」按钮（窗口约 296x388）
 _LOGIN_WIN_SIZE = (420, 460)     # 小于该尺寸视为登录确认窗
 
-# 标题模板（各群标题截图二值化），用于防止发错群
+# 标题模板（历史遗留，当前发送流程不按群名匹配，仅保留兼容）
 # 本文件位于 src/server/，项目根目录需再上溯一级
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _DATA_DIR = _ROOT / 'data'
-_TITLE_TEMPLATE_PATH = _DATA_DIR / 'wechat_title_template.png'  # 默认：店长对接群
+_TITLE_TEMPLATE_PATH = _DATA_DIR / 'wechat_title_template.png'
 _TITLE_MATCH_MIN = 0.45          # 标题模板匹配阈值（命中文字像素占比）
 
 
 def _template_for_group(group: str) -> Path:
-    '''按目标群名选择标题模板：data/wechat_title_<群名>.png，
-    没有专用模板时回落到默认（店长对接群）模板。'''
+    '''历史遗留：按标签选标题模板，当前发送流程不使用。'''
     custom = _DATA_DIR / f'wechat_title_{group}.png'
     return custom if custom.exists() else _TITLE_TEMPLATE_PATH
 
@@ -789,7 +789,7 @@ def _title_matches(hwnd, group: str) -> bool:
     # 标题在左栏右侧聊天区顶部（左栏宽约 300px）
     region = img.crop((300, 15, min(w - 80, 980), 70))
     score = _match_template(region, tmpl)
-    log.info('标题模板匹配得分 %.3f（阈值 %.2f，群「%s」）', score,
+    log.info('标题模板匹配得分 %.3f（阈值 %.2f，标签「%s」）', score,
              _TITLE_MATCH_MIN, group)
     return score >= _TITLE_MATCH_MIN
 
@@ -812,8 +812,7 @@ def _enter_chat(win, group: str) -> tuple[bool, str]:
     if not _click_rel(win, _PINNED_CHAT_X, _PINNED_CHAT_Y):
         return False, '点击置顶会话第一项失败（落点不在微信窗口内）'
     time.sleep(1.2)
-    log.info('已点开置顶会话第一项，准备发送（配置目标群「%s」仅作记录）',
-             group)
+    log.info('已点开置顶会话第一项（置顶群），准备发送')
     return True, ''
 
 
@@ -852,21 +851,20 @@ def _post_send_cleanup() -> None:
 
 # ---------------------------------------------------------------- 对外接口
 def send_file_to_chat(group_name: str, file_path: str) -> dict:
-    '''把文件发送到会话列表【置顶第一项】（2026-11-26 最新逻辑）。
+    '''把文件发送到会话列表【置顶第一项（置顶群）】。
 
-    group_name 仅用于日志和状态记录，实际发送目标由用户置顶决定：
-    脚本只点列表第一项，不搜索群名、不校验群名、不遍历其它会话。
+    【2026-12-23 统一口径】唯一发送目标 = 置顶第一项。group_name 参数
+    仅保留签名兼容（日志标签），可以留空；绝不按群名选择/匹配/校验会话，
+    也绝不因群名为空而拒绝发送。
 
     返回 {'ok': bool, 'message': str}，永不抛异常。
     全程不关闭/重启微信进程；切窗口只物理点击任务栏微信按钮；
-    粘贴前清空输入框，发送后聊天区差分验证。'''
+    粘贴前清空输入框，发送前后台校验。'''
     file_path = str(Path(file_path).resolve())
     if not Path(file_path).exists():
         return {'ok': False, 'message': f'文件不存在：{file_path}'}
-    if not group_name or not group_name.strip():
-        return {'ok': False, 'message': '群名称为空，请先在配置 [report] wechat_group 中填写'}
 
-    group = group_name.strip()
+    group = (group_name or '').strip() or '置顶群'
 
     try:
         win = _connect_wechat()
@@ -879,7 +877,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
         if not _restore_and_focus(win):
             message = ('微信窗口无法恢复到前台（被其他窗口持续覆盖或最小化），'
                        '已取消发送以防误发')
-            log.warning('%s：群「%s」', message, group)
+            log.warning('%s：目标=置顶群', message)
             return {'ok': False, 'message': message}
 
         # 【2026-12-21 白屏自愈】发送前先检测并修复白屏（快速双击托盘）。
@@ -890,7 +888,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             log.warning('白屏自愈异常（不影响后续流程）：%s', exc)
         if not _force_foreground(hwnd):
             message = '白屏自愈后微信无法回到前台，已取消发送以防误发'
-            log.warning('%s：群「%s」', message, group)
+            log.warning('%s：目标=置顶群', message)
             return {'ok': False, 'message': message}
 
         last_error = ''
@@ -901,13 +899,13 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             ok, err = _enter_chat(win, group)
             if not ok:
                 last_error = err
-                log.warning('%s：群「%s」', err, group)
+                log.warning('%s：目标=置顶群', err)
                 break      # 标题验证不过或导航失败，重试同样路径无意义
 
             time.sleep(0.5)
             if not _force_foreground(hwnd):
                 last_error = '发送前微信丢失前台，已取消本次尝试'
-                log.warning('%s：群「%s」', last_error, group)
+                log.warning('%s：目标=置顶群', last_error)
                 continue
 
             r = _rect(hwnd)
@@ -919,7 +917,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             # 误当作图片预览变化，最终发出文本而不是日报图）
             if not _click_at(win, r.left + ix, r.top + iy):
                 last_error = '点击聊天输入框失败（落点不在微信窗口内）'
-                log.warning('%s：群「%s」', last_error, group)
+                log.warning('%s：目标=置顶群', last_error)
                 continue
             u = _u()
             u.keybd_event(0x11, 0, 0, 0)         # Ctrl+A 全选输入区
@@ -956,12 +954,12 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             if input_before is not None and input_after is not None:
                 if _diff_ratio(input_before, input_after) < 0.01:
                     last_error = '粘贴后输入区无变化（图片可能未进入输入框）'
-                    log.warning('%s：群「%s」', last_error, group)
+                    log.warning('%s：目标=置顶群', last_error)
                     _tap_vk(0x1B, pause=0.2)
                     continue
             elif not _foreground_stable(hwnd, checks=2, gap=0.3):
                 last_error = '粘贴后微信丢失前台，无法确认图片进入输入框'
-                log.warning('%s：群「%s」', last_error, group)
+                log.warning('%s：目标=置顶群', last_error)
                 _tap_vk(0x1B, pause=0.2)
                 continue
 
@@ -977,7 +975,7 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             # 清空=成功"报假成功。宁可放弃本次也不能误发到其它窗口。
             if not _force_foreground(hwnd):
                 last_error = 'Enter 发送前微信不在前台，放弃发送以防误发到其它窗口'
-                log.warning('%s：群「%s」', last_error, group)
+                log.warning('%s：目标=置顶群', last_error)
                 _tap_vk(0x1B, pause=0.2)
                 continue
             _tap_vk(0x0D, pause=0.3)          # VK_RETURN 发送
@@ -985,14 +983,14 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
             # Enter 后立即失焦 → 回车可能落到别的窗口，判失败
             if u.GetForegroundWindow() != hwnd:
                 last_error = 'Enter 后微信立即丢失前台（回车可能发到其它窗口），判为发送失败'
-                log.warning('%s：群「%s」', last_error, group)
+                log.warning('%s：目标=置顶群', last_error)
                 continue
             time.sleep(3.1)   # 图片消息渲染/上传需要时间
             # 【2026-12-23 加固】发送验证期间连续确认前台稳定，防止
             # WorkBuddy 等窗口瞬时抢焦点造成截图抓到别的窗口
             if not _foreground_stable(hwnd, checks=3, gap=0.3):
                 last_error = '发送验证时微信不在前台，无法确认已发出，判为失败'
-                log.warning('%s：群「%s」', last_error, group)
+                log.warning('%s：目标=置顶群', last_error)
                 continue
             # 【2026-12-21 实测修复】发送验证改为多判据：
             # Enter 发送成功后，输入区图片预览会消失（最可靠）；聊天区差分
@@ -1025,12 +1023,12 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
                 u.keybd_event(0x41, 0, 2, 0); u.keybd_event(0x11, 0, 2, 0)
                 time.sleep(0.1); _ctrl_v()
                 log.info('微信发送完成（第 %d 次尝试，验证：%s）：'
-                         '群「%s」← %s', attempt, reason, group,
+                         '已发置顶群 ← %s', attempt, reason,
                          Path(file_path).name)
                 _post_send_cleanup()
-                return {'ok': True, 'message': f'已发送到微信「{group}」'}
+                return {'ok': True, 'message': '已发送到微信置顶群'}
             last_error = '发送后输入区预览未消失且聊天区无变化（可能未发出，请人工确认）'
-            log.warning('%s：群「%s」', last_error, group)
+            log.warning('%s：目标=置顶群', last_error)
             time.sleep(1.0)
 
         return {'ok': False,
@@ -1038,5 +1036,5 @@ def send_file_to_chat(group_name: str, file_path: str) -> dict:
                            '「日报」文件夹中的图片'}
     except Exception as exc:
         message = f'微信发送异常：{exc}'
-        log.error('%s（群「%s」，文件 %s）', message, group_name, file_path)
+        log.error('%s（目标=置顶群，文件 %s）', message, file_path)
         return {'ok': False, 'message': message}
